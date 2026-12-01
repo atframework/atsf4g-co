@@ -23,7 +23,7 @@ To support dynamically scalable cloud mesh proxies and cross-region public-netwo
 
 Modern game-server RPCs run at higher frequency and carry tracing and richer metadata, so the minimum payload size in this benchmark is set to 200 B without testing smaller sizes separately. The TCP (`io_stream`) channel automatically coalesces messages up to 7 KB (`ATBUS_MACRO_DATA_SMALL_SIZE = 7168`) into batches up to roughly 64 KB. Unencrypted, uncompressed 200 B messages already exceed 3.6M QPS on a single core; smaller payloads yield even higher QPS and do not become a bandwidth bottleneck.
 
-This benchmark runs the complete `atbus::node` v2 stack (framing, Protobuf, handshake, X25519 key exchange, encryption, and compression) across cross-platform baselines, memory allocators, encryption/compression combinations, shared memory, and 2-to-1000-node fan-in topologies.
+This benchmark runs the complete `atbus::node` v2 stack (framing, Protobuf, handshake, X25519 key exchange, encryption, and compression) across cross-platform baselines, memory allocators, encryption/compression combinations, shared memory, and 2-to-1000-node fan-in topologies. For the Go implementation `libatbus-go` benchmarked on the same Linux host alongside C++ comparisons, see [libatbus-go Benchmark](libatbus-go-benchmark).
 
 ## Key Results {#summary}
 

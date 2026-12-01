@@ -43,6 +43,10 @@ For a first run, follow [prerequisites](getting-started/prerequisites) → [buil
 | [Architecture](architecture/overview) | Design and implementation details for changes to framework behavior |
 | [Technical Whitepapers](whitepaper/overview) | Problems, recovery designs, and scenarios for WAL, transactions, metric-driven policies, and HPA |
 
+## Go Variant (In Progress)
+
+The companion Go server framework **[atsf4g-go](https://github.com/atframework/atsf4g-go)** is under active development. It shares the same communication protocol and RPC/coroutine task abstractions as the C++ framework, and adds `ActorExecutor` with a token scheduling mechanism for Go's goroutine worker pool. Its communication bus **[libatbus-go](https://github.com/atframework/libatbus-go)** is already completed; see [Go Framework (In Progress)](architecture/golang-framework) and [libatbus-go Benchmark](development/libatbus-go-benchmark).
+
 ## Repository Layout at a Glance
 
 ```text

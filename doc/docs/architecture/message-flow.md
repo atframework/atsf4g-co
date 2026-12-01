@@ -24,7 +24,7 @@ title: 消息流与线程模型
 
 服务侧的 atbus、Redis、定时器和 DNS 完成回调在主 libuv loop 上交给业务任务。
 异步等待通过协程挂起并由 dispatcher 按 `task_id + sequence` 唤醒；
-同步计算不会因包装为协程而自动移到后台线程。依赖或专用运行时可包含独立线程。
+同步计算不会因包装为协程而自动移到后台线程。依赖或专用运行时可包含独立线程。Go 版本（`atsf4g-go`，开发中）针对多核协程池的 `ActorExecutor` 与令牌调度设计见[Go 版本框架（开发中）](golang-framework#actor-executor)。
 
 ### 客户端消息流（CS）
 

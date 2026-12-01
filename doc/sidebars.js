@@ -26,6 +26,7 @@ const sidebars = {
         'architecture/data-layer',
         'architecture/configuration',
         'architecture/telemetry',
+        'architecture/golang-framework',
       ],
     },
     {
@@ -66,6 +67,7 @@ const sidebars = {
         'development/rpc-unit-test',
         'development/atgateway-linux-benchmark',
         'development/libatbus-benchmark',
+        'development/libatbus-go-benchmark',
         'development/diagrams',
       ],
     },

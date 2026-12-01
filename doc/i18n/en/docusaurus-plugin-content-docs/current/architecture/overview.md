@@ -62,3 +62,5 @@ Dependencies can have background threads; Orbit's client runtime includes a sepa
 Follow the selected module's threading and lifetime rules. The
 `PROJECT_SERVER_FRAME_USE_STD_COROUTINE` switch toggles between the C++20 coroutine and libcopp cotask
 implementations, unified behind `task_type_traits.h` so business code does not need to be aware of the difference.
+
+On Go's multi-threaded worker pool, the in-progress Go framework uses `ActorExecutor` with a running token to preserve single-entity serialization while overlapping I/O waits; see [Go Framework (In Progress)](golang-framework#actor-executor).

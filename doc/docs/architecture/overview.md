@@ -60,3 +60,5 @@ flowchart LR
 这不表示所有依赖都没有后台线程；例如 Orbit client 运行时含独立线程与线程间队列。
 业务逻辑应遵循所用模块的线程与生命周期约定。`PROJECT_SERVER_FRAME_USE_STD_COROUTINE` 开关在 C++20 协程与 libcopp cotask 两套实现间
 切换，由 `task_type_traits.h` 统一抽象，业务代码无需感知差异。
+
+Go 版本框架（开发中）在多核协程池上改用 `ActorExecutor` 与令牌机制保证单对象串行与 I/O 并发，见[Go 版本框架（开发中）](golang-framework#actor-executor)。

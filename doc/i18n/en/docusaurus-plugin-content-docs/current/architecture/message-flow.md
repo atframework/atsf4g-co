@@ -25,7 +25,7 @@ The main function of each service process (e.g. `src/lobbysvr/service/app/lobbys
 Service-side atbus, Redis, timer, and DNS completion callbacks deliver results to business tasks on the main
 libuv loop. Asynchronous waits suspend a coroutine; dispatchers resume it by `task_id + sequence`.
 Wrapping synchronous computation in a coroutine does not move it to a background thread.
-Dependencies and specialized runtimes can have their own threads.
+Dependencies and specialized runtimes can have their own threads. For how the in-progress Go framework (`atsf4g-go`) adapts this model to Go's multi-threaded worker pool via `ActorExecutor` and tokens, see [Go Framework (In Progress)](golang-framework#actor-executor).
 
 ### Client Message Flow (CS)
 

@@ -1,0 +1,6 @@
+crypto,compression,payload_size,qps,throughput_Bps,recv_cpu_percent,send_cpu_percent,recv_peak_rss_kb,send_peak_rss_kb,compression_ratio,seq_gaps,errors,negotiated_crypto,negotiated_compression,steady_sec,sent_msgs,recv_msgs,recv_gc_cpu_percent,send_gc_cpu_percent,recv_numgc,send_numgc,recv_gomaxprocs,send_gomaxprocs,send_backpressure,recv_gogc
+none,none,200,966240,193247988,99.4,129.3,16076,16992,,0,0,none,none,13.0,14412124,14412124,18.7,13.9,4193,5594,12,12,57123,
+none,none,1024,612751,627456586,118.3,159.5,16348,18912,,0,0,none,none,13.0,9085420,9085420,26.2,31.6,8803,15838,12,12,39837,
+none,none,8192,211299,1730963741,200.6,152.6,31032,44448,,0,0,none,none,13.0,3167692,3167692,60.3,15.7,22732,7501,12,12,0,
+none,none,65536,30704,2012211410,204.8,127.8,30680,42480,,0,0,none,none,13.0,460794,460794,48.8,20.7,25744,7817,12,12,0,
+none,none,307200,7416,2278049819,196.0,134.5,33636,45088,,0,0,none,none,13.0,110266,110266,55.4,24.9,28694,9203,12,12,0,

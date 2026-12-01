@@ -41,6 +41,10 @@ title: 项目简介
 | [架构设计](architecture/overview) | 需要修改底层行为时查阅的设计与实现说明 |
 | [技术白皮书](whitepaper/overview) | WAL、事务、指标动态策略与 HPA 的问题分析、恢复设计及应用场景 |
 
+## Go 版本（开发中）
+
+配套的 Go 版本服务端框架 **[atsf4g-go](https://github.com/atframework/atsf4g-go)** 仍在开发中，共用与 C++ 版一致的通信协议与 RPC/协程任务模型，并针对 Go 协程池设计了 `ActorExecutor` 与令牌调度机制。其中通信总线 **[libatbus-go](https://github.com/atframework/libatbus-go)** 已完成开发，详见[Go 版本框架（开发中）](architecture/golang-framework)与[libatbus-go 性能测试](development/libatbus-go-benchmark)。
+
 ## 仓库结构速览
 
 ```text
