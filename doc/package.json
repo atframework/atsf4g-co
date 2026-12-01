@@ -30,7 +30,7 @@
     "echarts-gl": "2.1.0",
     "jsdom": "26.1.0",
     "mermaid": "11.16.0",
-    "playwright-core": "1.56.1"
+    "playwright-core": "1.65.1"
   },
   "browserslist": {
     "production": [

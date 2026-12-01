@@ -48,7 +48,7 @@ Recommended deployment settings:
 | Bandwidth-constrained WAN | TCP + `snappy` or `lz4` with `AES-GCM` | `snappy` is ~20% faster than `lz4` with a slightly better ratio; **do not enable `zstd` or `zlib` until per-message encoder allocation is fixed** (each `zstd` sender holds ~24 MB private RAM, requiring `GOMEMLIMIT` at high sender counts) |
 | Linux same-host IPC | TCP or `unix://`, encrypt as needed | Go does not implement `shm://`; `unix://` gains only 2%–5% over TCP, so choose by deployment convenience |
 | Central fan-in receiver (~1000 senders) | TCP + `AES-128-GCM`, no compression or `snappy` | Dedicate 3–4 CPU cores to the receiver and pin senders (`GOMAXPROCS=1`) to remaining cores; set receiver `GOMEMLIMIT` above the live heap (~700 MB at 1000 nodes / 300 KB, e.g. `1GiB`) to avoid 1.3 GB RSS without causing GC thrashing below live heap; keep default `GOGC` on large sender fleets |
-| Disallowed in production | Disable raw `ChaCha20` | Provides no authentication tag and is slower than `ChaCha20-Poly1305` in Go (-47% to -84%) |
+| Disallowed in production | Disable raw `ChaCha20` | Provides no authentication tag. In the Linux benchmarks without compression, throughput was 47%–84% lower than plaintext and 20%–69% lower than `ChaCha20-Poly1305` |
 
 ## Test Environment and Method {#method}
 

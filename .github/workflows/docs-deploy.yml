@@ -20,7 +20,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build-and-deploy:
-    runs-on: ubuntu-latest
+    # Pin the runner OS to a release supported by the diagram renderer's Playwright version.
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: doc
