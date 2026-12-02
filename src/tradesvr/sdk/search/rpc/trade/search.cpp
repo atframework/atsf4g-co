@@ -174,7 +174,7 @@ TRADE_SDK_SEARCH_API rpc::result_code_type get_orders(rpc::context& ctx,
   RPC_RETURN_CODE(first_error);
 }
 
-EXPLICIT_NODISCARD_ATTR TRADE_SDK_SEARCH_API rpc::result_code_type batch_get_product_basic(
+ATFW_EXPLICIT_NODISCARD_ATTR TRADE_SDK_SEARCH_API rpc::result_code_type batch_get_product_basic(
     rpc::context& ctx, int32_t order_type, gsl::span<const atfw::trade::DTradeMarketProductKey> product_keys,
     atfw::trade::SSTradeSearchBatchGetSalesBasicIndexRsp& response_body) {
   rpc::result_code_type::value_type ret = 0;
@@ -213,7 +213,7 @@ EXPLICIT_NODISCARD_ATTR TRADE_SDK_SEARCH_API rpc::result_code_type batch_get_pro
   RPC_RETURN_CODE(ret);
 }
 
-EXPLICIT_NODISCARD_ATTR TRADE_SDK_SEARCH_API rpc::result_code_type get_recommend_order_ticket(
+ATFW_EXPLICIT_NODISCARD_ATTR TRADE_SDK_SEARCH_API rpc::result_code_type get_recommend_order_ticket(
     rpc::context& ctx, const atfw::trade::DTradeRecommendOrderTicketRule& query,
     atfw::trade::DTradeRecommendOrderTicketResult& result, uint64_t random_seed) {
   rpc::result_code_type::value_type ret = PROJECT_NAMESPACE_ID::EN_SUCCESS;
@@ -258,7 +258,7 @@ EXPLICIT_NODISCARD_ATTR TRADE_SDK_SEARCH_API rpc::result_code_type get_recommend
   RPC_RETURN_CODE(ret);
 }
 
-EXPLICIT_NODISCARD_ATTR TRADE_SDK_SEARCH_API rpc::result_code_type get_recommend_product(
+ATFW_EXPLICIT_NODISCARD_ATTR TRADE_SDK_SEARCH_API rpc::result_code_type get_recommend_product(
     rpc::context& ctx, atfw::trade::DTradeRecommendProductRule& query,
     atfw::trade::DTradeRecommendProductResult& result) {
   rpc::result_code_type::value_type ret = PROJECT_NAMESPACE_ID::EN_SUCCESS;
@@ -320,7 +320,7 @@ EXPLICIT_NODISCARD_ATTR TRADE_SDK_SEARCH_API rpc::result_code_type get_recommend
   RPC_RETURN_CODE(ret);
 }
 
-EXPLICIT_NODISCARD_ATTR TRADE_SDK_SEARCH_API rpc::result_code_type query_standard_price(
+ATFW_EXPLICIT_NODISCARD_ATTR TRADE_SDK_SEARCH_API rpc::result_code_type query_standard_price(
     rpc::context& ctx, atfw::trade::DTradeBatchQueryStandardPriceRule& query,
     atfw::trade::DTradeBatchQueryStandardPriceResult& result) {
   rpc::result_code_type::value_type ret = PROJECT_NAMESPACE_ID::EN_SUCCESS;

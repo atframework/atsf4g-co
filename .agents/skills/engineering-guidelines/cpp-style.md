@@ -16,6 +16,10 @@ Detail companion to `SKILL.md`. Load when writing or reviewing C++ or protobuf c
   same rule; do not hand-edit derived output to hide an incompatible template.
 - Follow Google C++ Style except that functions and C++ types use STL-like lowercase with underscores; everything else
   (variables, parameters, namespaces, file names, comments) follows Google defaults.
+- Use named constants for numeric values that encode protocol rules, sizes, thresholds, limits, or timings. Reuse an
+  existing constant or define a narrowly scoped `constexpr` whose name conveys the meaning and units.
+- Require explicit comparisons in conditions for pointers and non-`bool` numeric values. Write
+  `if (x != nullptr)` for pointers and `if (0 != x)` for numeric values. A `bool` may be tested directly with `if (x)`.
 - Do not abbreviate identifiers. Function names, member/global/static variable names, protobuf type names, and
   protobuf field names must use full words. The ban is not limited to a fixed list: any similar shortened form is
   rejected. Examples of banned abbreviations: `pos`, `desc`, `opr`, `cnt`, `par`, `arr`, `buf`, `ptr`, `ts`, `len`,

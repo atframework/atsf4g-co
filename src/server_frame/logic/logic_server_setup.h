@@ -36,6 +36,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
+#include <functional>
+#include <list>
 #include <memory>
 #include <queue>
 #include <string>
@@ -95,6 +97,10 @@ struct ATFW_UTIL_SYMBOL_VISIBLE logic_server_timer {
 class logic_server_common_module : public atfw::atapp::module_impl {
  public:
   using etcd_keepalive_ptr_t = std::shared_ptr<atfw::atapp::etcd_keepalive>;
+
+  using suspend_stop_callback = std::function<bool()>;
+  using suspend_stop_handle = std::list<suspend_stop_callback>::iterator;
+
   using etcd_watcher_ptr_t = std::shared_ptr<atfw::atapp::etcd_watcher>;
 
   struct sys_rusage_t;
@@ -166,6 +172,15 @@ class logic_server_common_module : public atfw::atapp::module_impl {
 
   SERVER_FRAME_API int tick() override;
 
+  /**
+   * @brief 设置延迟stop的挂起检查
+   *
+   * @param fn 检查接口，返回true标识挂起。需要延迟退出。
+   * @return 挂起回调的handle
+   */
+  SERVER_FRAME_API suspend_stop_handle add_suspend_stop_callback(suspend_stop_callback&& fn);
+  SERVER_FRAME_API void remove_suspend_stop_callback(suspend_stop_handle& callback_handle);
+
   SERVER_FRAME_API int debug_stop_app();
 
   SERVER_FRAME_API bool is_closing() const noexcept;
@@ -178,7 +193,7 @@ class logic_server_common_module : public atfw::atapp::module_impl {
 
   SERVER_FRAME_API atfw::atapp::etcd_cluster* get_etcd_cluster();
 
-  static SERVER_FRAME_API bool suspend_stop_callback();
+  static SERVER_FRAME_API bool suspend_stop_callback_for_depend_module();
 
   SERVER_FRAME_API std::shared_ptr<::atfw::atapp::service_discovery_module> get_service_discovery_module();
 
@@ -288,6 +303,8 @@ class logic_server_common_module : public atfw::atapp::module_impl {
   ATFW_UTIL_FORCEINLINE const std::shared_ptr<logic_hpa_controller>& get_hpa_controller() { return hpa_controller_; }
 
  private:
+  bool suspend_stop_callback_for_self();
+
   int tick_update_remote_configures();
   void tick_stats();
 
@@ -295,6 +312,9 @@ class logic_server_common_module : public atfw::atapp::module_impl {
 
  private:
   std::unique_ptr<rpc::context> tick_context_;
+
+  std::list<suspend_stop_callback> suspend_stop_callback_;
+  std::list<suspend_stop_handle>* suspend_stop_pending_remove_;
 
   logic_server_common_module_configure static_conf_;
   time_t stop_log_timepoint_;

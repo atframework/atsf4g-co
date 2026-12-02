@@ -15,7 +15,8 @@
 
 namespace trade_service {
 template <class MainModule>
-int run(int argc, char* argv[], const char* source_file, logic_config::server_instance_config_loader_func load_config) {
+int run(int argc, char* argv[], const char* source_file, logic_config::server_instance_config_loader_func load_config,
+        void (*external_setup)(atfw::atapp::app&, MainModule&) = nullptr) {
   atfw::atapp::app app;
 
   std::string project_directory;
@@ -29,9 +30,13 @@ int run(int argc, char* argv[], const char* source_file, logic_config::server_in
     return result;
   }
 
-  app.add_module(atfw::memory::stl::make_shared<MainModule>());
+  auto main_mod = atfw::memory::stl::make_shared<MainModule>();
+  app.add_module(main_mod);
   app.add_module(ss_msg_dispatcher::me());
   app.add_module(db_msg_dispatcher::me());
+  if (external_setup != nullptr) {
+    (*external_setup)(app, *main_mod);
+  }
   return app.run(uv_default_loop(), argc, const_cast<const char**>(argv), nullptr);
 }
 }  // namespace trade_service

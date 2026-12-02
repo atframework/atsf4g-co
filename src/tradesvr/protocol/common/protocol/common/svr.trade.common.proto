@@ -58,6 +58,10 @@ message trade_product_percentage_info {
   int64 accmulate_count = 3;
 }
 
+message trade_product_single_price_info {
+  int64 min_price = 1;
+}
+
 message trade_product_distribution_summary {
   // 商品类型 @see DTradeOrderTicketMeta.type
   int32 order_type = 1;
@@ -91,6 +95,9 @@ message trade_product_distribution_summary {
 
   // 价格池数据(可选)
   trade_product_standard_price_info price_pool = 11;
+
+  // 单个商品(非价格池)的的价格信息
+  trade_product_single_price_info product_single_price_statistics = 21;
 }
 
 message trade_product_distribution_order_key {
@@ -144,6 +151,9 @@ message trade_product_distribution_order_detail {
   // 档位数据统计
   repeated trade_product_onsale_price_statistics order_price_statistics = 9;
 
-  // 价格池数据(可选)
+  // 价格池数据
   trade_product_standard_price_summary price_pool = 11;
+
+  // 单个商品(非价格池)的的价格信息
+  trade_product_single_price_info product_single_price_statistics = 21;
 }

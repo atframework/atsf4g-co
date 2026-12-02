@@ -3,6 +3,7 @@
 #include "logic/logic_server_setup.h"
 
 #include <common/file_system.h>
+#include <gsl/select-gsl.h>
 #include <time/time_utility.h>
 
 #include <atframe/atapp.h>
@@ -421,7 +422,8 @@ rpc::context &logic_server_get_current_tick_context() {
 
 SERVER_FRAME_API logic_server_common_module::logic_server_common_module(
     const logic_server_common_module_configure &static_conf)
-    : static_conf_(static_conf),
+    : suspend_stop_pending_remove_(nullptr),
+      static_conf_(static_conf),
       stop_log_timepoint_(0),
       server_remote_conf_global_version_(0),
       server_remote_conf_zone_version_(0),
@@ -487,8 +489,11 @@ SERVER_FRAME_API int logic_server_common_module::init() {
   // 设置依赖，阻止数据库和ss通信模块在 logic_server_common 前退出
   auto suspend_timeout = protobuf_to_chrono_duration<std::chrono::system_clock::duration>(
       get_app()->get_origin_configure().timer().stop_timeout());
-  ss_msg_dispatcher::me()->suspend_stop(suspend_timeout, suspend_stop_callback);
-  db_msg_dispatcher::me()->suspend_stop(suspend_timeout, suspend_stop_callback);
+  ss_msg_dispatcher::me()->suspend_stop(suspend_timeout, suspend_stop_callback_for_depend_module);
+  db_msg_dispatcher::me()->suspend_stop(suspend_timeout, suspend_stop_callback_for_depend_module);
+
+  // 自己注册延迟stop
+  suspend_stop(suspend_timeout, [this] { return suspend_stop_callback_for_self(); });
   return ret;
 }
 
@@ -654,6 +659,31 @@ SERVER_FRAME_API int logic_server_common_module::tick() {
   return ret;
 }
 
+SERVER_FRAME_API logic_server_common_module::suspend_stop_handle logic_server_common_module::add_suspend_stop_callback(
+    suspend_stop_callback &&fn) {
+  if (!fn) {
+    return suspend_stop_callback_.end();
+  }
+
+  return suspend_stop_callback_.insert(suspend_stop_callback_.end(), std::move(fn));
+}
+
+SERVER_FRAME_API void logic_server_common_module::remove_suspend_stop_callback(suspend_stop_handle &callback_handle) {
+  if (callback_handle == suspend_stop_callback_.end()) {
+    return;
+  }
+
+  // 回调执行期间的递归调用不允许删除handle，而是先记下来要删除哪些最后一起删
+  if (suspend_stop_pending_remove_ != nullptr) {
+    suspend_stop_pending_remove_->emplace_back(callback_handle);
+    callback_handle = suspend_stop_callback_.end();
+    return;
+  }
+
+  suspend_stop_callback_.erase(callback_handle);
+  callback_handle = suspend_stop_callback_.end();
+}
+
 SERVER_FRAME_API int logic_server_common_module::debug_stop_app() { return get_app()->stop(); }
 
 SERVER_FRAME_API bool logic_server_common_module::is_closing() const noexcept { return get_app()->is_closing(); }
@@ -714,7 +744,7 @@ SERVER_FRAME_API atfw::atapp::etcd_cluster *logic_server_common_module::get_etcd
   return &service_discovery_module->get_raw_etcd_ctx();
 }
 
-SERVER_FRAME_API bool logic_server_common_module::suspend_stop_callback() {
+SERVER_FRAME_API bool logic_server_common_module::suspend_stop_callback_for_depend_module() {
   logic_server_common_module *self = logic_server_last_common_module();
   if (nullptr == self) {
     return false;
@@ -864,6 +894,31 @@ logic_server_common_module::get_discovery_round_robin_node_by_type_zone(logic_hp
 
   const auto *metadata = logic_hpa_discovery_select(type_id, mode);
   return index_set->get_node_by_round_robin(metadata);
+}
+
+bool logic_server_common_module::suspend_stop_callback_for_self() {
+  std::list<suspend_stop_handle> pending_remove;
+  if (suspend_stop_pending_remove_ == nullptr) {
+    suspend_stop_pending_remove_ = &pending_remove;
+  }
+  auto cleanup_pending_remove = gsl::finally([&pending_remove, this] {
+    if (suspend_stop_pending_remove_ == &pending_remove) {
+      suspend_stop_pending_remove_ = nullptr;
+    }
+
+    for (auto &erase_handle : pending_remove) {
+      suspend_stop_callback_.erase(erase_handle);
+    }
+  });
+
+  // 重入插入list元素不会导致原迭代器失效，删除会被延迟
+  for (auto iter = suspend_stop_callback_.begin(); iter != suspend_stop_callback_.end(); ++iter) {
+    if ((*iter)()) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 int logic_server_common_module::tick_update_remote_configures() {

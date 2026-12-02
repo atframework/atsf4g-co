@@ -1,0 +1,42 @@
+# Copyright 2026 atframework
+# Licensed under the Apache License, Version 2.0 (the "License");
+
+project_service_declare_instance(
+  "tradesvr-order"
+  "${CMAKE_CURRENT_LIST_DIR}"
+  INCLUDE_DIR
+  "${TRADE_SERVICE_INCLUDE_DIR}"
+  HEADERS
+  "data/order_utility.h"
+  "data/order_ticket.h"
+  "data/order_ticket_participator_handle.h"
+  "data/order_ticket_subscriber.h"
+  "data/order_ticket_wal_handle.h"
+  "logic/global_order_manager.h"
+  "logic/internal_algorithm_for_leak_checking.h"
+  "logic/internal_algorithm_for_order_ticket_common.h"
+  "logic/internal_algorithm_for_order_ticket_price.h"
+  "logic/internal_algorithm_for_order_ticket_recommend_sp.h"
+  SOURCES
+  "data/order_utility.cpp"
+  "data/order_ticket.cpp"
+  "data/order_ticket_participator_handle.cpp"
+  "data/order_ticket_subscriber.cpp"
+  "data/order_ticket_wal_handle.cpp"
+  "logic/global_order_manager.cpp"
+  "logic/internal_algorithm_for_leak_checking.cpp"
+  "logic/internal_algorithm_for_order_ticket_common.cpp"
+  "logic/internal_algorithm_for_order_ticket_price.cpp"
+  "logic/internal_algorithm_for_order_ticket_recommend_sp.cpp"
+  MAIN_SOURCES
+  "${CMAKE_CURRENT_LIST_DIR}/app/trade_order_main.cpp"
+  RESOURCE_DIRECTORIES
+  "tradesvr-order/log"
+  USE_SERVICE_SDK
+  "lobbysvr-sdk"
+  "trade-sdk-order"
+  "trade-sdk-index"
+  USE_SERVICE_PROTOCOL
+  "trade-protocol-order-config"
+  GENERATED_FLOW_NAMES
+  "atframework.trade.TradeOrderService")

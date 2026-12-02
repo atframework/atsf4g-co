@@ -264,7 +264,7 @@ message SSTradeOrderSlotTransferSync {
   repeated DTradeOrderSlotTransferSync transfer_data = 1;
 }
 
-message SSTradeGetProductStatisticsReq {
+message SSTradeOrderGetProductStatisticsReq {
   DTradeMarketProductKey product_key = 1;
   bool need_clear_cache = 2;
   int32 slot_id = 3;
@@ -272,8 +272,8 @@ message SSTradeGetProductStatisticsReq {
   int32 order_type = 5;
 }
 
-message SSTradeGetProductStatisticsRsp {
-  SSTradeGetProductStatisticsReq ss_req = 1;
+message SSTradeOrderGetProductStatisticsRsp {
+  SSTradeOrderGetProductStatisticsReq ss_req = 1;
   int32 error_code = 2;
   trade_product_statistics_detail_by_cycle statistics_info = 3;
 }
@@ -323,6 +323,16 @@ message SSTradeOrderGmRsp {
   oneof cmd {
     trade_product_standard_price_by_price_key standard_price = 2;  // 查询商品sp价格
   }
+}
+
+message SSTradeOrderProductStandardPriceSync {
+  message OneProductStandardPrice {
+    DTradeMarketProductKey product_key = 1;
+    trade_product_standard_price_summary sp_info = 2;
+    int32 slot_id = 3;
+    int32 order_type = 4;
+  }
+  repeated OneProductStandardPrice product_standard_price_list = 1;
 }
 
 // Index -> Order : 拉取商品分布、价格池
@@ -438,7 +448,7 @@ service TradeOrderService {
     };
   };
 
-  rpc get_product_stat_info(SSTradeGetProductStatisticsReq) returns (SSTradeGetProductStatisticsRsp) {
+  rpc get_product_stat_info(SSTradeOrderGetProductStatisticsReq) returns (SSTradeOrderGetProductStatisticsRsp) {
     option (atframework.rpc_options) = {
       api_name: "查询商品交易统计数据"
       allow_no_wait: true
@@ -475,6 +485,12 @@ service TradeOrderService {
   rpc trade_gm_set(SSTradeOrderGmReq) returns (SSTradeOrderGmRsp) {
     option (atframework.rpc_options) = {
       api_name: "gm 设置"
+    };
+  };
+
+  rpc product_sp_sync(stream SSTradeOrderProductStandardPriceSync) returns (google.protobuf.Empty) {
+    option (atframework.rpc_options) = {
+      api_name: "商品基准价格同步"
     };
   };
 
