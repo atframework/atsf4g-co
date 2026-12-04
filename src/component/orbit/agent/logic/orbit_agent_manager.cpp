@@ -938,8 +938,7 @@ rpc::result_code_type orbit_agent_manager::handle_client_exit(rpc::context& ctx,
   } else {
     if (client_record->state != atfw::orbit::EN_CLIENT_STATE_EXITING) {
       // 存在句柄 等待超时 或者 exit
-      client_record->force_kill_timepoint =
-          util::time::time_utility::get_sys_now() + kDefaultClientForceCleanupDelaySec;
+      client_record->force_kill_timepoint = get_force_kill_timepoint();
       client_record->exit_reason = request.exit_reason();
       client_record->exit_code = request.exit_code();
       set_client_state(client_record, atfw::orbit::EN_CLIENT_STATE_EXITING);
@@ -1753,4 +1752,8 @@ void orbit_agent_manager::agent_fatal_error() {
   agent_online_ = false;
   update_etcd_load_snapshot();
   // TODO(yousongyang): 后续退出流程
+}
+
+time_t orbit_agent_manager::get_force_kill_timepoint() {
+  return util::time::time_utility::get_sys_now() + kDefaultClientForceCleanupDelaySec;
 }

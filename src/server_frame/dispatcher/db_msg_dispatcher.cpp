@@ -174,20 +174,32 @@ local index_field = "__index_number"
 local fields = redis.call('HKEYS', KEYS[1])
 local current_len = #fields
 
-if current_len >= max_len + 1 then
-    local min_idx = nil
-    for _, field in ipairs(fields) do
+if max_len > 0 and current_len >= max_len + 1 then
+    local need_del_two = (current_len >= max_len + 2)
+    local min1 = nil
+    local min2 = nil
+
+    for i = 1, #fields do
+        local field = fields[i]
         if field ~= index_field then
             local num = tonumber(field)
             if num ~= nil then
-                if min_idx == nil or num < min_idx then
-                    min_idx = num
+                if min1 == nil or num < min1 then
+                    min2 = min1
+                    min1 = num
+                elseif need_del_two and (min2 == nil or num < min2) then
+                    min2 = num
                 end
             end
         end
     end
-    if min_idx ~= nil then
-        redis.call('HDEL', KEYS[1], tostring(min_idx))
+
+    if min1 ~= nil then
+        if need_del_two and min2 ~= nil then
+            redis.call('HDEL', KEYS[1], tostring(min1), tostring(min2))
+        else
+            redis.call('HDEL', KEYS[1], tostring(min1))
+        end
     end
 end
 

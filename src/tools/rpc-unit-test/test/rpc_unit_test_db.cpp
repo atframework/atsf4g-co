@@ -673,10 +673,10 @@ CASE_TEST(rpc_unit_test, db_kl_add_index_eviction_contract) {
     res = RPC_AWAIT_CODE_RESULT(
         rpc::db::hash_table::key_list::get_all(ctx, kTestDbChannel, "ut:kl:evict-max0", output, nullptr));
     CASE_EXPECT_EQ(0, res);
-    CASE_EXPECT_EQ(1, static_cast<int>(output.size()));
-    if (output.size() == 1) {
+    CASE_EXPECT_EQ(2, static_cast<int>(output.size()));
+    if (output.size() == 2) {
       // The evicted index is never reused: the survivor carries the second allocated index.
-      CASE_EXPECT_EQ(2, static_cast<int>(output[0].list_index));
+      CASE_EXPECT_EQ(2, static_cast<int>(output[1].list_index));
     }
     RPC_RETURN_CODE(0);
   });

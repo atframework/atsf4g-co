@@ -278,6 +278,7 @@ class orbit_agent_manager : public util::design_pattern::singleton<orbit_agent_m
 
   void load_record_to_json();
   void try_sync_load_to_etcd();
+  time_t get_force_kill_timepoint();
 
   void delete_client(const orbit_agent_client_record_ptr& client_record);
 

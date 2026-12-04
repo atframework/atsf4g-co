@@ -565,8 +565,6 @@ CASE_TEST(server_frame_unit_test, db_lua_script_kl_add_index_behavior) {
   CASE_EXPECT_TRUE(lua.hget(key, "5", field_value));
   CASE_EXPECT_EQ("&entry-5", field_value);
 
-  // max_len 0: the counter field counts against the budget, so exactly one data entry is kept and
-  // every add replaces the previous one.
   const std::string solo_key = "unit-test:lua:kl-solo";
   CASE_EXPECT_TRUE(run_script_checked(lua, script, solo_key, {"0", "&solo-1"}, reply));
   CASE_EXPECT_TRUE(reply.is_ok);
@@ -575,10 +573,10 @@ CASE_TEST(server_frame_unit_test, db_lua_script_kl_add_index_behavior) {
   CASE_EXPECT_TRUE(run_script_checked(lua, script, solo_key, {"0", "&solo-2"}, reply));
   CASE_EXPECT_TRUE(reply.is_ok);
   CASE_EXPECT_EQ("2", reply.value);
-  CASE_EXPECT_FALSE(lua.hget(solo_key, "1", field_value));
+  CASE_EXPECT_TRUE(lua.hget(solo_key, "1", field_value));
   CASE_EXPECT_TRUE(lua.hget(solo_key, "2", field_value));
   CASE_EXPECT_EQ("&solo-2", field_value);
-  CASE_EXPECT_EQ(2, lua.hfield_count(solo_key));
+  CASE_EXPECT_EQ(3, lua.hfield_count(solo_key));
 }
 
 // server_frame component: kCompareAndSetHashTable behavior contract through the production
@@ -944,10 +942,10 @@ CASE_TEST(server_frame_unit_test, db_script_kl_add_index_contract) {
 
         res = RPC_AWAIT_CODE_RESULT(rpc::db::hash_table::key_list::get_all(ctx, channel, max0_key, output, nullptr));
         CASE_EXPECT_EQ(0, res);
-        CASE_EXPECT_EQ(1, static_cast<int>(output.size()));
-        if (output.size() == 1 && output[0].message) {
-          CASE_EXPECT_EQ("solo-2", cast_login_auth(output[0].message).access_token_code());
-          CASE_EXPECT_EQ(2, static_cast<int>(output[0].list_index));
+        CASE_EXPECT_EQ(2, static_cast<int>(output.size()));
+        if (output.size() == 2 && output[1].message) {
+          CASE_EXPECT_EQ("solo-2", cast_login_auth(output[1].message).access_token_code());
+          CASE_EXPECT_EQ(2, static_cast<int>(output[1].list_index));
         }
         RPC_RETURN_CODE(0);
       });

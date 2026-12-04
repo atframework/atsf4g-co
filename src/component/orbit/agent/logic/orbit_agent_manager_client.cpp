@@ -24,8 +24,6 @@
 
 namespace {
 
-constexpr time_t kDefaultClientForceCleanupDelaySec = 5;
-
 constexpr const char* kOrbitArgsConfigEnvPrefix = "--config_env";
 constexpr const char* kOrbitStartTimeout = "--start_timeout";
 constexpr const char* kOrbitClientInstanceIdArg = "--orbit-client-instance-id";
@@ -842,7 +840,7 @@ void orbit_agent_manager::stop_client_process(const orbit_agent_client_record_pt
     return;
   }
   // 设置超时时间
-  client_record->force_kill_timepoint = util::time::time_utility::get_sys_now() + kDefaultClientForceCleanupDelaySec;
+  client_record->force_kill_timepoint = get_force_kill_timepoint();
   client_record->exit_reason = exit_reason;
   client_record->exit_code = exit_code;
   set_client_state(client_record, atfw::orbit::EN_CLIENT_STATE_EXITING);

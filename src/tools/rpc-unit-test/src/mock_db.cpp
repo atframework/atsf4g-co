@@ -1043,10 +1043,15 @@ int32_t mock_db::on_kl_add_index(const rpc::db::hash_table::unit_test_request &r
   // when the data entries reach max_list_length (entries >= max, even for max 0: one entry is kept)
   // and removes exactly one entry before the new index is allocated — the entry with the smallest
   // index, which is not necessarily the oldest insertion position after update/remove operations.
-  if (!record.entries.empty() && record.entries.size() >= req.max_list_length) {
+  if (!record.entries.empty() && req.max_list_length != 0 && record.entries.size() >= req.max_list_length) {
     auto min_iter = std::min_element(record.entries.begin(), record.entries.end(),
                                      [](const kl_entry &l, const kl_entry &r) { return l.index < r.index; });
     record.entries.erase(min_iter);
+    if (record.entries.size() >= req.max_list_length) {
+      min_iter = std::min_element(record.entries.begin(), record.entries.end(),
+                                       [](const kl_entry &l, const kl_entry &r) { return l.index < r.index; });
+      record.entries.erase(min_iter);
+    }
   }
   const absl::string_view store_full_name = req.store->GetDescriptor()->full_name();
   record.entries.push_back(
@@ -1102,8 +1107,8 @@ int32_t mock_db::on_km_get_all(const rpc::db::hash_table::unit_test_request &req
 
   for (const auto &entry : record->entries) {
     db_key_map_message_result_t output;
-    int32_t res = make_km_entry(*req.ctx, gsl::string_view{entry.second.type_name},
-                                gsl::string_view{entry.second.data}, output);
+    int32_t res =
+        make_km_entry(*req.ctx, gsl::string_view{entry.second.type_name}, gsl::string_view{entry.second.data}, output);
     if (res < 0) {
       return res;
     }
@@ -1144,8 +1149,8 @@ int32_t mock_db::on_km_get_by_map_keys(const rpc::db::hash_table::unit_test_requ
       continue;
     }
     db_key_map_message_result_t output;
-    int32_t res = make_km_entry(*req.ctx, gsl::string_view{iter->second.type_name},
-                                gsl::string_view{iter->second.data}, output);
+    int32_t res =
+        make_km_entry(*req.ctx, gsl::string_view{iter->second.type_name}, gsl::string_view{iter->second.data}, output);
     if (res < 0) {
       return res;
     }
