@@ -349,11 +349,17 @@ message DTradeOrderTicketSearchBound {
 }
 
 message DTradeOrderTicketSearchRule {
-  int32 trade_market_id = 2;
+  int32 trade_market_id = 1;
   // 索引一级大类
-  int32 major_index_type = 6;
+  int32 major_index_type = 2;
   // 索引二级大类
-  int32 minor_index_type = 7;
+  int32 minor_index_type = 3;
+
+  int32 min_rarity = 4;
+  int32 max_rarity = 5;
+
+  // 使用自定义索引加速检索
+  repeated DTradeIndexCustomTypeKey custom_index_type = 6;
 
   // Tag型标签(Has检查)(不限制则不需要填入该Type)(多个Type && 关系 一个Type多个值 || 关系)
   repeated DTradeOrderTicketSearchTag item_tag = 8;
@@ -467,9 +473,13 @@ message DTradeIndexSearchBound {
 
 message DTradeProductSearchRule {
   // 索引一级大类
-  int32 major_index_type = 6;
+  int32 major_index_type = 1;
   // 索引二级大类
-  int32 minor_index_type = 7;
+  int32 minor_index_type = 2;
+
+  // 稀有度
+  int32 min_rarity = 4;
+  int32 max_rarity = 5;
 
   // Tag型标签(Has检查)(不限制则不需要填入该Type)(多个Type && 关系 一个Type多个值 || 关系)
   repeated DTradeOrderTicketSearchTag item_tag = 8;
@@ -499,10 +509,7 @@ message DTradeIndexRarityCustomIndexTypeSearchRule {
   DTradeIndexSearchBasicRule filter_rule = 1;
   int64 count = 2;
 
-  int32 min_rarity = 3;
-  int32 max_rarity = 4;
-
-  // 穿戴类型的特殊索引
+  // 自定义索引类型
   repeated DTradeIndexCustomTypeKey custom_index_type = 5;
 }
 
@@ -678,6 +685,9 @@ message DUserTradeMarketLogic {
 message DTradeRecommendOrderTicketBasicRule {
   DTradeOrderTicketSearchRule filter_rule = 1;
   int64 count = 2;
+
+  int32 min_rarity = 3;
+  int32 max_rarity = 4;
 }
 
 message DTradeRecommendOrderTicketBasicResult {
@@ -688,10 +698,6 @@ message DTradeRecommendOrderTicketBasicResult {
 message DTradeRecommendOrderTicketRarityCustomIndexTypeRule {
   DTradeOrderTicketSearchRule filter_rule = 1;
   int64 count = 2;
-
-  int32 min_rarity = 3;
-  int32 max_rarity = 4;
-  repeated DTradeIndexCustomTypeKey custom_index_type = 5;
 }
 
 message DTradeRecommendOrderTicketRarityCustomIndexTypeResult {

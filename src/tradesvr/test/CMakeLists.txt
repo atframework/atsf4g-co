@@ -1,21 +1,45 @@
 # Copyright 2026 atframework
 # Licensed under the Apache License, Version 2.0 (the "License");
 
-project_add_rpc_unit_test(
+if(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS)
+  project_add_rpc_unit_test(
+    TARGET ${PROJECT_NAME}-trade-order-recovery-unit-test
+    COMPONENT trade-order
+    CATEGORY service
+    SOURCES "${CMAKE_CURRENT_LIST_DIR}/trade_order_slot_recovery_test.cpp"
+    LINK_LIBRARIES service::tradesvr-order::private
+    FEATURES DB
+    LABELS fast
+    TIMEOUT 60)
+
+  project_add_rpc_unit_test(
+    TARGET
+    ${PROJECT_NAME}-trade-sdk-unit-test
+    COMPONENT
+    trade
+    CATEGORY
+    sdk
+    SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/trade_test_batch_rpc.cpp"
+    LINK_LIBRARIES
+    sdk::trade-sdk-order
+    sdk::trade-sdk-search
+    FEATURES
+    SS
+    LABELS
+    fast
+    TIMEOUT
+    60)
+endif()
+
+project_add_normal_unit_test(
   TARGET
-  ${PROJECT_NAME}-trade-sdk-unit-test
+  ${PROJECT_NAME}-trade-order-statistics-unit-test
   COMPONENT
-  trade
-  CATEGORY
-  sdk
+  trade-order
   SOURCES
-  "${CMAKE_CURRENT_LIST_DIR}/trade_test_batch_rpc.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/trade_order_onsale_statistics_test.cpp"
   LINK_LIBRARIES
-  sdk::trade-sdk-order
-  sdk::trade-sdk-search
-  FEATURES
-  SS
+  service::tradesvr-order::private
   LABELS
-  fast
-  TIMEOUT
-  60)
+  fast)

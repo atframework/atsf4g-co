@@ -28,7 +28,9 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "trade/trade_index_ulility.h"
 
@@ -93,6 +95,8 @@ TRADE_SDK_COMMON_API void normalize(atfw::trade::DTradeOrderTicketLabel &label);
 
 TRADE_SDK_COMMON_API void normalize(atfw::trade::DTradeOrderTicketSearchRule &rule);
 
+TRADE_SDK_COMMON_API void normalize(std::unordered_map<int32_t, std::vector<int64_t>> &custom_index);
+
 TRADE_SDK_COMMON_API bool product_key_is_valid(const atfw::trade::DTradeMarketProductKey &key);
 
 TRADE_SDK_COMMON_API bool price_key_is_valid(const atfw::trade::DTradeStandardPriceKey &key);
@@ -154,6 +158,10 @@ class product_label_view_key {
   TRADE_SDK_COMMON_API product_label_view_key make_page_start() const noexcept;
 
   TRADE_SDK_COMMON_API bool match(const atfw::trade::DTradeOrderTicketLabel &label) const noexcept;
+
+  TRADE_SDK_COMMON_API bool match(
+      const atfw::trade::DTradeOrderTicketLabel &label,
+      const std::unordered_map<int32_t, std::vector<int64_t>> &custom_indexes) const noexcept;
 
   TRADE_SDK_COMMON_API bool operator==(const product_label_view_key &other) const noexcept;
 

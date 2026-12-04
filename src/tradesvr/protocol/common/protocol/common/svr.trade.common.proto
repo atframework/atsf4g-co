@@ -88,7 +88,8 @@ message trade_product_distribution_summary {
   trade_product_deal_statistics_data summary_deal_stat = 8;
 
   // 档位数据统计汇总
-  repeated trade_product_onsale_price_statistics summary_order_price_statistics = 9;
+  repeated trade_product_onsale_price_statistics summary_order_price_statistics = 9;  // 兼容旧的逐价数据
+  repeated DTradeMarketProductOnSaleDistribution summary_price_ranges = 22;
 
   // 优先百分比统计汇总
   repeated trade_product_percentage_info summary_price_percentage = 10;
@@ -149,7 +150,8 @@ message trade_product_distribution_order_detail {
   trade_product_deal_statistics_data order_deal_statistics = 8;
 
   // 档位数据统计
-  repeated trade_product_onsale_price_statistics order_price_statistics = 9;
+  repeated trade_product_onsale_price_statistics order_price_statistics = 9;  // 兼容旧的逐价数据
+  repeated DTradeMarketProductOnSaleDistribution price_ranges = 22;
 
   // 价格池数据
   trade_product_standard_price_summary price_pool = 11;

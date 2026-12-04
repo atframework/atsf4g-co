@@ -59,7 +59,7 @@ message ExcelTradeMarket {
   int32 so_amount_limit = 6 [(org.xresloader.field_required) = true, (org.xresloader.validator) = ">=1"];
   int32 currency_type = 11
       [(org.xresloader.field_required) = true, (org.xresloader.validator) = "ExcelItemType_type_id"];
-  int32 valid_price = 12
+  int32 valid_price_id = 12
       [(org.xresloader.field_required) = true, (org.xresloader.validator) = "ExcelTradeValidPrice_id"];
   bool random_item = 13 [(org.xresloader.field_required) = true];
   EnTradeMarketType market_type = 14 [(org.xresloader.field_required) = true];
@@ -118,8 +118,8 @@ message ExcelTradeCommodity {
   int32 system_buy_price_coefficient = 10;
   google.protobuf.Duration system_buy_time = 11;
   int32 tax_percentage = 12 [(org.xresloader.field_required) = true, (org.xresloader.validator) = "0-1000"];
-  int32 price_upper_limit = 13 [(org.xresloader.field_required) = true, (org.xresloader.validator) = ">0"];
-  int32 price_lower_limit = 14 [(org.xresloader.field_required) = true, (org.xresloader.validator) = ">0"];
+  int64 price_upper_limit = 13 [(org.xresloader.field_required) = true, (org.xresloader.validator) = ">0"];
+  int64 price_lower_limit = 14 [(org.xresloader.field_required) = true, (org.xresloader.validator) = ">0"];
   int32 trade_amount_coefficient = 15
       [(org.xresloader.field_required) = true, (org.xresloader.validator) = "ExcelTradeAmountCoefficient_id_group"];
   int32 increse_percentage_limit = 16 [(org.xresloader.field_required) = true, (org.xresloader.validator) = ">=0"];
@@ -129,7 +129,7 @@ message ExcelTradeCommodity {
       [(org.xresloader.field_required) = true, (org.xresloader.validator) = "ExcelTradeValidTime_id"];
   int32 sale_count_limit = 20 [(org.xresloader.validator) = ">=0"];
   int32 purchase_count_limit = 21 [(org.xresloader.validator) = ">=0"];
-  int32 publish_cost = 22 [(org.xresloader.validator) = ">=0"];
+  int64 publish_cost = 22 [(org.xresloader.validator) = ">=0"];
   bool is_calculate_sp = 23 [(org.xresloader.field_required) = true];
   bool force_save_db = 25;
 }
@@ -192,7 +192,13 @@ message ExcelTradeAmountCoefficient {
 message ExcelTradeSearchOrder {
   option (xrescode.loader) = {
     file_path: "trade_search_order.bytes"
-    indexes: { fields: "item_major_type" fields: "item_minor_type" name: "item_type" index_type: EN_INDEX_KV allow_not_found: true }
+    indexes: {
+      fields: "item_major_type"
+      fields: "item_minor_type"
+      name: "item_type"
+      index_type: EN_INDEX_KV
+      allow_not_found: true
+    }
 
     tags: "server"
   };

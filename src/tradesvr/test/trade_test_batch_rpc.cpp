@@ -22,6 +22,7 @@
 #include <rpc/trade/search.h>
 #include <rpc/trade_order/tradeorderservice.atfw.gen.h>
 #include <rpc/trade_search/tradesearchservice.atfw.gen.h>
+#include <trade/trade_algorithm.h>
 
 #include <chrono>
 #include <cstdint>
@@ -41,6 +42,107 @@ static bool add_node(atfw::testing::runtime& test, uint64_t id, const char* name
   auto remote = test.discovery().add_node(node);
   CASE_EXPECT_TRUE(!!remote);
   return !!remote;
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_sdk, custom_index_view_key_identity) {
+  atfw::trade::DTradeOrderTicketSearchRule rule;
+  rule.set_trade_market_id(9);
+  auto* custom_index = rule.add_custom_index_type();
+  custom_index->set_type_id(42);
+  custom_index->add_type_value(200);
+  custom_index->add_type_value(100);
+
+  auto reordered_rule = rule;
+  reordered_rule.mutable_custom_index_type(0)->mutable_type_value()->SwapElements(0, 1);
+  atfw::trade_api::product_label_view_key left{rule};
+  atfw::trade_api::product_label_view_key right{reordered_rule};
+  CASE_EXPECT_TRUE(atfw::trade_api::product_label_view_key::equal(left, right));
+  CASE_EXPECT_EQ(left.hash_code(), right.hash_code());
+
+  auto different_rule = rule;
+  different_rule.mutable_custom_index_type(0)->set_type_value(0, 300);
+  atfw::trade_api::product_label_view_key different{different_rule};
+  CASE_EXPECT_FALSE(atfw::trade_api::product_label_view_key::equal(left, different));
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_sdk, custom_index_view_key_match) {
+  atfw::trade::DTradeOrderTicketSearchRule rule;
+  rule.set_major_index_type(11);
+  auto* custom_index = rule.add_custom_index_type();
+  custom_index->set_type_id(42);
+  custom_index->add_type_value(101);
+  custom_index->add_type_value(202);
+  auto* required_custom_index = rule.add_custom_index_type();
+  required_custom_index->set_type_id(7);
+  required_custom_index->add_type_value(900);
+
+  atfw::trade_api::product_label_view_key view_key{rule};
+  atfw::trade::DTradeOrderTicketLabel label;
+  label.set_major_index_type(11);
+  std::unordered_map<int32_t, std::vector<int64_t>> custom_indexes{{42, {202, 303}}, {7, {900}}};
+  CASE_EXPECT_TRUE(view_key.match(label, custom_indexes));
+
+  custom_indexes[42] = {303};
+  CASE_EXPECT_FALSE(view_key.match(label, custom_indexes));
+  custom_indexes[42] = {202};
+  custom_indexes[7] = {901};
+  CASE_EXPECT_FALSE(view_key.match(label, custom_indexes));
+  custom_indexes.clear();
+  CASE_EXPECT_FALSE(view_key.match(label, custom_indexes));
+
+  atfw::trade::DTradeOrderTicketSearchRule no_custom_rule;
+  no_custom_rule.set_major_index_type(11);
+  atfw::trade_api::product_label_view_key no_custom_view_key{no_custom_rule};
+  CASE_EXPECT_TRUE(no_custom_view_key.match(label, custom_indexes));
+
+  custom_indexes[42] = {202};
+  custom_indexes[7] = {900};
+  label.set_major_index_type(12);
+  CASE_EXPECT_FALSE(view_key.match(label, custom_indexes));
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_sdk, rarity_view_key_rules) {
+  atfw::trade::DTradeOrderTicketSearchRule unbounded_rule;
+  unbounded_rule.set_trade_market_id(9);
+  unbounded_rule.set_min_rarity(3);
+  atfw::trade_api::product_label_view_key unbounded{unbounded_rule};
+  CASE_EXPECT_EQ(3, unbounded.get_search_rule().min_rarity());
+  CASE_EXPECT_EQ(0, unbounded.get_search_rule().max_rarity());
+
+  atfw::trade::DTradeOrderTicketLabel label;
+  label.set_rarity(2);
+  CASE_EXPECT_FALSE(unbounded.match(label));
+  label.set_rarity(3);
+  CASE_EXPECT_TRUE(unbounded.match(label));
+  label.set_rarity(6);
+  CASE_EXPECT_TRUE(unbounded.match(label));
+  auto different_rarity_label = label;
+  different_rarity_label.set_rarity(7);
+  CASE_EXPECT_FALSE(atfw::trade_api::product_label_view_key::equal(label, different_rarity_label));
+
+  auto bounded_rule = unbounded_rule;
+  bounded_rule.set_max_rarity(5);
+  atfw::trade_api::product_label_view_key bounded{bounded_rule};
+  CASE_EXPECT_FALSE(bounded.match(label));
+  CASE_EXPECT_TRUE(unbounded.check_subview(bounded, true));
+  CASE_EXPECT_FALSE(bounded.check_subview(unbounded, true));
+
+  auto invalid_range_rule = bounded_rule;
+  invalid_range_rule.set_min_rarity(5);
+  invalid_range_rule.set_max_rarity(3);
+  atfw::trade_api::product_label_view_key normalized{invalid_range_rule};
+  CASE_EXPECT_EQ(5, normalized.get_search_rule().max_rarity());
+  CASE_EXPECT_FALSE(atfw::trade_api::product_label_view_key::equal(unbounded, bounded));
+
+  atfw::trade::DTradeProductSearchRule product_rule;
+  product_rule.set_min_rarity(2);
+  product_rule.set_max_rarity(4);
+  atfw::trade_api::product_label_view_key product_view_key{9, product_rule};
+  CASE_EXPECT_EQ(2, product_view_key.get_search_rule().min_rarity());
+  CASE_EXPECT_EQ(4, product_view_key.get_search_rule().max_rarity());
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)

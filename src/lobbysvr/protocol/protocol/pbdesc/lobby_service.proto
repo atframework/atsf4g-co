@@ -9,7 +9,9 @@ option cc_enable_arenas = true;
 import "google/protobuf/empty.proto";
 import "protocol/extension/atframework.proto";
 
+import "protocol/pbdesc/com.struct.proto";
 import "protocol/pbdesc/svr.struct.cache.proto";
+import "protocol/pbdesc/svr.struct.trade.proto";
 
 option go_package = "github.com/atframework/atsf4g-co/lobbysvr/protocol/protocol/pbdesc";
 
@@ -73,6 +75,19 @@ message SSMailUpdateGlobalMailsSync {}
 ////  邮件相关协议到此结束
 /////////////////////////////////////////////////////
 
+/////////////////////////////////////////////////////
+////  此处开始是交易行服务的协议
+/////////////////////////////////////////////////////
+// ====== 匹配数据变化事件通知 ======
+message SSTradeOrderTicketEventSync {
+  repeated DUserIDKey user_keys = 1;
+  atframework.trade.user_trade_order_update data = 2;
+}
+
+/////////////////////////////////////////////////////
+////  交易行服务的协议到此结束
+/////////////////////////////////////////////////////
+
 // 提供 lobbysvr 内部服务之间的 RPC 接口定义。
 service LobbysvrService {
   option (atframework.service_options) = {
@@ -132,6 +147,14 @@ service LobbysvrService {
       api_name: "通知服务器全服邮件刷新"
       descriptions: "notify server to update global mails"
       allow_no_wait: true
+    };
+  };
+
+  rpc trade_order_ticket_event_sync(stream SSTradeOrderTicketEventSync) returns (google.protobuf.Empty) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "委托单事件同步"
+      descriptions: "notify another server instance to sync trade order ticket events"
     };
   };
 }

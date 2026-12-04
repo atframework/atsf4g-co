@@ -16,7 +16,8 @@ project_service_declare_instance(
   "logic/internal_algorithm_for_leak_checking.h"
   "logic/internal_algorithm_for_order_ticket_common.h"
   "logic/internal_algorithm_for_order_ticket_price.h"
-  "logic/internal_algorithm_for_order_ticket_recommend_sp.h"
+  "logic/internal_algorithm_for_order_ticket_recommend_score.h"
+  "logic/order_onsale_price_statistics.h"
   SOURCES
   "data/order_utility.cpp"
   "data/order_ticket.cpp"
@@ -27,7 +28,8 @@ project_service_declare_instance(
   "logic/internal_algorithm_for_leak_checking.cpp"
   "logic/internal_algorithm_for_order_ticket_common.cpp"
   "logic/internal_algorithm_for_order_ticket_price.cpp"
-  "logic/internal_algorithm_for_order_ticket_recommend_sp.cpp"
+  "logic/internal_algorithm_for_order_ticket_recommend_score.cpp"
+  "logic/order_onsale_price_statistics.cpp"
   MAIN_SOURCES
   "${CMAKE_CURRENT_LIST_DIR}/app/trade_order_main.cpp"
   RESOURCE_DIRECTORIES

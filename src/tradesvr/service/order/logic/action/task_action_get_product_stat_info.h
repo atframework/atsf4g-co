@@ -17,11 +17,11 @@
 namespace handle {
 namespace trade_order {
 class task_action_get_product_stat_info
-    : public task_action_ss_rpc_base<atframework::trade::SSTradeGetProductStatisticsReq,
-                                     atframework::trade::SSTradeGetProductStatisticsRsp> {
+    : public task_action_ss_rpc_base<atframework::trade::SSTradeOrderGetProductStatisticsReq,
+                                     atframework::trade::SSTradeOrderGetProductStatisticsRsp> {
  public:
-  using base_type = task_action_ss_rpc_base<atframework::trade::SSTradeGetProductStatisticsReq,
-                                            atframework::trade::SSTradeGetProductStatisticsRsp>;
+  using base_type = task_action_ss_rpc_base<atframework::trade::SSTradeOrderGetProductStatisticsReq,
+                                            atframework::trade::SSTradeOrderGetProductStatisticsRsp>;
   using base_type::base_type;
   using base_type::operator();
 

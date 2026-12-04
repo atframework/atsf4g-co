@@ -21,8 +21,6 @@ class internal_algorithm_for_order_ticket_recommend_score {
       global_order_manager::order_ticket_label_one_type_recommend_score_map_type;
   using order_ticket_label_two_types_recommend_score_map_type =
       global_order_manager::order_ticket_label_two_types_recommend_score_map_type;
-  using order_ticket_label_three_types_recommend_score_map_type =
-      global_order_manager::order_ticket_label_three_types_recommend_score_map_type;
 
   /**
    * @brief 执行带视图索引的搜索(基于推荐分)
@@ -39,7 +37,7 @@ class internal_algorithm_for_order_ticket_recommend_score {
    */
   static bool search_recommend_with_index_view(
       rpc::context& ctx, const order_ticket_recommend_score_map_type& index_set,
-      const atfw::trade_api::product_label_view_key* view_key, int32_t count,
+      const atfw::trade_api::product_label_view_key* view_key, int64_t count,
       ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeOrderTicketMeta>& output,
       trade_order_ticket_recommend_score_index_key& output_bound, bool& more_data,
       const std::shared_ptr<metrics_market_data>& metrics_data);
@@ -53,21 +51,22 @@ class internal_algorithm_for_order_ticket_recommend_score {
    * @param output 输出数据
    * @param metrics_data 指标统计
    */
-  static void recommend_by_sp_score(rpc::context& ctx, global_order_manager& mgr, int32_t area_code, int32_t order_type,
-                                    int32_t trade_market_id, global_type_index_data_type& global_index,
-                                    const global_market_index_data_type& market_index_set,
-                                    const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
-                                    std::chrono::system_clock::time_point next_expired_timepoint,
-                                    atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
-                                    const std::shared_ptr<metrics_market_data>& metrics_data);
+  static void recommend_by_recommend_score(rpc::context& ctx, global_order_manager& mgr, int32_t area_code,
+                                           int32_t order_type, int32_t trade_market_id,
+                                           global_type_index_data_type& global_index,
+                                           const global_market_index_data_type& market_index_set,
+                                           const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
+                                           std::chrono::system_clock::time_point next_expired_timepoint,
+                                           atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
+                                           const std::shared_ptr<metrics_market_data>& metrics_data);
 
-  static bool internal_recommend_by_sp_score(
+  static bool internal_recommend_by_recommend_score(
       rpc::context& ctx, global_order_manager& mgr, global_type_index_data_type& global_index, int32_t area_code,
       int32_t order_type, const global_market_index_data_type& market_index_set,
       const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
       std::chrono::system_clock::time_point next_expired_timepoint, bool allow_out_of_index_view,
       const atfw::trade_api::product_label_view_key* view_key, atfw::trade::EnTradePriceMode price_mode,
-      int32_t search_min_price, int32_t search_max_price, atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
+      int64_t search_min_price, int64_t search_max_price, atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
       trade_order_ticket_recommend_score_index_key& searched_key,
       const std::shared_ptr<metrics_market_data>& metrics_data);
 
@@ -123,7 +122,7 @@ class internal_algorithm_for_order_ticket_recommend_score {
       const std::shared_ptr<metrics_market_data>& metrics_data);
 
   /**
-   * @brief 指定稀有度和二级大类推荐
+   * @brief 指定稀有度和自定义索引推荐
    *
    * @param ctx 上下文
    * @param market_index_set 交易行索引数据集
@@ -131,21 +130,17 @@ class internal_algorithm_for_order_ticket_recommend_score {
    * @param output 输出数据
    * @param metrics_data 指标统计
    */
-  static void recommend_by_rarity_wearing_part(
+  static void recommend_by_rarity_custom_index(
       rpc::context& ctx, global_order_manager& mgr, const global_market_index_data_type& market_index_set,
-      int32_t trade_market_id, const atfw::trade::DTradeRecommendOrderTicketRarityWearingPartRule& rule,
-      ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeRecommendOrderTicketRarityWearingPartResult>& output,
+      int32_t trade_market_id, const atfw::trade::DTradeRecommendOrderTicketRarityCustomIndexTypeRule& rule,
+      ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeRecommendOrderTicketRarityCustomIndexTypeResult>& output,
       const std::shared_ptr<metrics_market_data>& metrics_data);
 
   static const order_ticket_recommend_score_map_type* internal_find_index_l1(
-      const order_ticket_label_one_type_recommend_score_map_type& source, int32_t l1_key);
+      const order_ticket_label_one_type_recommend_score_map_type& source, int64_t l1_key);
 
   static const order_ticket_recommend_score_map_type* internal_find_index_l2(
-      const order_ticket_label_two_types_recommend_score_map_type& source, int32_t l1_key, int32_t l2_key);
-
-  static const order_ticket_recommend_score_map_type* internal_find_index_l3(
-      const order_ticket_label_three_types_recommend_score_map_type& source, int32_t l1_key, int32_t l2_key,
-      int32_t l3_key);
+      const order_ticket_label_two_types_recommend_score_map_type& source, int32_t l1_key, int64_t l2_key);
 
   static const order_ticket_recommend_score_map_type* get_global_recommend_score_index(
       global_order_manager& mgr, global_type_index_data_type& global_index,
@@ -153,7 +148,7 @@ class internal_algorithm_for_order_ticket_recommend_score {
       atfw::util::memory::strong_rc_ptr<index_view_recommend_score_cache_type>& parent_index_view_lifetime,
       bool allow_from_index_view);
 
-  static int32_t internal_remove_index_l1(order_ticket_label_one_type_recommend_score_map_type& source, int32_t l1_key,
+  static int32_t internal_remove_index_l1(order_ticket_label_one_type_recommend_score_map_type& source, int64_t l1_key,
                                           const trade_order_ticket_recommend_score_index_key& index_key);
 
   template <class T>
@@ -168,7 +163,7 @@ class internal_algorithm_for_order_ticket_recommend_score {
   }
 
   static int32_t internal_remove_index_l2(order_ticket_label_two_types_recommend_score_map_type& source, int32_t l1_key,
-                                          int32_t l2_key,
+                                          int64_t l2_key,
                                           const trade_order_ticket_recommend_score_index_key& index_key);
 
   template <class T>
@@ -197,7 +192,7 @@ class internal_algorithm_for_order_ticket_recommend_score {
     return ret;
   }
 
-  static int32_t internal_add_index_l1(order_ticket_label_one_type_recommend_score_map_type& source, int32_t l1_key,
+  static int32_t internal_add_index_l1(order_ticket_label_one_type_recommend_score_map_type& source, int64_t l1_key,
                                        const trade_order_ticket_recommend_score_index_key& index_key,
                                        const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
 
@@ -214,7 +209,7 @@ class internal_algorithm_for_order_ticket_recommend_score {
   }
 
   static int32_t internal_add_index_l2(order_ticket_label_two_types_recommend_score_map_type& source, int32_t l1_key,
-                                       int32_t l2_key, const trade_order_ticket_recommend_score_index_key& index_key,
+                                       int64_t l2_key, const trade_order_ticket_recommend_score_index_key& index_key,
                                        const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
 
   template <class T>
@@ -236,15 +231,6 @@ class internal_algorithm_for_order_ticket_recommend_score {
     }
     return ret;
   }
-
-  static int32_t internal_add_index_l1_career(global_market_index_data_type* market_index_ptr, int32_t rarity,
-                                              const trade_order_ticket_recommend_score_index_key& index_key,
-                                              const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
-
-  static int32_t internal_remove_index_l1_career(
-      global_market_index_data_type* market_index_ptr, int32_t previous_rarity,
-      const trade_order_ticket_recommend_score_index_key& index_key,
-      const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
 
   static std::pair<int32_t, int32_t> remove_order_ticket_global_recommend_index(
       rpc::context& ctx, global_order_manager& mgr,

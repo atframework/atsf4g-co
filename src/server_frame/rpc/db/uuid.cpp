@@ -382,10 +382,10 @@ SERVER_FRAME_API rpc_result<int64_t> generate_global_unique_id(rpc::context &ctx
     // EN_GLOBAL_UUID_MAT_USER_ID:     [1 | 55 | 5] | 3
     // EN_GLOBAL_UUID_MAT_GUILD_ID:    [1 | 55 | 5] | 3
     // 公会和用户账号分配采用短ID模式
-    RPC_RETURN_CODE(RPC_AWAIT_CODE_RESULT(generate_global_unique_id<5>(ctx, major_type, minor_type, patch_type)));
+    RPC_RETURN_CODE(RPC_AWAIT_TYPE_RESULT(generate_global_unique_id<5>(ctx, major_type, minor_type, patch_type)));
   }
   // POOL => 1 | 50 | 13
-  RPC_RETURN_CODE(RPC_AWAIT_CODE_RESULT(generate_global_unique_id<13>(ctx, major_type, minor_type, patch_type)));
+  RPC_RETURN_CODE(RPC_AWAIT_TYPE_RESULT(generate_global_unique_id<13>(ctx, major_type, minor_type, patch_type)));
 }
 
 #if defined(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS) && PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS

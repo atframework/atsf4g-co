@@ -428,12 +428,13 @@ static int debug_cancel_order_tickets(atfw::util::cli::callback_param params) {
     return 0;
   }
 
+  rpc::context ctx{rpc::context::create_without_task()};
   for (auto iter = id_map->begin(); iter != id_map->end() && cancel_orders.size() < count; ++iter) {
     if (!iter->second) {
       continue;
     }
 
-    if (!iter->second->lockable() || !iter->second->fetch_lockable() || iter->second->is_finished() ||
+    if (!iter->second->lockable(ctx) || !iter->second->fetch_lockable(ctx) || iter->second->is_finished() ||
         !iter->second->is_writeable()) {
       continue;
     }
@@ -443,7 +444,6 @@ static int debug_cancel_order_tickets(atfw::util::cli::callback_param params) {
 
   auto total_size = id_map->size();
 
-  rpc::context ctx{rpc::context::create_without_task()};
   for (auto &order_ptr : cancel_orders) {
     order_ptr->close_trading(ctx, atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CANCEL);
 

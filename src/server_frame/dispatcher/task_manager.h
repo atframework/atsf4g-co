@@ -540,7 +540,9 @@ class task_manager {
 #endif
   ATFW_UTIL_FORCEINLINE const native_task_manager_ptr_type &get_native_manager() const { return native_mgr_; }
 
-  SERVER_FRAME_API bool is_busy() const;
+  SERVER_FRAME_API bool is_busy() const noexcept;
+
+  SERVER_FRAME_API bool is_busy_warn() const noexcept;
 
   SERVER_FRAME_API static void reset_private_data(task_private_data_type &priv_data);
   SERVER_FRAME_API static rpc::context *get_shared_context(task_type_trait::task_type &task);

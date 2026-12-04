@@ -17,17 +17,9 @@ class internal_algorithm_for_order_ticket_price {
   using order_ticket_product_price_map_type = global_order_manager::order_ticket_product_price_map_type;
   using order_ticket_label_one_type_price_map_type = global_order_manager::order_ticket_label_one_type_price_map_type;
   using order_ticket_label_two_types_price_map_type = global_order_manager::order_ticket_label_two_types_price_map_type;
-  using order_ticket_label_three_types_price_map_type =
-      global_order_manager::order_ticket_label_three_types_price_map_type;
 
   static const order_ticket_price_map_type* internal_find_index_l1(
-      const order_ticket_label_one_type_price_map_type& source, int32_t l1_key);
-
-  static const order_ticket_price_map_type* internal_find_index_l2(
-      const order_ticket_label_two_types_price_map_type& source, int32_t l1_key, int32_t l2_key);
-
-  static const order_ticket_price_map_type* internal_find_index_l3(
-      const order_ticket_label_three_types_price_map_type& source, int32_t l1_key, int32_t l2_key, int32_t l3_key);
+      const order_ticket_label_one_type_price_map_type& source, int64_t l1_key);
 
   static const global_order_manager::order_ticket_price_map_type* get_global_price_index(
       global_order_manager& mgr, global_type_index_data_type& global_index,
@@ -35,103 +27,26 @@ class internal_algorithm_for_order_ticket_price {
       atfw::util::memory::strong_rc_ptr<index_view_price_cache_type>& parent_index_view_lifetime,
       bool allow_from_index_view);
 
-  static int32_t internal_remove_index_l1(order_ticket_label_one_type_price_map_type& source, int32_t l1_key,
+  static int32_t internal_remove_index_l1(order_ticket_label_one_type_price_map_type& source, int64_t l1_key,
                                           const trade_order_ticket_price_index_key& index_key);
 
-  template <class T>
-  static int32_t internal_remove_index_l1_range(order_ticket_label_one_type_price_map_type& source,
-                                                gsl::span<T> l1_keys,
-                                                const trade_order_ticket_price_index_key& index_key) {
-    int32_t ret = 0;
-    for (auto& l1_key : l1_keys) {
-      ret += internal_remove_index_l1(source, l1_key, index_key);
-    }
-    return ret;
-  }
-
   static int32_t internal_remove_index_l2(order_ticket_label_two_types_price_map_type& source, int32_t l1_key,
-                                          int32_t l2_key, const trade_order_ticket_price_index_key& index_key);
+                                          int64_t l2_key, const trade_order_ticket_price_index_key& index_key);
 
-  template <class T>
-  static int32_t internal_remove_index_l2_range(order_ticket_label_two_types_price_map_type& source, int32_t l1_key,
-                                                gsl::span<T> l2_keys,
-                                                const trade_order_ticket_price_index_key& index_key) {
-    int32_t ret = 0;
-    auto iter = source.find(l1_key);
-    if (iter == source.end()) {
-      return ret;
-    }
-    if (!iter->second) {
-      source.erase(l1_key);
-      return ret;
-    }
-
-    for (auto& l2_key : l2_keys) {
-      if (internal_remove_index_l1(*iter->second, l2_key, index_key)) {
-        ++ret;
-      }
-    }
-
-    if (iter->second->empty()) {
-      source.erase(l1_key);
-    }
-    return ret;
-  }
-
-  static int32_t internal_add_index_l1(order_ticket_label_one_type_price_map_type& source, int32_t l1_key,
+  static int32_t internal_add_index_l1(order_ticket_label_one_type_price_map_type& source, int64_t l1_key,
                                        const trade_order_ticket_price_index_key& index_key,
                                        const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
 
-  template <class T>
-  static int32_t internal_add_index_l1_range(order_ticket_label_one_type_price_map_type& source, gsl::span<T> l1_keys,
-                                             const trade_order_ticket_price_index_key& index_key,
-                                             const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
-    int32_t ret = 0;
-    for (auto& l1_key : l1_keys) {
-      ret += internal_add_index_l1(source, l1_key, index_key, order_ticket_ptr);
-    }
-    return ret;
-  }
-
   static int32_t internal_add_index_l2(order_ticket_label_two_types_price_map_type& source, int32_t l1_key,
-                                       int32_t l2_key, const trade_order_ticket_price_index_key& index_key,
+                                       int64_t l2_key, const trade_order_ticket_price_index_key& index_key,
                                        const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
-
-  template <class T>
-  static int32_t internal_add_index_l2_range(order_ticket_label_two_types_price_map_type& source, int32_t l1_key,
-                                             gsl::span<T> l2_keys, const trade_order_ticket_price_index_key& index_key,
-                                             const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
-    int32_t ret = 0;
-    auto& l1_index = source[l1_key];
-    if (!l1_index) {
-      l1_index.reset(new order_ticket_label_one_type_price_map_type());
-    }
-    if (!l1_index) {
-      return ret;
-    }
-
-    for (auto& l2_key : l2_keys) {
-      ret += internal_add_index_l1(*l1_index, l2_key, index_key, order_ticket_ptr);
-    }
-    return ret;
-  }
-
-  static int32_t internal_add_index_l1_career(global_market_index_data_type* market_index_ptr,
-                                              atfw::trade::EnTradePriceMode price_mode, int32_t rarity,
-                                              const trade_order_ticket_price_index_key& index_key,
-                                              const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
-
-  static int32_t internal_remove_index_l1_career(
-      global_market_index_data_type* market_index_ptr, atfw::trade::EnTradePriceMode price_mode,
-      int32_t previous_rarity, const trade_order_ticket_price_index_key& index_key,
-      const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
 
   // 统一判断获取的数据是否满足价格和bound
   static bool is_valid_index_price_and_bound(const trade_order_ticket_price_index_key& order_index_info,
                                              const atfw::trade::DTradeOrderTicketSearchBound& search_bound_info,
                                              const trade_order_ticket_price_index_key& saved_bound_info,
-                                             atfw::trade::EnTradePriceMode price_mode, int32_t min_price,
-                                             int32_t max_price);
+                                             atfw::trade::EnTradePriceMode price_mode, int64_t min_price,
+                                             int64_t max_price);
 
   /**
    * @brief 执行带视图索引的搜索(基于价格)
@@ -157,7 +72,7 @@ class internal_algorithm_for_order_ticket_price {
   static bool search_price_with_index_view(
       rpc::context& ctx, global_order_manager& mgr, global_type_index_data_type& global_index, int32_t area_code,
       int32_t order_type, const atfw::trade_api::product_label_view_key& view_key,
-      atfw::trade::EnTradePriceMode price_mode, int32_t search_min_price, int32_t search_max_price,
+      atfw::trade::EnTradePriceMode price_mode, int64_t search_min_price, int64_t search_max_price,
       const atfw::trade::DTradeOrderTicketSearchBound& previous_page_bound, int32_t count,
       std::chrono::system_clock::time_point next_expired_timepoint, bool allow_out_of_index_view,
       ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeOrderTicketMeta>& output,

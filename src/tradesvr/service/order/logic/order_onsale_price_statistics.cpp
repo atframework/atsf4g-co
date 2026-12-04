@@ -1,0 +1,215 @@
+// Copyright 2026 atframework
+
+#include "logic/order_onsale_price_statistics.h"
+
+#include <algorithm>
+#include <iterator>
+#include <limits>
+#include <tuple>
+
+namespace {
+
+constexpr int64_t kMaxPriceRanges = 256;
+
+int64_t add_count(int64_t count, int64_t delta) {
+  return count + std::min(delta, std::numeric_limits<int64_t>::max() - count);
+}
+
+}  // namespace
+
+order_onsale_price_statistics::price_rules order_onsale_price_statistics::make_price_rules(
+    std::vector<valid_price_segment> segments) {
+  int64_t total = 0;
+  int64_t last = 0;
+  for (auto& segment : segments) {
+    if (segment.step <= 0 || segment.sp_max <= 0 || segment.sp_min > segment.sp_max) {
+      segment.step = 0;
+      continue;
+    }
+    if (segment.sp_min < 1) {
+      // Skip nonpositive ticks while keeping the progression anchored to sp_min.
+      segment.sp_min = static_cast<int32_t>(segment.step + segment.sp_min % segment.step);
+      if (segment.sp_min > segment.sp_max) {
+        segment.step = 0;
+        continue;
+      }
+    }
+    total += (segment.sp_max - segment.sp_min) / segment.step + int64_t{1};
+    last = std::max<int64_t>(last, segment.sp_max);
+  }
+  price_rules rules;
+  if (total == 0) return rules;
+  std::sort(segments.begin(), segments.end(), [](const valid_price_segment& lhs, const valid_price_segment& rhs) {
+    return std::tie(lhs.sp_min, lhs.sp_max, lhs.step) < std::tie(rhs.sp_min, rhs.sp_max, rhs.step);
+  });
+
+  // Reserve the outer ranges for prices below the table and above its last segment.
+  const int64_t budget = kMaxPriceRanges - 2;
+  const int64_t stride = 1 + (total - 1) / budget;
+  int64_t offset = 0;
+  for (const auto& segment : segments) {
+    if (segment.step == 0) continue;
+    const int64_t count = (segment.sp_max - segment.sp_min) / segment.step + int64_t{1};
+    if (offset < count) {
+      const int64_t first = segment.sp_min + offset * segment.step;
+      const int64_t last_offset = offset + (count - 1 - offset) / stride * stride;
+      const int64_t last_tick = segment.sp_min + last_offset * segment.step;
+      rules.push_back({first, last_tick, last_offset == offset ? 1 : stride * segment.step});
+      offset = last_offset + stride;
+    }
+    offset -= count;
+  }
+  rules.push_back({last + 1, last + 1, 1});
+  return rules;
+}
+
+order_onsale_price_statistics::resolved_range order_onsale_price_statistics::price_bounds(const price_rules& rules,
+                                                                                          int64_t price) {
+  resolved_range result{1, std::numeric_limits<int64_t>::max()};
+  for (const auto& rule : rules) {
+    if (price >= rule.last) {
+      result.low = std::max(result.low, rule.last);
+      continue;
+    }
+    int64_t high = rule.first - 1;
+    if (price >= rule.first) {
+      const int64_t tick = price - (price - rule.first) % rule.step;
+      result.low = std::max(result.low, tick);
+      high = tick + rule.step - 1;
+    }
+    result.high = std::min(result.high, high);
+  }
+  return result;
+}
+
+order_onsale_price_statistics::price_range& order_onsale_price_statistics::find_or_add_range(price_lookup lookup,
+                                                                                             int64_t price) {
+  auto next = ranges_.upper_bound(price);
+  auto prev = next == ranges_.begin() ? ranges_.end() : std::prev(next);
+  if (prev != ranges_.end() && price <= prev->second.high) return prev->second;
+
+  auto bounds = lookup(price);
+  // A new configuration can overlap older occupied ranges. Use only the unoccupied gap.
+  if (next != ranges_.end()) bounds.high = std::min(bounds.high, next->first - 1);
+  if (prev != ranges_.end()) bounds.low = std::max(bounds.low, prev->second.high + 1);
+
+  // Mixed generations can fill the limit. Combine the new interval with its neighbor on insertion.
+  if (ranges_.size() >= kMaxPriceRanges) {
+    if (prev != ranges_.end()) {
+      prev->second.high = bounds.high;
+      return prev->second;
+    }
+    auto first = next->second;
+    ranges_.erase(next);
+    return ranges_.emplace(bounds.low, first).first->second;
+  }
+  auto& range = ranges_[bounds.low];
+  range.high = bounds.high;
+  return range;
+}
+
+void order_onsale_price_statistics::update_range_item_count(range_map::iterator range, int64_t delta) {
+  auto& count = range->second.item_count;
+  if (delta >= 0 || count < std::numeric_limits<int64_t>::max()) {
+    count = add_count(count, delta);
+    return;
+  }
+
+  // A saturated count has lost its excess. Recover the new total from the remaining contributions.
+  count = 0;
+  if (range->second.ticket_count == 0) return;
+  for (const auto& ticket : tickets_) {
+    if (ticket.second.price >= range->first && ticket.second.price <= range->second.high) {
+      count = add_count(count, ticket.second.item_count);
+      if (count == std::numeric_limits<int64_t>::max()) break;
+    }
+  }
+}
+
+bool order_onsale_price_statistics::update_ticket(price_lookup lookup, int64_t ticket_id, int64_t price,
+                                                  int64_t item_count) {
+  auto previous = tickets_.find(ticket_id);
+  const bool on_sale = price > 0 && item_count > 0;
+  if (previous != tickets_.end()) {
+    auto old_range = std::prev(ranges_.upper_bound(previous->second.price));
+    const int64_t old_items = previous->second.item_count;
+    const bool same_range = on_sale && price >= old_range->first && price <= old_range->second.high;
+    if (on_sale) {
+      previous->second = {price, item_count};
+    } else {
+      tickets_.erase(previous);
+    }
+    if (same_range && old_items == item_count) return false;
+
+    if (!same_range) --old_range->second.ticket_count;
+    update_range_item_count(old_range, (same_range ? item_count : 0) - old_items);
+    if (old_range->second.item_count <= 0) ranges_.erase(old_range);
+    if (same_range || !on_sale) return true;
+  } else {
+    if (!on_sale) {
+      return false;
+    }
+    tickets_.emplace(ticket_id, ticket_contribution{price, item_count});
+  }
+
+  auto& range = find_or_add_range(lookup, price);
+  ++range.ticket_count;
+  range.item_count = add_count(range.item_count, item_count);
+  return true;
+}
+
+void order_onsale_price_statistics::write_ranges(
+    google::protobuf::RepeatedPtrField<atfw::trade::DTradeMarketProductOnSaleDistribution>& output) const {
+  output.Clear();
+  for (const auto& entry : ranges_) {
+    auto* range = output.Add();
+    range->set_lowest_price(entry.first);
+    range->set_highest_price(entry.second.high);
+    range->set_order_ticket_count(entry.second.ticket_count);
+    range->set_item_count(entry.second.item_count);
+  }
+}
+
+void order_onsale_price_statistics::merge_snapshot(
+    price_lookup lookup, const atfw::trade::trade_product_order_price_statistics_info& source,
+    atfw::trade::trade_product_order_price_statistics_info& destination) {
+  // A historical interval may span several current ticks. Merge overlapping occupied intervals
+  // so the reported bounds still cover every order without guessing its individual price.
+  range_map occupied;
+  auto add = [&](int64_t low, int64_t high, int64_t tickets, int64_t items) {
+    if (low <= 0 || tickets <= 0 || items <= 0) return;
+    auto& range = occupied[low];
+    range.high = std::max(range.high, std::max(low, high));
+    range.ticket_count = add_count(range.ticket_count, tickets);
+    range.item_count = add_count(range.item_count, items);
+  };
+
+  const atfw::trade::trade_product_order_price_statistics_info* snapshots[] = {&destination, &source};
+  for (const auto* snapshot : snapshots) {
+    if (!snapshot->price_ranges().empty()) {
+      for (const auto& range : snapshot->price_ranges()) {
+        add(range.lowest_price(), range.highest_price(), range.order_ticket_count(), range.item_count());
+      }
+    } else {
+      for (const auto& record : snapshot->order_price_statistics()) {
+        if (record.onsale_price() <= 0 || record.order_ticket_count() <= 0 || record.item_count() <= 0) continue;
+        const auto bounds = lookup(record.onsale_price());
+        add(bounds.low, bounds.high, record.order_ticket_count(), record.item_count());
+      }
+    }
+  }
+
+  destination.clear_order_price_statistics();
+  destination.clear_price_ranges();
+  atfw::trade::DTradeMarketProductOnSaleDistribution* output = nullptr;
+  for (const auto& entry : occupied) {
+    if (output == nullptr ||
+        (output->highest_price() < entry.first && destination.price_ranges_size() < kMaxPriceRanges)) {
+      output = destination.add_price_ranges();
+      output->set_lowest_price(entry.first);
+    }
+    output->set_highest_price(std::max(output->highest_price(), entry.second.high));
+    output->set_order_ticket_count(add_count(output->order_ticket_count(), entry.second.ticket_count));
+    output->set_item_count(add_count(output->item_count(), entry.second.item_count));
+  }
+}

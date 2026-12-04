@@ -606,6 +606,8 @@ enum EnErrorCode {
   [(atframework.shared.error_code.description) = "竞拍未解锁"];
   EN_ERR_TRADE_INSURANCE_PRICE_FAILED = -1669
   [(atframework.shared.error_code.description) = "保险价格获取失败,重试"];
+  EN_ERR_TRADE_ORDER_SLOT_MOVE_OUT_SAVE_WAIT = -1670
+  [(atframework.shared.error_code.description) = "订单服务等待迁移订单存储完成"];
 
   // 新错误码只能追加在已发布值之后，不能改动已有数值(客户端按值解释错误码)
   // 注意错误码不能小于 -999999，便于区分服务器错误码和客户端错误码

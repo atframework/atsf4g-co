@@ -9,7 +9,7 @@
 
 #include <utility/protobuf_mini_dumper.h>
 
-#include <rpc/game/gamesvrservice.h>
+#include <rpc/lobby/lobbysvrservice.atfw.gen.h>
 #include <rpc/rpc_utils.h>
 
 #include "data/order_ticket.h"
@@ -25,6 +25,7 @@ order_ticket_wal_publisher_context::order_ticket_wal_publisher_context(
   }
 }
 
+namespace {
 struct ATFW_UTIL_SYMBOL_LOCAL order_ticket_wal_delegate_helper {
   using wal_object_type = order_ticket_wal_publisher_type::object_type;
   using wal_publisher_type = order_ticket_wal_publisher_type;
@@ -68,17 +69,12 @@ static order_ticket_wal_publisher_type::vtable_pointer create_order_ticket_publi
   // callbacks
   ret->get_meta = [](const wal_object_type&,
                      const wal_object_type::log_type& log) -> wal_object_type::meta_result_type {
-    auto tp = std::chrono::system_clock::from_time_t(log.create_timepoint().seconds());
-    tp += std::chrono::nanoseconds{log.create_timepoint().nanos()};
-    return wal_object_type::meta_result_type::make_success(tp, log.event_id(), log.event_case());
+    auto timepoint = protobuf_to_system_clock(log.create_timepoint());
+    return wal_object_type::meta_result_type::make_success(timepoint, log.event_id(), log.event_case());
   };
   ret->set_meta = [](const wal_object_type&, wal_object_type::log_type& log, const wal_object_type::meta_type& meta) {
     // log.event_case = meta.action_case; // event_case will be created by mutable_*
-    log.mutable_create_timepoint()->set_seconds(std::chrono::system_clock::to_time_t(meta.timepoint));
-    log.mutable_create_timepoint()->set_nanos(static_cast<int32_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            meta.timepoint - std::chrono::system_clock::from_time_t(log.create_timepoint().seconds()))
-            .count()));
+    *log.mutable_create_timepoint() = protobuf_from_system_clock(meta.timepoint);
     log.set_event_id(meta.log_key);
   };
   ret->merge_log = [](const wal_object_type&, wal_object_type::callback_param_type, wal_object_type::log_type& to,
@@ -97,9 +93,9 @@ static order_ticket_wal_publisher_type::vtable_pointer create_order_ticket_publi
     }
     if (nullptr != wal.get_private_data()) {
       return wal_object_type::log_key_result_type::make_success(wal.get_private_data()->alloc_event_id());
-    } else {
-      return wal_object_type::log_key_result_type::make_error(wal_result_code::kInitlization);
     }
+
+    return wal_object_type::log_key_result_type::make_error(wal_result_code::kInitlization);
   };
 
   order_ticket_wal_delegate_helper::setup_delegate_actions(ret->log_action_delegate);
@@ -127,7 +123,7 @@ static order_ticket_wal_publisher_type::vtable_pointer create_order_ticket_publi
         continue;
       }
 
-      if (subscriber_begin->second->is_offline(atfw::util::time::time_utility::now())) {
+      if (subscriber_begin->second->is_offline(param.context.get().logical_now())) {
         continue;
       }
 
@@ -167,7 +163,7 @@ static order_ticket_wal_publisher_type::vtable_pointer create_order_ticket_publi
         protobuf_copy_message(*notify_msg->add_user_keys(), key);
       }
 
-      res = rpc::game::trade_order_ticket_event_sync(param.context, target.first, *notify_msg);
+      res = rpc::lobby::trade_order_ticket_event_sync(param.context, target.first, *notify_msg);
       if (0 != res) {
         FWLOGERROR("{} send trade_order_ticket_event_sync to server {:#x} failed, res: {}({})", *obj, target.first, res,
                    protobuf_mini_dumper_get_error_msg(res));
@@ -203,7 +199,7 @@ static order_ticket_wal_publisher_type::vtable_pointer create_order_ticket_publi
         continue;
       }
 
-      if (subscriber_begin->second->is_offline(atfw::util::time::time_utility::now())) {
+      if (subscriber_begin->second->is_offline(param.context.get().logical_now())) {
         continue;
       }
 
@@ -243,7 +239,7 @@ static order_ticket_wal_publisher_type::vtable_pointer create_order_ticket_publi
         protobuf_copy_message(*notify_msg->add_user_keys(), key);
       }
 
-      int32_t res = rpc::game::trade_order_ticket_event_sync(param.context, target.first, *notify_msg);
+      int32_t res = rpc::lobby::trade_order_ticket_event_sync(param.context, target.first, *notify_msg);
       if (0 != res) {
         FWLOGERROR("{} send trade_order_ticket_event_sync to server {:#x} failed, res: {}({})", *obj, target.first, res,
                    protobuf_mini_dumper_get_error_msg(res));
@@ -292,28 +288,30 @@ static order_ticket_wal_publisher_type::configure_pointer create_order_ticket_pu
     return ret;
   }
 
-  time_t conf_timeout = logic_config::me()->get_logic().trade().order_ticket_log_expire_timeout().seconds();
+  time_t conf_timeout = logic_config::me()->get_logic_cfg().trade().order_ticket_log_expire_timeout().seconds();
   if (conf_timeout < 30) {
     ret->gc_expire_duration = std::chrono::seconds{86400};
   } else {
     ret->gc_expire_duration = std::chrono::seconds{conf_timeout};
   }
 
-  auto log_keep_count = logic_config::me()->get_logic().trade().order_ticket_log_keep_count();
+  auto log_keep_count = logic_config::me()->get_logic_cfg().trade().order_ticket_log_keep_count();
   ret->gc_log_size = static_cast<size_t>(log_keep_count);
 
-  auto log_max_count = logic_config::me()->get_logic().trade().order_ticket_log_max_count();
+  auto log_max_count = logic_config::me()->get_logic_cfg().trade().order_ticket_log_max_count();
   if (log_max_count <= 0) {
     ret->max_log_size = 16;
   } else {
     ret->max_log_size = static_cast<size_t>(log_max_count);
   }
 
-  time_t conf_interval = logic_config::me()->get_logic().trade().order_ticket_subscribe_heartbeat_interval().seconds();
-  ret->subscriber_timeout = std::chrono::seconds{conf_interval * 25 / 10 + 60};
+  time_t conf_interval =
+      logic_config::me()->get_logic_cfg().trade().order_ticket_subscribe_heartbeat_interval().seconds();
+  ret->subscriber_timeout = std::chrono::seconds{((conf_interval * 25) / 10) + 60};
 
   return ret;
 }
+}  // namespace
 
 order_ticket_wal_publisher_log_operator::strong_ptr<order_ticket_wal_publisher_type> create_order_ticket_publisher(
     order_ticket& order_ticket_obj) {

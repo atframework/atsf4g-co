@@ -33,13 +33,13 @@
 namespace {
 static global_order_manager::trade_order_ticket_recommend_score_index_key get_bound_exclude(
     const atfw::trade::DTradeOrderTicketSearchBound& bound_exclude) {
-  return {bound_exclude};
+  return global_order_manager::trade_order_ticket_recommend_score_index_key(bound_exclude);
 }
 }  // namespace
 
 bool internal_algorithm_for_order_ticket_recommend_score::search_recommend_with_index_view(
     rpc::context& ctx, const order_ticket_recommend_score_map_type& index_set,
-    const atfw::trade_api::product_label_view_key* view_key, int32_t count,
+    const atfw::trade_api::product_label_view_key* view_key, int64_t count,
     ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeOrderTicketMeta>& output,
     trade_order_ticket_recommend_score_index_key& output_bound, bool& more_data,
     const std::shared_ptr<metrics_market_data>& /*metrics_data*/) {
@@ -67,7 +67,7 @@ bool internal_algorithm_for_order_ticket_recommend_score::search_recommend_with_
       }
 
       // Label check
-      if (!view_key->match(iter->second->get_label())) {
+      if (!view_key->match(iter->second->get_label(), iter->second->get_label_custom_indexes())) {
         continue;
       }
     }
@@ -86,20 +86,20 @@ bool internal_algorithm_for_order_ticket_recommend_score::search_recommend_with_
   return has_data;
 }
 
-void internal_algorithm_for_order_ticket_recommend_score::recommend_by_sp_score(
+void internal_algorithm_for_order_ticket_recommend_score::recommend_by_recommend_score(
     rpc::context& ctx, global_order_manager& mgr, int32_t area_code, int32_t order_type, int32_t trade_market_id,
     global_type_index_data_type& global_index, const global_market_index_data_type& market_index_set,
     const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
     std::chrono::system_clock::time_point next_expired_timepoint,
     atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
     const std::shared_ptr<metrics_market_data>& metrics_data) {
-  if (rule.count() <= output.order_tickets_size()) {
+  if (rule.count() <= output.order_ticket_size()) {
     return;
   }
 
   atfw::trade::EnTradePriceMode price_mode = atfw::trade::EN_TRADE_PRICE_MODE_CURRENT;
-  int32_t search_min_price = 0;
-  int32_t search_max_price = -1;
+  int64_t search_min_price = 0;
+  int64_t search_max_price = -1;
   trade_order_ticket_recommend_score_index_key searched_key =
       trade_order_ticket_recommend_score_index_key::min(price_mode);
 
@@ -122,28 +122,28 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_sp_score(
   if (view_key && !view_key->is_page_start()) {
     atfw::trade_api::product_label_view_key view_key_page_start = view_key->make_page_start();
 
-    is_finished = internal_recommend_by_sp_score(
+    is_finished = internal_recommend_by_recommend_score(
         ctx, mgr, global_index, area_code, order_type, market_index_set, rule, next_expired_timepoint, false,
         &view_key_page_start, price_mode, search_min_price, search_max_price, output, searched_key, metrics_data);
 
 #if PROJECT_TRADE_DEBUG_TRACE_ORDER
     FCTXLOGDEBUG(
         ctx,
-        "[OWenT Debug]: recommend sp from page start finished:\n\trule: {}\n\toutput_bound: (recommend_score: {}, "
+        "[OWenT Debug]: recommend score from page start finished:\n\trule: {}\n\toutput_bound: (recommend_score: {}, "
         "price: {}, rarity: {}, order_ticket_id: {})",
         view_key_page_start.get_search_rule().ShortDebugString(), searched_key.recommend_score, searched_key.price,
         searched_key.rarity, searched_key.order_ticket_id);
 #endif
   }
-  if (!is_finished && (output.order_tickets_size() < rule.count() ||
-                       (output.order_tickets_size() == rule.count() && !output.has_more()))) {
+  if (!is_finished && (output.order_ticket_size() < rule.count() ||
+                       (output.order_ticket_size() == rule.count() && !output.has_more()))) {
     output.set_has_more(false);
-    internal_recommend_by_sp_score(ctx, mgr, global_index, area_code, order_type, market_index_set, rule,
-                                   next_expired_timepoint, true, view_key.get(), price_mode, search_min_price,
-                                   search_max_price, output, searched_key, metrics_data);
+    internal_recommend_by_recommend_score(ctx, mgr, global_index, area_code, order_type, market_index_set, rule,
+                                          next_expired_timepoint, true, view_key.get(), price_mode, search_min_price,
+                                          search_max_price, output, searched_key, metrics_data);
 #if PROJECT_TRADE_DEBUG_TRACE_ORDER
     FCTXLOGDEBUG(ctx,
-                 "[OWenT Debug]: recommend sp finished:\n\trule: {}\n\toutput_bound: (recommend_score: {}, "
+                 "[OWenT Debug]: recommend score finished:\n\trule: {}\n\toutput_bound: (recommend_score: {}, "
                  "price: {}, rarity: {}, order_ticket_id: {})",
                  rule.ShortDebugString(), searched_key.recommend_score, searched_key.price, searched_key.rarity,
                  searched_key.order_ticket_id);
@@ -151,13 +151,13 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_sp_score(
   }
 }
 
-bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_sp_score(
+bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_recommend_score(
     rpc::context& ctx, global_order_manager& mgr, global_type_index_data_type& global_index, int32_t area_code,
     int32_t order_type, const global_market_index_data_type& market_index_set,
     const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
     std::chrono::system_clock::time_point next_expired_timepoint, bool allow_out_of_index_view,
     const atfw::trade_api::product_label_view_key* view_key, atfw::trade::EnTradePriceMode price_mode,
-    int32_t search_min_price, int32_t search_max_price, atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
+    int64_t search_min_price, int64_t search_max_price, atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
     trade_order_ticket_recommend_score_index_key& searched_key,
     const std::shared_ptr<metrics_market_data>& metrics_data) {
   // 先从视图索引中查询
@@ -166,9 +166,9 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
     index_view_cache_max_order_count = 250;
   }
 
-  int32_t count = rule.count();
+  int64_t count = rule.count();
 
-  time_t now = atfw::util::time::time_utility::get_now();
+  time_t now = std::chrono::system_clock::to_time_t(ctx.logical_now());
   auto metric_start_timepoint = std::chrono::steady_clock::now();
 
   // 优先从视图索引中查找
@@ -202,7 +202,7 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
     }
 
     // 如果索引集有后续数据（非全量cache），则需要检查索引内的数量是否够，如果不够则不能使用索引搜索
-    for (; output.order_tickets_size() <= count; ++iter) {
+    for (; output.order_ticket_size() <= count; ++iter) {
       // 已经处理过最后一条数据，标记无后续数据（全量索引）
       if (iter == index_view_cache->view_index.end()) {
         break;
@@ -237,12 +237,12 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
         continue;
       }
 
-      if (output.order_tickets_size() >= count) {
+      if (output.order_ticket_size() >= count) {
         output.set_has_more(true);
         break;
       }
 
-      iter->second->dump_meta(ctx, *output.add_order_tickets());
+      iter->second->dump_meta(ctx, *output.add_order_ticket());
       searched_key = iter->first;
     }
 
@@ -279,7 +279,6 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
   // 从价格分类索引搜索,如果该分类索引无数据则直接终止流程
   atfw::util::memory::strong_rc_ptr<index_view_recommend_score_cache_type> parent_index_view;
   // 不能来自父级视图，视图的单量是不完整的，可能会误判more_data
-  //? FIMXME(owentou): 后续看情况要不要优化双索引补单
   const internal_algorithm_for_order_ticket_recommend_score::order_ticket_recommend_score_map_type*
       recommend_score_index = &market_index_set.recommend_score_index;
   if (nullptr != view_key) {
@@ -287,7 +286,7 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
         get_global_recommend_score_index(mgr, global_index, market_index_set, *view_key, parent_index_view, false);
     if (nullptr == recommend_score_index) {
 #if PROJECT_TRADE_DEBUG_TRACE_ORDER
-      FCTXLOGDEBUG(ctx, "[OWenT Debug]: search from existed view {}: no global recommend sp index",
+      FCTXLOGDEBUG(ctx, "[OWenT Debug]: search from existed view {}: no global recommend score index",
                    view_key->get_search_rule().ShortDebugString());
 #endif
       return true;
@@ -379,7 +378,8 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
       }
 
       // 视图规则必须匹配
-      if (!view_key->match(recommend_score_iter->second->get_label())) {
+      if (!view_key->match(recommend_score_iter->second->get_label(),
+                         recommend_score_iter->second->get_label_custom_indexes())) {
 #if PROJECT_TRADE_DEBUG_TRACE_ORDER
         FCTXLOGDEBUG(ctx, "[OWenT Debug]: search from new view: {} not match label:\n{}",
                      recommend_score_iter->second->get_order_ticket_id(),
@@ -414,8 +414,8 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
 
         // Price check
         if (recommend_score_iter->second->check_price(price_mode, search_min_price, search_max_price)) {
-          if (output.order_tickets_size() < count) {
-            recommend_score_iter->second->dump_meta(ctx, *output.add_order_tickets());
+          if (output.order_ticket_size() < count) {
+            recommend_score_iter->second->dump_meta(ctx, *output.add_order_ticket());
           } else {
             output.set_has_more(true);
           }
@@ -427,7 +427,7 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
         }
       }
 
-      if (output.order_tickets_size() >= count &&
+      if (output.order_ticket_size() >= count &&
           new_index_view_cache.second->view_index.size() >
               static_cast<order_ticket_recommend_score_map_type::size_type>(index_view_cache_max_order_count)) {
         break;
@@ -545,7 +545,8 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
     }
 
     // 视图规则必须匹配
-    if (nullptr != view_key && !view_key->match(recommend_score_iter->second->get_label())) {
+    if (nullptr != view_key && !view_key->match(recommend_score_iter->second->get_label(),
+                         recommend_score_iter->second->get_label_custom_indexes())) {
 #if PROJECT_TRADE_DEBUG_TRACE_ORDER
       FCTXLOGDEBUG(ctx, "[OWenT Debug]: search from global index: {} not match label:\n{}",
                    recommend_score_iter->second->get_order_ticket_id(),
@@ -554,12 +555,12 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
       continue;
     }
 
-    if (output.order_tickets_size() >= count) {
+    if (output.order_ticket_size() >= count) {
       output.set_has_more(true);
       break;
     }
 
-    recommend_score_iter->second->dump_meta(ctx, *output.add_order_tickets());
+    recommend_score_iter->second->dump_meta(ctx, *output.add_order_ticket());
     searched_key = recommend_score_iter->first;
   }
 
@@ -577,7 +578,7 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_publish_n
     int32_t trade_market_id, const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
     atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
     const std::shared_ptr<metrics_market_data>& metrics_data) {
-  if (rule.count() <= output.order_tickets_size()) {
+  if (rule.count() <= output.order_ticket_size()) {
     return;
   }
 
@@ -596,11 +597,11 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_publish_n
 
   // 按上架时间和稀有度，从后往前找
   for (auto iter_timepoint = market_index_set.recommend_publish_new_index.rbegin();
-       (!more_data || output.order_tickets_size() < rule.count()) &&
+       (!more_data || output.order_ticket_size() < rule.count()) &&
        iter_timepoint != market_index_set.recommend_publish_new_index.rend();
        ++iter_timepoint) {
     for (auto iter_rarity = iter_timepoint->second.rbegin();
-         (!more_data || output.order_tickets_size() < rule.count()) && iter_rarity != iter_timepoint->second.rend();
+         (!more_data || output.order_ticket_size() < rule.count()) && iter_rarity != iter_timepoint->second.rend();
          ++iter_rarity) {
       trade_order_ticket_recommend_score_index_key output_bound =
           trade_order_ticket_recommend_score_index_key::min(atfw::trade::EnTradePriceMode::EN_TRADE_PRICE_MODE_CURRENT);
@@ -609,7 +610,7 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_publish_n
       }
 
       search_recommend_with_index_view(ctx, iter_rarity->second, view_key.get(), rule.count(),
-                                       *output.mutable_order_tickets(), output_bound, more_data, metrics_data);
+                                       *output.mutable_order_ticket(), output_bound, more_data, metrics_data);
     }
   }
 
@@ -637,7 +638,7 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_sell
     }
   }
 
-  int32_t product_count = rule.count();
+  int64_t product_count = rule.count();
   bool more = true;
   uint32_t trade_market_product_best_selling_count =
       excel::get_const_config().trade_market_product_best_selling_count();
@@ -677,7 +678,7 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_sell
     }
   }
 
-  while (more && output.order_tickets_size() < product_count) {
+  while (more && output.order_ticket_size() < product_count) {
     bool has_data = false;
     for (auto& select_product : select_products) {
       if (select_product.second == select_product.first->end()) {
@@ -696,12 +697,13 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_sell
         }
 
         // Label check
-        if (!view_key->match(select_product.second->second->get_label())) {
+        if (!view_key->match(select_product.second->second->get_label(),
+                         select_product.second->second->get_label_custom_indexes())) {
           continue;
         }
       }
 
-      select_product.second->second->dump_meta(ctx, *output.add_order_tickets());
+      select_product.second->second->dump_meta(ctx, *output.add_order_ticket());
       has_data = true;
     }
 
@@ -734,7 +736,7 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_sell
     }
   }
 
-  int32_t product_count = rule.count();
+  int64_t product_count = rule.count();
   bool more = true;
   uint32_t trade_market_product_price_increase_count =
       excel::get_const_config().trade_market_product_price_increase_count();
@@ -774,7 +776,7 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_sell
     }
   }
 
-  while (more && output.order_tickets_size() < product_count) {
+  while (more && output.order_ticket_size() < product_count) {
     bool has_data = false;
     for (auto& select_product : select_products) {
       if (select_product.second == select_product.first->end()) {
@@ -793,12 +795,13 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_sell
         }
 
         // Label check
-        if (!view_key->match(select_product.second->second->get_label())) {
+        if (!view_key->match(select_product.second->second->get_label(),
+                         select_product.second->second->get_label_custom_indexes())) {
           continue;
         }
       }
 
-      select_product.second->second->dump_meta(ctx, *output.add_order_tickets());
+      select_product.second->second->dump_meta(ctx, *output.add_order_ticket());
       has_data = true;
     }
 
@@ -810,79 +813,84 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_sell
   output.set_has_more(more);
 }
 
-void internal_algorithm_for_order_ticket_recommend_score::recommend_by_rarity_wearing_part(
+void internal_algorithm_for_order_ticket_recommend_score::recommend_by_rarity_custom_index(
     rpc::context& ctx, global_order_manager& /*mgr*/, const global_market_index_data_type& market_index_set,
-    int32_t trade_market_id, const atfw::trade::DTradeRecommendOrderTicketRarityWearingPartRule& rule,
-    ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeRecommendOrderTicketRarityWearingPartResult>& output,
+    int32_t trade_market_id, const atfw::trade::DTradeRecommendOrderTicketRarityCustomIndexTypeRule& rule,
+    ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeRecommendOrderTicketRarityCustomIndexTypeResult>& output,
     const std::shared_ptr<metrics_market_data>& metrics_data) {
-  std::unique_ptr<atfw::trade_api::product_label_view_key> view_key{nullptr};
-  const atfw::trade::DTradeOrderTicketSearchBound* previous_page_bound = nullptr;
-  if (rule.has_filter_rule()) {
-    atfw::trade_api::product_label_view_key::ctor_reset_options ctor_options;
-    ctor_options.trade_market_id = trade_market_id;
-    view_key.reset(new atfw::trade_api::product_label_view_key{ctor_options, rule.filter_rule()});
-    if (view_key->get_search_rule().has_bound_exclude()) {
-      previous_page_bound = &view_key->get_search_rule().bound_exclude();
+  if (!rule.has_filter_rule() || rule.filter_rule().custom_index_type_size() == 0) {
+    return;
+  }
+
+  atfw::trade_api::product_label_view_key::ctor_reset_options ctor_options;
+  ctor_options.trade_market_id = trade_market_id;
+  atfw::trade_api::product_label_view_key view_key{ctor_options, rule.filter_rule()};
+  const auto& filter_rule = view_key.get_search_rule();
+  const auto& first_custom_index = filter_rule.custom_index_type(0);
+
+  auto& output_group = *output.Add();
+  output_group.set_min_rarity(filter_rule.min_rarity());
+  output_group.set_max_rarity(filter_rule.max_rarity());
+  *output_group.mutable_custom_index_type() = first_custom_index;
+
+  int64_t start_rarity = filter_rule.max_rarity();
+  int64_t end_rarity = filter_rule.min_rarity();
+  if (start_rarity <= 0 || end_rarity <= 0) {
+    for (const auto& rarity_pair : market_index_set.recommend_rarity_recommend_score_index) {
+      if (rarity_pair.first > start_rarity) {
+        start_rarity = rarity_pair.first;
+      }
+      if (end_rarity <= 0 || end_rarity > rarity_pair.first) {
+        end_rarity = rarity_pair.first;
+      }
     }
   }
 
-  for (auto& wearing_part : rule.wearing_parts()) {
-    atfw::trade::DTradeRecommendOrderTicketRarityWearingPartResult& output_group = *output.Add();
-    output_group.set_min_rarity(rule.min_rarity());
-    output_group.set_max_rarity(rule.max_rarity());
-    output_group.set_wearing_part(static_cast<PROJECT_NAMESPACE_ID::EnItemWearingPart>(wearing_part));
+  bool more_data = false;
+  trade_order_ticket_recommend_score_index_key initial_output_bound =
+      trade_order_ticket_recommend_score_index_key::min(atfw::trade::EnTradePriceMode::EN_TRADE_PRICE_MODE_CURRENT);
+  if (filter_rule.has_bound_exclude()) {
+    initial_output_bound = get_bound_exclude(filter_rule.bound_exclude());
+  }
 
-    bool more_data = false;
+  auto search_index = [&](const order_ticket_recommend_score_map_type* index_set) {
+    if (index_set == nullptr) {
+      return;
+    }
+    auto output_bound = initial_output_bound;
+    search_recommend_with_index_view(ctx, *index_set, &view_key, rule.count(), *output_group.mutable_order_ticket(),
+                                     output_bound, more_data, metrics_data);
+  };
 
-    int32_t start_rarity = rule.max_rarity();
-    int32_t end_rarity = rule.min_rarity();
-    if (start_rarity <= 0 || end_rarity <= 0) {
-      for (auto& rarity_pair : market_index_set.recommend_rarity_sp_index) {
-        if (rarity_pair.first > start_rarity) {
-          start_rarity = rarity_pair.first;
-        }
-        if (end_rarity <= 0 || end_rarity > rarity_pair.first) {
-          end_rarity = rarity_pair.first;
-        }
+  // 不同类型的自定义索引是 AND 关系。首个单值索引只用于缩小候选集,其余条件仍由 view_key 完整检查。
+  if (first_custom_index.type_value_size() == 1) {
+    auto iter_custom_type =
+        market_index_set.recommend_rarity_custom_recommend_score_index.find(first_custom_index.type_id());
+    if (iter_custom_type != market_index_set.recommend_rarity_custom_recommend_score_index.end()) {
+      for (int64_t select_rarity = start_rarity;
+           (!more_data || output_group.order_ticket_size() < rule.count()) && select_rarity >= end_rarity &&
+           select_rarity > 0;
+           --select_rarity) {
+        search_index(internal_find_index_l2(iter_custom_type->second, static_cast<int32_t>(select_rarity),
+                                            first_custom_index.type_value(0)));
       }
     }
-
-    for (int32_t select_rarity = start_rarity; (!more_data || output_group.order_tickets_size() < rule.count()) &&
-                                               select_rarity >= end_rarity && select_rarity > 0;
+  } else {
+    // 同类型多个值是 OR 关系,不能只用其中一个值作为候选集。
+    for (int64_t select_rarity = start_rarity;
+         (!more_data || output_group.order_ticket_size() < rule.count()) && select_rarity >= end_rarity &&
+         select_rarity > 0;
          --select_rarity) {
-      auto iter_rarity = market_index_set.recommend_rarity_wearing_part_sp_index.find(select_rarity);
-      if (iter_rarity == market_index_set.recommend_rarity_wearing_part_sp_index.end()) {
-        continue;
-      }
-
-      if (!iter_rarity->second) {
-        continue;
-      }
-
-      auto iter_wearing_part = iter_rarity->second->find(wearing_part);
-      if (iter_wearing_part == iter_rarity->second->end()) {
-        continue;
-      }
-      if (!iter_wearing_part->second) {
-        continue;
-      }
-
-      trade_order_ticket_recommend_score_index_key output_bound =
-          trade_order_ticket_recommend_score_index_key::min(atfw::trade::EnTradePriceMode::EN_TRADE_PRICE_MODE_CURRENT);
-      if (nullptr != previous_page_bound) {
-        output_bound = get_bound_exclude(*previous_page_bound);
-      }
-      search_recommend_with_index_view(ctx, *iter_wearing_part->second, view_key.get(), rule.count(),
-                                       *output_group.mutable_order_tickets(), output_bound, more_data, metrics_data);
+      search_index(internal_find_index_l1(market_index_set.recommend_rarity_recommend_score_index, select_rarity));
     }
-
-    output_group.set_has_more(more_data);
   }
+
+  output_group.set_has_more(more_data);
 }
 
 const internal_algorithm_for_order_ticket_recommend_score::order_ticket_recommend_score_map_type*
 internal_algorithm_for_order_ticket_recommend_score::internal_find_index_l1(
-    const order_ticket_label_one_type_recommend_score_map_type& source, int32_t l1_key) {
+    const order_ticket_label_one_type_recommend_score_map_type& source, int64_t l1_key) {
   auto index_iter = source.find(l1_key);
   if (index_iter == source.end()) {
     return nullptr;
@@ -893,7 +901,7 @@ internal_algorithm_for_order_ticket_recommend_score::internal_find_index_l1(
 
 const internal_algorithm_for_order_ticket_recommend_score::order_ticket_recommend_score_map_type*
 internal_algorithm_for_order_ticket_recommend_score::internal_find_index_l2(
-    const order_ticket_label_two_types_recommend_score_map_type& source, int32_t l1_key, int32_t l2_key) {
+    const order_ticket_label_two_types_recommend_score_map_type& source, int32_t l1_key, int64_t l2_key) {
   auto index_iter_l1 = source.find(l1_key);
   if (index_iter_l1 == source.end()) {
     return nullptr;
@@ -903,21 +911,6 @@ internal_algorithm_for_order_ticket_recommend_score::internal_find_index_l2(
   }
 
   return internal_find_index_l1(*index_iter_l1->second, l2_key);
-}
-
-const internal_algorithm_for_order_ticket_recommend_score::order_ticket_recommend_score_map_type*
-internal_algorithm_for_order_ticket_recommend_score::internal_find_index_l3(
-    const order_ticket_label_three_types_recommend_score_map_type& source, int32_t l1_key, int32_t l2_key,
-    int32_t l3_key) {
-  auto index_iter_l1 = source.find(l1_key);
-  if (index_iter_l1 == source.end()) {
-    return nullptr;
-  }
-  if (!index_iter_l1->second) {
-    return nullptr;
-  }
-
-  return internal_find_index_l2(*index_iter_l1->second, l2_key, l3_key);
 }
 
 const internal_algorithm_for_order_ticket_recommend_score::order_ticket_recommend_score_map_type*
@@ -952,135 +945,55 @@ internal_algorithm_for_order_ticket_recommend_score::get_global_recommend_score_
     }
   }
 
+  const auto& search_rule = view_key.get_search_rule();
   int32_t rarity = 0;
-  for (auto& label_attribute : view_key.get_search_rule().attributes()) {
-    if (label_attribute.type() == atfw::trade::EN_TRADE_ORDER_TICKET_LABEL_ATTRIBUTE_RARITY) {
-      if (label_attribute.min_value() > 0 && label_attribute.max_value() == label_attribute.min_value()) {
-        rarity = label_attribute.min_value();
+  if (search_rule.min_rarity() > 0 && search_rule.min_rarity() == search_rule.max_rarity()) {
+    rarity = search_rule.min_rarity();
+  }
+
+  // 首个单值自定义索引可以缩小候选集;其余自定义条件仍由完整匹配检查。
+  if (search_rule.custom_index_type_size() > 0) {
+    const auto& custom_index = search_rule.custom_index_type(0);
+    if (custom_index.type_value_size() == 1) {
+      if (rarity > 0) {
+        auto custom_type_iter =
+            market_index_set.recommend_rarity_custom_recommend_score_index.find(custom_index.type_id());
+        if (custom_type_iter == market_index_set.recommend_rarity_custom_recommend_score_index.end()) {
+          return nullptr;
+        }
+        return internal_find_index_l2(custom_type_iter->second, rarity, custom_index.type_value(0));
       }
-      break;
+
+      auto custom_type_iter = market_index_set.recommend_custom_recommend_score_index.find(custom_index.type_id());
+      if (custom_type_iter == market_index_set.recommend_custom_recommend_score_index.end()) {
+        return nullptr;
+      }
+      return internal_find_index_l1(custom_type_iter->second, custom_index.type_value(0));
     }
-  }
-
-  int32_t wearing_part = 0;
-  int32_t gear_equip_sub_type = 0;
-  int32_t affix_gear_set = 0;
-  int32_t career = 0;
-  for (auto& label_tag : view_key.get_search_rule().tags()) {
-    if (label_tag.type() == atfw::trade::EN_TRADE_ORDER_TICKET_LABEL_TAG_WEARING_PART) {
-      if (label_tag.values_size() == 1) {
-        wearing_part = label_tag.values(0);
-      }
-    } else if (label_tag.type() == atfw::trade::EN_TRADE_ORDER_TICKET_LABEL_TAG_GEAR_SUB_TYPE) {
-      if (label_tag.values_size() == 1) {
-        gear_equip_sub_type = label_tag.values(0);
-      }
-    } else if (label_tag.type() == atfw::trade::EN_TRADE_ORDER_TICKET_LABEL_TAG_AFFIX_GEAR_SET) {
-      if (label_tag.values_size() == 1) {
-        affix_gear_set = label_tag.values(0);
-      }
-    } else if (label_tag.type() == atfw::trade::EN_TRADE_ORDER_TICKET_LABEL_TAG_ROLE_CAREER) {
-      if (label_tag.values_size() == 1) {
-        career = label_tag.values(0);
-      }
-    }
-
-    if (wearing_part > 0 && gear_equip_sub_type > 0 && affix_gear_set > 0 && career > 0) {
-      break;
-    }
-  }
-
-  // 3层索引 - (职业, 稀有度, 装备类型)
-  if (career > 0 && rarity > 0 && gear_equip_sub_type != 0) {
-    return internal_find_index_l3(market_index_set.recommend_career_rarity_gear_equip_sub_type_sp_index, career, rarity,
-                                  gear_equip_sub_type);
-  }
-
-  // 3层索引 - (职业, 稀有度, 套装ID)
-  if (career > 0 && rarity > 0 && affix_gear_set != 0) {
-    return internal_find_index_l3(market_index_set.recommend_career_rarity_affix_gear_set_sp_index, career, rarity,
-                                  affix_gear_set);
-  }
-
-  // 2层索引 - (职业,装备类型)
-  if (career > 0 && gear_equip_sub_type != 0) {
-    return internal_find_index_l2(market_index_set.recommend_career_gear_equip_sub_type_sp_index, career,
-                                  gear_equip_sub_type);
-  }
-
-  // 2层索引 - (职业,装备位置)
-  if (career > 0 && wearing_part != 0) {
-    return internal_find_index_l2(market_index_set.recommend_career_wearing_part_sp_index, career, wearing_part);
-  }
-
-  // 2层索引 - (稀有度,装备类型)
-  if (rarity > 0 && gear_equip_sub_type != 0) {
-    return internal_find_index_l2(market_index_set.recommend_rarity_gear_equip_sub_type_sp_index, rarity,
-                                  gear_equip_sub_type);
-  }
-
-  // 2层索引 - (稀有度,装备位置)
-  if (rarity > 0 && wearing_part != 0) {
-    return internal_find_index_l2(market_index_set.recommend_rarity_wearing_part_sp_index, rarity, wearing_part);
-  }
-
-  // 2层索引 - (稀有度,套装ID)
-  if (rarity > 0 && affix_gear_set != 0) {
-    return internal_find_index_l2(market_index_set.recommend_rarity_affix_gear_set_sp_index, rarity, affix_gear_set);
-  }
-
-  // 2层索引 - (职业,套装ID)
-  if (career > 0 && affix_gear_set != 0) {
-    return internal_find_index_l2(market_index_set.recommend_career_affix_gear_set_sp_index, career, affix_gear_set);
-  }
-
-  // 2层索引 - (职业,稀有度)
-  if (career > 0 && rarity > 0) {
-    return internal_find_index_l2(market_index_set.recommend_career_rarity_sp_index, career, rarity);
-  }
-
-  // 1层索引 - (装备类型)
-  if (gear_equip_sub_type != 0) {
-    return internal_find_index_l1(market_index_set.recommend_gear_equip_sub_type_sp_index, gear_equip_sub_type);
-  }
-
-  // 1层索引 - (装备位置)
-  if (wearing_part != 0) {
-    return internal_find_index_l1(market_index_set.recommend_wearing_part_sp_index, wearing_part);
-  }
-
-  // 1层索引 - (套装ID)
-  if (affix_gear_set != 0) {
-    return internal_find_index_l1(market_index_set.recommend_affix_gear_set_sp_index, affix_gear_set);
   }
 
   // 1层索引 - (minor_index_type)
-  if (view_key.get_search_rule().minor_index_type() != 0) {
-    return internal_find_index_l1(market_index_set.recommend_minor_index_type_sp_index,
-                                  view_key.get_search_rule().minor_index_type());
+  if (search_rule.minor_index_type() != 0) {
+    return internal_find_index_l1(market_index_set.recommend_minor_index_type_recommend_score_index,
+                                  search_rule.minor_index_type());
   }
 
   // 1层索引 - 稀有度
   if (rarity > 0) {
-    return internal_find_index_l1(market_index_set.recommend_rarity_sp_index, rarity);
-  }
-
-  // 1层索引 - 职业
-  if (career > 0) {
-    return internal_find_index_l1(market_index_set.recommend_career_sp_index, career);
+    return internal_find_index_l1(market_index_set.recommend_rarity_recommend_score_index, rarity);
   }
 
   // 1层索引 - (major_index_type)
-  if (view_key.get_search_rule().major_index_type() != 0) {
-    return internal_find_index_l1(market_index_set.recommend_major_index_type_sp_index,
-                                  view_key.get_search_rule().major_index_type());
+  if (search_rule.major_index_type() != 0) {
+    return internal_find_index_l1(market_index_set.recommend_major_index_type_recommend_score_index,
+                                  search_rule.major_index_type());
   }
 
   return &market_index_set.recommend_score_index;
 }
 
 int32_t internal_algorithm_for_order_ticket_recommend_score::internal_remove_index_l1(
-    order_ticket_label_one_type_recommend_score_map_type& source, int32_t l1_key,
+    order_ticket_label_one_type_recommend_score_map_type& source, int64_t l1_key,
     const trade_order_ticket_recommend_score_index_key& index_key) {
   auto iter = source.find(l1_key);
   if (iter == source.end()) {
@@ -1099,7 +1012,7 @@ int32_t internal_algorithm_for_order_ticket_recommend_score::internal_remove_ind
 }
 
 int32_t internal_algorithm_for_order_ticket_recommend_score::internal_remove_index_l2(
-    order_ticket_label_two_types_recommend_score_map_type& source, int32_t l1_key, int32_t l2_key,
+    order_ticket_label_two_types_recommend_score_map_type& source, int32_t l1_key, int64_t l2_key,
     const trade_order_ticket_recommend_score_index_key& index_key) {
   auto iter = source.find(l1_key);
   if (iter == source.end()) {
@@ -1121,7 +1034,7 @@ int32_t internal_algorithm_for_order_ticket_recommend_score::internal_remove_ind
 }
 
 int32_t internal_algorithm_for_order_ticket_recommend_score::internal_add_index_l1(
-    order_ticket_label_one_type_recommend_score_map_type& source, int32_t l1_key,
+    order_ticket_label_one_type_recommend_score_map_type& source, int64_t l1_key,
     const trade_order_ticket_recommend_score_index_key& index_key,
     const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
   if (!order_ticket_ptr) {
@@ -1146,7 +1059,7 @@ int32_t internal_algorithm_for_order_ticket_recommend_score::internal_add_index_
 }
 
 int32_t internal_algorithm_for_order_ticket_recommend_score::internal_add_index_l2(
-    order_ticket_label_two_types_recommend_score_map_type& source, int32_t l1_key, int32_t l2_key,
+    order_ticket_label_two_types_recommend_score_map_type& source, int32_t l1_key, int64_t l2_key,
     const trade_order_ticket_recommend_score_index_key& index_key,
     const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
   auto& l1_index = source[l1_key];
@@ -1158,193 +1071,6 @@ int32_t internal_algorithm_for_order_ticket_recommend_score::internal_add_index_
   }
 
   return internal_add_index_l1(*l1_index, l2_key, index_key, order_ticket_ptr);
-}
-
-int32_t internal_algorithm_for_order_ticket_recommend_score::internal_add_index_l1_career(
-    global_market_index_data_type* market_index_ptr, int32_t rarity,
-    const trade_order_ticket_recommend_score_index_key& current_index,
-    const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
-  if (!order_ticket_ptr) {
-    return 0;
-  }
-
-  if (nullptr == market_index_ptr) {
-    return 0;
-  }
-
-  auto careers = order_ticket_ptr->get_label_careers();
-  if (careers.empty()) {
-    return 0;
-  }
-
-  int32_t insert_index_counter = 0;
-
-  // 委托单 - (职业) -> (推荐分, ID) 推荐索引
-  insert_index_counter += internal_add_index_l1_range(market_index_ptr->recommend_career_sp_index, careers,
-                                                      current_index, order_ticket_ptr);
-
-  do {
-    if (rarity <= 0) {
-      break;
-    }
-
-    for (auto& career : careers) {
-      // 委托单 - (职业, 稀有度) -> (推荐分, ID) 推荐索引
-      insert_index_counter += internal_add_index_l2(market_index_ptr->recommend_career_rarity_sp_index, career, rarity,
-                                                    current_index, order_ticket_ptr);
-
-      // 委托单 - (职业, 稀有度, 装备类型) -> (推荐分, ID) 推荐索引
-      if (!order_ticket_ptr->get_label_gear_equip_sub_types().empty()) {
-        auto& rarity_gear_equip_sub_type =
-            market_index_ptr->recommend_career_rarity_gear_equip_sub_type_sp_index[career];
-        if (!rarity_gear_equip_sub_type) {
-          rarity_gear_equip_sub_type =
-              atfw::memory::stl::make_strong_rc<order_ticket_label_two_types_recommend_score_map_type>();
-        }
-        if (rarity_gear_equip_sub_type) {
-          insert_index_counter += internal_add_index_l2_range(*rarity_gear_equip_sub_type, rarity,
-                                                              order_ticket_ptr->get_label_gear_equip_sub_types(),
-                                                              current_index, order_ticket_ptr);
-        }
-      }
-
-      // 委托单 - (职业, 稀有度, 套装ID) -> (推荐分, ID) 推荐索引
-      if (!order_ticket_ptr->get_label_affix_gear_sets().empty()) {
-        auto& rarity_affix_gear_set = market_index_ptr->recommend_career_rarity_affix_gear_set_sp_index[career];
-        if (!rarity_affix_gear_set) {
-          rarity_affix_gear_set =
-              atfw::memory::stl::make_strong_rc<order_ticket_label_two_types_recommend_score_map_type>();
-        }
-        if (rarity_affix_gear_set) {
-          insert_index_counter +=
-              internal_add_index_l2_range(*rarity_affix_gear_set, rarity, order_ticket_ptr->get_label_affix_gear_sets(),
-                                          current_index, order_ticket_ptr);
-        }
-      }
-    }
-  } while (false);
-
-  // 委托单 - (职业, 装备类型) -> (推荐分, ID) 推荐索引
-  if (!order_ticket_ptr->get_label_gear_equip_sub_types().empty()) {
-    for (auto& career : careers) {
-      insert_index_counter += internal_add_index_l2_range(
-          market_index_ptr->recommend_career_gear_equip_sub_type_sp_index, career,
-          order_ticket_ptr->get_label_gear_equip_sub_types(), current_index, order_ticket_ptr);
-    }
-  }
-
-  // 委托单 - (职业, 套装ID) -> (推荐分, ID) 推荐索引
-  if (!order_ticket_ptr->get_label_affix_gear_sets().empty()) {
-    for (auto& career : careers) {
-      insert_index_counter +=
-          internal_add_index_l2_range(market_index_ptr->recommend_career_affix_gear_set_sp_index, career,
-                                      order_ticket_ptr->get_label_affix_gear_sets(), current_index, order_ticket_ptr);
-    }
-  }
-
-  // 委托单 - (职业, 穿戴位置) -> (推荐分, ID) 推荐索引
-  if (!order_ticket_ptr->get_label_wearing_parts().empty()) {
-    for (auto& career : careers) {
-      insert_index_counter +=
-          internal_add_index_l2_range(market_index_ptr->recommend_career_wearing_part_sp_index, career,
-                                      order_ticket_ptr->get_label_wearing_parts(), current_index, order_ticket_ptr);
-    }
-  }
-
-  return insert_index_counter;
-}
-
-int32_t internal_algorithm_for_order_ticket_recommend_score::internal_remove_index_l1_career(
-    global_market_index_data_type* market_index_ptr, int32_t previous_rarity,
-    const trade_order_ticket_recommend_score_index_key& current_index,
-    const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
-  int32_t remove_index_counter = 0;
-
-  if (nullptr == market_index_ptr) {
-    return 0;
-  }
-
-  if (!order_ticket_ptr) {
-    return 0;
-  }
-
-  auto careers = order_ticket_ptr->get_label_careers();
-  if (careers.empty()) {
-    return 0;
-  }
-
-  // 委托单 - (职业) -> (推荐分, ID) 推荐索引
-  remove_index_counter +=
-      internal_remove_index_l1_range(market_index_ptr->recommend_career_sp_index, careers, current_index);
-
-  do {
-    if (previous_rarity <= 0) {
-      break;
-    }
-
-    for (auto& career : careers) {
-      // 委托单 - (职业, 稀有度) -> (推荐分, ID) 推荐索引
-      remove_index_counter += internal_remove_index_l2(market_index_ptr->recommend_career_rarity_sp_index, career,
-                                                       previous_rarity, current_index);
-
-      // 委托单 - (职业, 稀有度, 装备类型) -> (推荐分, ID) 推荐索引
-      if (!order_ticket_ptr->get_label_gear_equip_sub_types().empty()) {
-        auto& rarity_gear_equip_sub_type =
-            market_index_ptr->recommend_career_rarity_gear_equip_sub_type_sp_index[career];
-        if (!rarity_gear_equip_sub_type) {
-          rarity_gear_equip_sub_type =
-              atfw::memory::stl::make_strong_rc<order_ticket_label_two_types_recommend_score_map_type>();
-        }
-        if (rarity_gear_equip_sub_type) {
-          remove_index_counter +=
-              internal_remove_index_l2_range(*rarity_gear_equip_sub_type, previous_rarity,
-                                             order_ticket_ptr->get_label_gear_equip_sub_types(), current_index);
-        }
-      }
-
-      // 委托单 - (职业, 稀有度, 套装ID) -> (推荐分, ID) 推荐索引
-      if (!order_ticket_ptr->get_label_affix_gear_sets().empty()) {
-        auto& rarity_affix_gear_set = market_index_ptr->recommend_career_rarity_affix_gear_set_sp_index[career];
-        if (!rarity_affix_gear_set) {
-          rarity_affix_gear_set =
-              atfw::memory::stl::make_strong_rc<order_ticket_label_two_types_recommend_score_map_type>();
-        }
-        if (rarity_affix_gear_set) {
-          remove_index_counter += internal_remove_index_l2_range(
-              *rarity_affix_gear_set, previous_rarity, order_ticket_ptr->get_label_affix_gear_sets(), current_index);
-        }
-      }
-    }
-  } while (false);
-
-  // 委托单 - (职业, 装备类型) -> (推荐分, ID) 推荐索引
-  if (!order_ticket_ptr->get_label_gear_equip_sub_types().empty()) {
-    for (auto& career : careers) {
-      remove_index_counter +=
-          internal_remove_index_l2_range(market_index_ptr->recommend_career_gear_equip_sub_type_sp_index, career,
-                                         order_ticket_ptr->get_label_gear_equip_sub_types(), current_index);
-    }
-  }
-
-  // 委托单 - (职业, 套装ID) -> (推荐分, ID) 推荐索引
-  if (!order_ticket_ptr->get_label_affix_gear_sets().empty()) {
-    for (auto& career : careers) {
-      remove_index_counter +=
-          internal_remove_index_l2_range(market_index_ptr->recommend_career_affix_gear_set_sp_index, career,
-                                         order_ticket_ptr->get_label_affix_gear_sets(), current_index);
-    }
-  }
-
-  // 委托单 - (职业, 穿戴位置) -> (推荐分, ID) 推荐索引
-  if (!order_ticket_ptr->get_label_wearing_parts().empty()) {
-    for (auto& career : careers) {
-      remove_index_counter +=
-          internal_remove_index_l2_range(market_index_ptr->recommend_career_wearing_part_sp_index, career,
-                                         order_ticket_ptr->get_label_wearing_parts(), current_index);
-    }
-  }
-
-  return remove_index_counter;
 }
 
 std::pair<int32_t, int32_t>
@@ -1365,27 +1091,12 @@ internal_algorithm_for_order_ticket_recommend_score::remove_order_ticket_global_
   atfw::trade_api::trade_order_ticket_recommend_score_index_key previous_view_index_key =
       order_ticket_ptr->get_stored_global_recommend_view_index_key();
   atfw::trade_api::trade_order_ticket_recommend_score_index_key current_view_index_key = current_index;
-  bool previous_wearing_part_index = order_ticket_ptr->get_stored_global_recommend_wearing_part_index();
-  bool previous_gear_equip_sub_type_index = order_ticket_ptr->get_stored_global_recommend_gear_equip_sub_type_index();
-  bool previous_affix_gear_set_index = order_ticket_ptr->get_stored_global_recommend_affix_gear_set_index();
-  bool previous_career_index = order_ticket_ptr->get_stored_global_recommend_career_index();
   atfw::trade::DTradeMarketProductKey product_key = order_ticket_ptr->get_product_key();
 
   // 移除老索引
   bool remove_old_recommend_score =
       previous_index.is_valid() && (previous_index != current_index || !allow_recommend_index);
   bool remove_old_rarity = previous_rarity > 0 && (previous_rarity != current_rarity || !allow_recommend_index);
-  bool remove_old_wearing_part_index =
-      previous_wearing_part_index == order_ticket_ptr->get_label_wearing_parts().empty() ||
-      (previous_wearing_part_index && !allow_recommend_index);
-  bool remove_old_gear_equip_sub_type_index =
-      previous_gear_equip_sub_type_index == order_ticket_ptr->get_label_gear_equip_sub_types().empty() ||
-      (previous_gear_equip_sub_type_index && !allow_recommend_index);
-  bool remove_old_affix_gear_set_index =
-      previous_affix_gear_set_index == order_ticket_ptr->get_label_affix_gear_sets().empty() ||
-      (previous_affix_gear_set_index && !allow_recommend_index);
-  bool remove_old_career = previous_career_index == order_ticket_ptr->get_label_careers().empty() ||
-                           (previous_career_index && !allow_recommend_index);
   bool remove_old_view_index_key = previous_view_index_key.is_valid() &&
                                    (previous_view_index_key != current_view_index_key || !allow_recommend_index);
 
@@ -1396,8 +1107,7 @@ internal_algorithm_for_order_ticket_recommend_score::remove_order_ticket_global_
       current_index.recommend_score, current_index.order_ticket_id, current_index.price, current_index.rarity,
       remove_old_recommend_score, remove_old_view_index_key);
 
-  if (!remove_old_recommend_score && !remove_old_rarity && !remove_old_wearing_part_index &&
-      !remove_old_gear_equip_sub_type_index && !remove_old_affix_gear_set_index && !remove_old_view_index_key) {
+  if (!remove_old_recommend_score && !remove_old_rarity && !remove_old_view_index_key) {
     return {remove_index_counter, remove_view_counter};
   }
 
@@ -1422,12 +1132,12 @@ internal_algorithm_for_order_ticket_recommend_score::remove_order_ticket_global_
 
     if (market_index_ptr) {
       // minor_index_type
-      if (internal_remove_index_l1(market_index_ptr->recommend_minor_index_type_sp_index,
+      if (internal_remove_index_l1(market_index_ptr->recommend_minor_index_type_recommend_score_index,
                                    order_ticket_ptr->get_label().minor_index_type(), previous_index)) {
         ++remove_index_counter;
       }
       // major_index_type
-      if (internal_remove_index_l1(market_index_ptr->recommend_major_index_type_sp_index,
+      if (internal_remove_index_l1(market_index_ptr->recommend_major_index_type_recommend_score_index,
                                    order_ticket_ptr->get_label().major_index_type(), previous_index)) {
         ++remove_index_counter;
       }
@@ -1440,87 +1150,48 @@ internal_algorithm_for_order_ticket_recommend_score::remove_order_ticket_global_
       break;
     }
 
-    if (internal_remove_index_l1(market_index_ptr->recommend_rarity_sp_index, previous_rarity, previous_index)) {
+    if (internal_remove_index_l1(market_index_ptr->recommend_rarity_recommend_score_index, previous_rarity,
+                                 previous_index)) {
       ++remove_index_counter;
     }
   } while (false);
 
-  // 推荐位 - 装备类型
-  do {
-    if (nullptr == market_index_ptr || !remove_old_gear_equip_sub_type_index) {
-      break;
+  // 推荐位 - 自定义索引
+  if (remove_old_recommend_score || remove_old_rarity) {
+    for (const auto& custom_index : order_ticket_ptr->get_label_custom_indexes()) {
+      int32_t custom_index_type = custom_index.first;
+      if (!order_ticket_ptr->get_stored_global_recommend_custom_index(custom_index_type)) {
+        continue;
+      }
+
+      if (nullptr != market_index_ptr) {
+        auto custom_values = gsl::make_span(custom_index.second);
+        if (remove_old_recommend_score) {
+          auto iter_custom_type = market_index_ptr->recommend_custom_recommend_score_index.find(custom_index_type);
+          if (iter_custom_type != market_index_ptr->recommend_custom_recommend_score_index.end()) {
+            remove_index_counter +=
+                internal_remove_index_l1_range(iter_custom_type->second, custom_values, previous_index);
+            if (iter_custom_type->second.empty()) {
+              market_index_ptr->recommend_custom_recommend_score_index.erase(iter_custom_type);
+            }
+          }
+        }
+
+        auto iter_rarity_custom_type =
+            market_index_ptr->recommend_rarity_custom_recommend_score_index.find(custom_index_type);
+        if (iter_rarity_custom_type != market_index_ptr->recommend_rarity_custom_recommend_score_index.end()) {
+          remove_index_counter += internal_remove_index_l2_range(iter_rarity_custom_type->second, previous_rarity,
+                                                                 custom_values, previous_index);
+          if (iter_rarity_custom_type->second.empty()) {
+            market_index_ptr->recommend_rarity_custom_recommend_score_index.erase(iter_rarity_custom_type);
+          }
+        }
+      }
+
+      order_ticket::manager_accessor::set_stored_global_recommend_custom_index(*order_ticket_ptr, custom_index_type,
+                                                                               false);
     }
-
-    remove_index_counter +=
-        internal_remove_index_l1_range(market_index_ptr->recommend_gear_equip_sub_type_sp_index,
-                                       order_ticket_ptr->get_label_gear_equip_sub_types(), previous_index);
-  } while (false);
-
-  // 推荐位 - 装备位置
-  do {
-    if (nullptr == market_index_ptr || !remove_old_wearing_part_index) {
-      break;
-    }
-
-    remove_index_counter += internal_remove_index_l1_range(market_index_ptr->recommend_wearing_part_sp_index,
-                                                           order_ticket_ptr->get_label_wearing_parts(), previous_index);
-  } while (false);
-
-  // 推荐位 - 套装ID
-  do {
-    if (nullptr == market_index_ptr || !remove_old_affix_gear_set_index) {
-      break;
-    }
-
-    remove_index_counter +=
-        internal_remove_index_l1_range(market_index_ptr->recommend_affix_gear_set_sp_index,
-                                       order_ticket_ptr->get_label_affix_gear_sets(), previous_index);
-  } while (false);
-
-  // 推荐位 - (稀有度,装备类型)
-  do {
-    if (nullptr == market_index_ptr || (!remove_old_rarity && !remove_old_gear_equip_sub_type_index)) {
-      break;
-    }
-
-    remove_index_counter +=
-        internal_remove_index_l2_range(market_index_ptr->recommend_rarity_gear_equip_sub_type_sp_index, previous_rarity,
-                                       order_ticket_ptr->get_label_gear_equip_sub_types(), previous_index);
-  } while (false);
-
-  // 推荐位 - (稀有度,装备位置)
-  do {
-    if (nullptr == market_index_ptr || (!remove_old_rarity && !remove_old_wearing_part_index)) {
-      break;
-    }
-
-    remove_index_counter +=
-        internal_remove_index_l2_range(market_index_ptr->recommend_rarity_wearing_part_sp_index, previous_rarity,
-                                       order_ticket_ptr->get_label_wearing_parts(), previous_index);
-  } while (false);
-
-  // 推荐位 - (稀有度,套装ID)
-  do {
-    if (nullptr == market_index_ptr || (!remove_old_rarity && !remove_old_affix_gear_set_index)) {
-      break;
-    }
-
-    remove_index_counter +=
-        internal_remove_index_l2_range(market_index_ptr->recommend_rarity_affix_gear_set_sp_index, previous_rarity,
-                                       order_ticket_ptr->get_label_affix_gear_sets(), previous_index);
-  } while (false);
-
-  // 推荐位 - (职业,...)
-  do {
-    if (nullptr == market_index_ptr || (!remove_old_rarity && !remove_old_career && !remove_old_affix_gear_set_index &&
-                                        !previous_gear_equip_sub_type_index && !previous_wearing_part_index)) {
-      break;
-    }
-
-    int32_t index_count =
-        internal_remove_index_l1_career(market_index_ptr, previous_rarity, current_index, order_ticket_ptr);
-    remove_index_counter += index_count;
-  } while (false);
+  }
 
   // 从视图索引中删除
   if (nullptr != type_index_set && remove_old_view_index_key) {
@@ -1539,7 +1210,7 @@ internal_algorithm_for_order_ticket_recommend_score::remove_order_ticket_global_
         continue;
       }
 
-      if (index_view_cache.first.match(order_ticket_ptr->get_label())) {
+      if (index_view_cache.first.match(order_ticket_ptr->get_label(), order_ticket_ptr->get_label_custom_indexes())) {
         if (index_view_cache.second) {
           FWLOGDEBUG(
               "[chenxuma DEBUG] try to remove index_view_recommend_score_index previous_view_index_key {}:{}:{}:{}",
@@ -1556,8 +1227,8 @@ internal_algorithm_for_order_ticket_recommend_score::remove_order_ticket_global_
   FWLOGDEBUG("[chenxuma DEBUG] try to reset stored_global_recommend_score_index {}",
              order_ticket_ptr->get_order_ticket_id());
   if (remove_old_recommend_score) {
-    order_ticket::manager_accessor::set_stored_global_recommend_score_index(*order_ticket_ptr,
-                                                                            order_ticket::get_invalid_sp_index());
+    order_ticket::manager_accessor::set_stored_global_recommend_score_index(
+        *order_ticket_ptr, order_ticket::get_invalid_recommend_score_index());
     FWLOGDEBUG("[chenxuma DEBUG] reset stored_global_recommend_score_index {} success",
                order_ticket_ptr->get_order_ticket_id());
   }
@@ -1566,25 +1237,9 @@ internal_algorithm_for_order_ticket_recommend_score::remove_order_ticket_global_
     order_ticket::manager_accessor::set_stored_global_recommend_rarity_index(*order_ticket_ptr, -1);
   }
 
-  if (remove_old_wearing_part_index) {
-    order_ticket::manager_accessor::set_stored_global_recommend_wearing_part_index(*order_ticket_ptr, false);
-  }
-
-  if (remove_old_gear_equip_sub_type_index) {
-    order_ticket::manager_accessor::set_stored_global_recommend_gear_equip_sub_type_index(*order_ticket_ptr, false);
-  }
-
-  if (remove_old_affix_gear_set_index) {
-    order_ticket::manager_accessor::set_stored_global_recommend_affix_gear_set_index(*order_ticket_ptr, false);
-  }
-
-  if (remove_old_career) {
-    order_ticket::manager_accessor::set_stored_global_recommend_career_index(*order_ticket_ptr, false);
-  }
-
   if (remove_old_view_index_key) {
-    order_ticket::manager_accessor::set_stored_global_recommend_view_index_key(*order_ticket_ptr,
-                                                                               order_ticket::get_invalid_sp_index());
+    order_ticket::manager_accessor::set_stored_global_recommend_view_index_key(
+        *order_ticket_ptr, order_ticket::get_invalid_recommend_score_index());
   }
 
   return {remove_index_counter, remove_view_counter};
@@ -1616,11 +1271,7 @@ internal_algorithm_for_order_ticket_recommend_score::add_order_ticket_global_rec
   atfw::trade_api::trade_order_ticket_recommend_score_index_key current_view_index_key = current_index;
 
   bool add_rarity = false;
-  bool add_wearing_part_index = false;
-  bool add_gear_equip_sub_type_index = false;
-  bool add_affix_gear_set_index = false;
   bool add_view_index_price = false;
-  bool add_career_type_index = false;
   using global_price_index_mode = order_ticket::global_price_index_mode;
   global_price_index_mode index_mode = order_ticket_ptr->get_global_price_index_mode();
 
@@ -1668,10 +1319,10 @@ internal_algorithm_for_order_ticket_recommend_score::add_order_ticket_global_rec
     }
 
     insert_index_counter +=
-        internal_add_index_l1(market_index_ptr->recommend_minor_index_type_sp_index,
+        internal_add_index_l1(market_index_ptr->recommend_minor_index_type_recommend_score_index,
                               order_ticket_ptr->get_label().minor_index_type(), current_index, order_ticket_ptr);
     insert_index_counter +=
-        internal_add_index_l1(market_index_ptr->recommend_major_index_type_sp_index,
+        internal_add_index_l1(market_index_ptr->recommend_major_index_type_recommend_score_index,
                               order_ticket_ptr->get_label().major_index_type(), current_index, order_ticket_ptr);
   } while (false);
 
@@ -1682,98 +1333,36 @@ internal_algorithm_for_order_ticket_recommend_score::add_order_ticket_global_rec
     }
     add_rarity = true;
 
-    insert_index_counter += internal_add_index_l1(market_index_ptr->recommend_rarity_sp_index, current_rarity,
-                                                  current_index, order_ticket_ptr);
+    insert_index_counter += internal_add_index_l1(market_index_ptr->recommend_rarity_recommend_score_index,
+                                                  current_rarity, current_index, order_ticket_ptr);
   } while (false);
 
-  // 推荐位 - 套装ID
+  // 推荐位 - 自定义索引
   do {
     if (global_price_index_mode::kAll != index_mode || !market_index_ptr) {
       break;
     }
-    add_affix_gear_set_index = true;
 
-    insert_index_counter +=
-        internal_add_index_l1_range(market_index_ptr->recommend_affix_gear_set_sp_index,
-                                    order_ticket_ptr->get_label_affix_gear_sets(), current_index, order_ticket_ptr);
+    for (const auto& custom_index : order_ticket_ptr->get_label_custom_indexes()) {
+      int32_t custom_index_type = custom_index.first;
+      if (custom_index.second.empty()) {
+        continue;
+      }
 
-  } while (false);
+      auto custom_values = gsl::make_span(custom_index.second);
+      insert_index_counter +=
+          internal_add_index_l1_range(market_index_ptr->recommend_custom_recommend_score_index[custom_index_type],
+                                      custom_values, current_index, order_ticket_ptr);
 
-  // 推荐位 - 装备位置
-  do {
-    if (global_price_index_mode::kAll != index_mode || !market_index_ptr) {
-      break;
+      if (current_rarity > 0) {
+        insert_index_counter += internal_add_index_l2_range(
+            market_index_ptr->recommend_rarity_custom_recommend_score_index[custom_index_type], current_rarity,
+            custom_values, current_index, order_ticket_ptr);
+      }
+
+      order_ticket::manager_accessor::set_stored_global_recommend_custom_index(*order_ticket_ptr, custom_index_type,
+                                                                               true);
     }
-    add_wearing_part_index = true;
-
-    insert_index_counter +=
-        internal_add_index_l1_range(market_index_ptr->recommend_wearing_part_sp_index,
-                                    order_ticket_ptr->get_label_wearing_parts(), current_index, order_ticket_ptr);
-  } while (false);
-
-  // 推荐位 - 装备类型
-  do {
-    if (global_price_index_mode::kAll != index_mode || !market_index_ptr) {
-      break;
-    }
-    add_gear_equip_sub_type_index = true;
-
-    insert_index_counter += internal_add_index_l1_range(market_index_ptr->recommend_gear_equip_sub_type_sp_index,
-                                                        order_ticket_ptr->get_label_gear_equip_sub_types(),
-                                                        current_index, order_ticket_ptr);
-  } while (false);
-
-  // 推荐位 - (职业,...)
-  do {
-    if (global_price_index_mode::kAll != index_mode || !market_index_ptr ||
-        order_ticket_ptr->get_label_careers().empty()) {
-      break;
-    }
-
-    int32_t index_count =
-        internal_add_index_l1_career(market_index_ptr, current_rarity, current_index, order_ticket_ptr);
-    insert_index_counter += index_count;
-
-    add_career_type_index = index_count > 0;
-  } while (false);
-
-  // 推荐位 - (稀有度,套装ID)
-  do {
-    if (global_price_index_mode::kAll != index_mode || !market_index_ptr || current_rarity <= 0) {
-      break;
-    }
-    add_rarity = true;
-    add_affix_gear_set_index = true;
-
-    insert_index_counter +=
-        internal_add_index_l2_range(market_index_ptr->recommend_rarity_affix_gear_set_sp_index, current_rarity,
-                                    order_ticket_ptr->get_label_affix_gear_sets(), current_index, order_ticket_ptr);
-  } while (false);
-
-  // 推荐位 - (稀有度,装备位置)
-  do {
-    if (global_price_index_mode::kAll != index_mode || !market_index_ptr || current_rarity <= 0) {
-      break;
-    }
-    add_rarity = true;
-    add_wearing_part_index = true;
-
-    insert_index_counter +=
-        internal_add_index_l2_range(market_index_ptr->recommend_rarity_wearing_part_sp_index, current_rarity,
-                                    order_ticket_ptr->get_label_wearing_parts(), current_index, order_ticket_ptr);
-  } while (false);
-
-  // 推荐位 - (稀有度,装备类型)
-  do {
-    if (global_price_index_mode::kAll != index_mode || !market_index_ptr || current_rarity <= 0) {
-      break;
-    }
-    add_rarity = true;
-    add_gear_equip_sub_type_index = true;
-
-    insert_index_counter += internal_add_index_l2_range(
-        market_index_ptr->recommend_rarity_gear_equip_sub_type_sp_index, current_rarity,
-        order_ticket_ptr->get_label_gear_equip_sub_types(), current_index, order_ticket_ptr);
   } while (false);
 
   // 添加到视图索引
@@ -1797,7 +1386,7 @@ internal_algorithm_for_order_ticket_recommend_score::add_order_ticket_global_rec
         continue;
       }
 
-      if (index_view_cache.first.match(order_ticket_ptr->get_label())) {
+      if (index_view_cache.first.match(order_ticket_ptr->get_label(), order_ticket_ptr->get_label_custom_indexes())) {
         if (index_view_cache.second) {
           auto& ptr = index_view_cache.second->view_index[current_view_index_key];
           if (ptr == nullptr) {
@@ -1830,22 +1419,6 @@ internal_algorithm_for_order_ticket_recommend_score::add_order_ticket_global_rec
   }
   if (add_rarity) {
     order_ticket::manager_accessor::set_stored_global_recommend_rarity_index(*order_ticket_ptr, current_rarity);
-  }
-
-  if (add_wearing_part_index) {
-    order_ticket::manager_accessor::set_stored_global_recommend_wearing_part_index(*order_ticket_ptr, true);
-  }
-
-  if (add_gear_equip_sub_type_index) {
-    order_ticket::manager_accessor::set_stored_global_recommend_gear_equip_sub_type_index(*order_ticket_ptr, true);
-  }
-
-  if (add_affix_gear_set_index) {
-    order_ticket::manager_accessor::set_stored_global_recommend_affix_gear_set_index(*order_ticket_ptr, true);
-  }
-
-  if (add_career_type_index) {
-    order_ticket::manager_accessor::set_stored_global_recommend_career_index(*order_ticket_ptr, true);
   }
 
   if (add_view_index_price) {
@@ -1881,11 +1454,11 @@ void internal_algorithm_for_order_ticket_recommend_score::update_order_ticket_gl
   if (!order_ticket_ptr->is_writeable()) {
     allow_recommend_index = false;
   }
-  if (!order_ticket_ptr->is_trading() || !order_ticket_ptr->is_global_recommand_index_available()) {
+  if (!order_ticket_ptr->is_trading() || !order_ticket_ptr->is_global_recommend_index_available()) {
     allow_recommend_index = false;
   }
 
-  // 推荐位 - 装备强度指标
+  // 推荐位 - 推荐分指标
   auto remove_index_counter = remove_order_ticket_global_recommend_index(
       ctx, mgr, order_ticket_ptr, allow_recommend_index, market_index_ptr, type_index_set);
   auto insert_index_counter = add_order_ticket_global_recommend_index(ctx, mgr, order_ticket_ptr, allow_recommend_index,
@@ -1917,19 +1490,19 @@ void internal_algorithm_for_order_ticket_recommend_score::update_order_ticket_gl
 
   if (remove_index_counter.first > 0 || remove_index_counter.second > 0) {
 #ifdef PROJECT_TRADE_DEBUG_TRACE_ORDER
-    FWLOGINFO("{} remove recommand index: {}, view: {}", *order_ticket_ptr, remove_index_counter.first,
+    FWLOGINFO("{} remove recommend index: {}, view: {}", *order_ticket_ptr, remove_index_counter.first,
               remove_index_counter.second);
 #else
-    FWLOGDEBUG("{} remove recommand index: {}, view: {}", *order_ticket_ptr, remove_index_counter.first,
+    FWLOGDEBUG("{} remove recommend index: {}, view: {}", *order_ticket_ptr, remove_index_counter.first,
                remove_index_counter.second);
 #endif
   }
   if (insert_index_counter.first > 0 || insert_index_counter.second) {
 #ifdef PROJECT_TRADE_DEBUG_TRACE_ORDER
-    FWLOGINFO("{} add recommand index: {}, view: {}", *order_ticket_ptr, insert_index_counter.first,
+    FWLOGINFO("{} add recommend index: {}, view: {}", *order_ticket_ptr, insert_index_counter.first,
               insert_index_counter.second);
 #else
-    FWLOGDEBUG("{} add recommand index: {}, view: {}", *order_ticket_ptr, insert_index_counter.first,
+    FWLOGDEBUG("{} add recommend index: {}, view: {}", *order_ticket_ptr, insert_index_counter.first,
                insert_index_counter.second);
 #endif
   }
@@ -1959,7 +1532,7 @@ int32_t internal_algorithm_for_order_ticket_recommend_score::add_recommend_publi
   if (ptr != order_ticket_ptr) {
     ptr = order_ticket_ptr;
 #ifdef PROJECT_TRADE_DEBUG_TRACE_ORDER
-    FWLOGDEBUG("{} add recommand index: new: {}, {}, {}", *order_ticket_ptr, key.timepoint, key.rarity,
+    FWLOGDEBUG("{} add recommend index: new: {}, {}, {}", *order_ticket_ptr, key.timepoint, key.rarity,
                recommend_score_key);
 #endif
 
@@ -1990,14 +1563,14 @@ int32_t internal_algorithm_for_order_ticket_recommend_score::remove_recommend_pu
   int32_t ret = 0;
   if (iter_rarity->second.erase(recommend_score_key) > 0) {
 #ifdef PROJECT_TRADE_DEBUG_TRACE_ORDER
-    FWLOGDEBUG("{} remove recommand index: new: {}, {}, {}", *order_ticket_ptr, key.timepoint, key.rarity,
+    FWLOGDEBUG("{} remove recommend index: new: {}, {}, {}", *order_ticket_ptr, key.timepoint, key.rarity,
                recommend_score_key);
 #endif
     ++ret;
   }
 #ifdef PROJECT_TRADE_DEBUG_TRACE_ORDER
   else {
-    FWLOGDEBUG("{} remove recommand index but not found: new: {}, {}, {}", *order_ticket_ptr, key.timepoint, key.rarity,
+    FWLOGDEBUG("{} remove recommend index but not found: new: {}, {}, {}", *order_ticket_ptr, key.timepoint, key.rarity,
                recommend_score_key);
   }
 #endif

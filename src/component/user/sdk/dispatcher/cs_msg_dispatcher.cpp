@@ -77,7 +77,7 @@ USER_SDK_API int32_t cs_msg_dispatcher::init() {
   // 设置依赖，阻止模块在 logic_server_common 前退出
   auto suspend_timeout = protobuf_to_chrono_duration<std::chrono::system_clock::duration>(
       get_app()->get_origin_configure().timer().stop_timeout());
-  suspend_stop(suspend_timeout, &logic_server_common_module::suspend_stop_callback);
+  suspend_stop(suspend_timeout, &logic_server_common_module::suspend_stop_callback_for_depend_module);
   return 0;
 }
 

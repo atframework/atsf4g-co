@@ -308,10 +308,16 @@ function(_project_optimize_vscode_settings)
     message(FATAL_ERROR "[optimize-vscode] optimizer failed with exit code ${_result}.")
   endif()
 
-  # Clean stale clangd preamble cache (preamble-*.pch) from the system temp directory. clangd serializes each file's
-  # preamble to the system temp dir (default --pch-storage=disk) and the files persist across editor restarts. Removing
-  # them once per configure keeps the temp dir bounded; clangd regenerates the preamble on demand. Best-effort, never
-  # fatal.
+  # Clean stale clangd preamble cache (preamble-*.pch) from the system temp directory. With the
+  # default --pch-storage=disk clangd serializes each file's preamble to the directory LLVM resolves
+  # from TMP/TEMP, and the files persist across editor restarts. For VS Code the optimizer above
+  # points clangd at a launcher that keeps the files under <build dir>/.cache/clangd/preamble and
+  # cleans that directory itself with the same age rule; this sweep covers editors launched another
+  # way (e.g. Zed) and leftovers from older configurations. Only files that have not been written
+  # for a week are removed: a running clangd keeps its preambles open for as long as the document
+  # is open, and deleting them forces a rebuild (or leaves a "PCH file not found" error until the
+  # next invalidation). Best-effort, never fatal; clangd regenerates removed preambles on demand.
+  set(_clangd_stale_seconds 604800)
   set(_clangd_tmp "")
   if(CMAKE_HOST_WIN32)
     foreach(_tmp_candidate "$ENV{TEMP}" "$ENV{TMP}")
@@ -329,7 +335,19 @@ function(_project_optimize_vscode_settings)
     endif()
   endif()
   if(_clangd_tmp)
-    file(GLOB _stale_preambles "${_clangd_tmp}/preamble-*.pch")
+    string(TIMESTAMP _clangd_now_epoch "%s" UTC)
+    set(_stale_preambles "")
+    file(GLOB _candidate_preambles "${_clangd_tmp}/preamble-*.pch")
+    foreach(_pch IN LISTS _candidate_preambles)
+      file(TIMESTAMP "${_pch}" _pch_epoch "%s" UTC)
+      if(_pch_epoch STREQUAL "")
+        continue()
+      endif()
+      math(EXPR _pch_age "${_clangd_now_epoch} - ${_pch_epoch}")
+      if(NOT _pch_age LESS _clangd_stale_seconds)
+        list(APPEND _stale_preambles "${_pch}")
+      endif()
+    endforeach()
     list(LENGTH _stale_preambles _stale_count)
     if(_stale_count GREATER 0)
       set(_stale_bytes 0)
@@ -341,8 +359,8 @@ function(_project_optimize_vscode_settings)
       foreach(_pch IN LISTS _stale_preambles)
         file(REMOVE "${_pch}")
       endforeach()
-      message(STATUS "[optimize-vscode] Cleaned ${_stale_count} stale clangd preamble files "
-                     "(${_stale_mb} MB) from ${_clangd_tmp}")
+      message(STATUS "[optimize-vscode] Cleaned ${_stale_count} clangd preamble files older than "
+                     "a week (${_stale_mb} MB) from ${_clangd_tmp}")
     endif()
   endif()
 endfunction()

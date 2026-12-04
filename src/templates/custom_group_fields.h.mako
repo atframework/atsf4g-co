@@ -14,3 +14,5 @@
   mail_template_engine_t::config_t mail_template_engine_conf;
   std::unordered_set<int32_t> mail_user_major_types;
   std::unordered_set<int32_t> mail_global_major_types;
+
+  trade_market_index_t trade_market_index;

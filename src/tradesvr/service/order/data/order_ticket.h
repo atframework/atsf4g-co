@@ -47,6 +47,7 @@ class DUserIDKey;
 namespace atframework {
 namespace trade {
 class trade_order_ticket_key;
+class trade_order_transaction_data;
 class DTradeOrderHeartbeatData;
 class table_trade_order_ticket_detail_immutable_blob_data;
 class table_trade_order_ticket_detail_mutable_blob_data;
@@ -90,7 +91,8 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
     // 推荐分-第三优先级
     atfw::trade_api::trade_order_ticket_recommend_score_index_key recommend_score_key;
 
-    inline recommend_publish_new_info() : timepoint(-1), rarity(-1), recommend_score_key(get_invalid_sp_index()) {}
+    inline recommend_publish_new_info()
+        : timepoint(-1), rarity(-1), recommend_score_key(get_invalid_recommend_score_index()) {}
 
     inline bool valid() const noexcept { return timepoint > 0 && recommend_score_key.is_valid(); }
 
@@ -128,7 +130,7 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
         order_ticket& obj, const atfw::trade_api::trade_order_ticket_recommend_score_index_key& price);
 
     static void set_stored_global_recommend_score_index(
-        order_ticket& obj, atfw::trade_api::trade_order_ticket_recommend_score_index_key sp_index);
+        order_ticket& obj, atfw::trade_api::trade_order_ticket_recommend_score_index_key recommend_score_index);
 
     static void set_stored_global_recommend_rarity_index(order_ticket& obj, int32_t rarity_index);
     static void set_stored_global_recommend_new_index(order_ticket& obj, recommend_publish_new_info new_index);
@@ -143,7 +145,7 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
  public:
   static std::pair<time_t, int64_t> get_invalid_timer_timeout() noexcept;
   static atfw::trade_api::trade_order_ticket_price_index_key get_invalid_price_index() noexcept;
-  static atfw::trade_api::trade_order_ticket_recommend_score_index_key get_invalid_sp_index() noexcept;
+  static atfw::trade_api::trade_order_ticket_recommend_score_index_key get_invalid_recommend_score_index() noexcept;
 
   explicit order_ticket(order_ticket_ctor_helper_type&, const atfw::trade::trade_order_ticket_key& key);
   explicit order_ticket(order_ticket_ctor_helper_type&, atfw::trade::DTradeOrderTicketMeta&& meta);
@@ -200,6 +202,10 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   inline const atfw::trade::DTradeOrderTicketLabel& get_label() const noexcept { return label_; }
 
   inline int32_t get_label_rarity() const noexcept { return label_.rarity(); }
+
+  inline const std::unordered_map<int32_t, std::vector<int64_t>>& get_label_custom_indexes() const noexcept {
+    return label_custom_index_;
+  }
 
   inline gsl::span<const int64_t> get_label_custom_index(int32_t index_type) const noexcept {
     auto iter = label_custom_index_.find(index_type);
@@ -282,7 +288,7 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
 
   global_price_index_mode get_global_price_index_mode() const noexcept;
 
-  bool is_global_recommand_index_available() const noexcept;
+  bool is_global_recommend_index_available() const noexcept;
 
   bool create_confirm(rpc::context& ctx, uint64_t operator_server_id,
                       const PROJECT_NAMESPACE_ID::DUserIDKey* operator_user_key);
@@ -300,7 +306,7 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
 
   bool unlock(rpc::context& ctx, uint64_t expected_server_id, gsl::string_view expected_server_name) noexcept;
 
-  int32_t lock(rpc::context& ctx, const atfw::trade::trade_order_ticket_key& transaction_data);
+  int32_t lock(rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data);
 
   void mark_snapshot_sync(const PROJECT_NAMESPACE_ID::DUserIDKey& user_key);
 
@@ -372,20 +378,20 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   time_t get_current_publish_timepoint() const noexcept;
   recommend_publish_new_info get_current_global_recommend_new_index() const noexcept;
 
-  std::pair<int64_t, int32_t> get_onsale_price() const noexcept;
+  std::pair<int64_t, int64_t> get_onsale_price() const noexcept;
 
   inline atfw::trade::EnTradeOrderTicketState get_state() const noexcept { return meta_.ticket_state(); }
 
-  atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_ticket_key> mutable_transaction_participator_data(
+  atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_transaction_data> mutable_transaction_participator_data(
       const std::string& transaction_uuid, const google::protobuf::Any& data);
 
   void remove_transaction_data(rpc::context& ctx, const std::string& transaction_uuid);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type try_transcation(
-      rpc::context& ctx, const atfw::trade::trade_order_ticket_key& transaction_data);
+      rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type do_transcation_event(
-      rpc::context& ctx, const atfw::trade::trade_order_ticket_key& transaction_data);
+      rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data);
 
   const atfw::util::memory::strong_rc_ptr<atframework::distributed_system::transaction_participator_handle>&
   get_transaction_handle() const noexcept;
@@ -418,11 +424,11 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
 
   void process_confirmation_checking(rpc::context& ctx);
   void make_unchecked_confirmation(rpc::context& ctx, const atfw::trade::trade_order_confirmation& confirmation,
-                                   int32_t fix_sales_item_count);
+                                   int64_t fix_sales_item_count);
 
   struct make_confirmation_reset_guid_option {
     int64_t item_guid = 0;
-    int32_t item_count = 0;
+    int64_t item_count = 0;
     int64_t confirmation_key = 0;
 
     inline make_confirmation_reset_guid_option() {}
@@ -480,22 +486,11 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
 
   void clear_data(object_state target_state);
 
-  void write_oss_label_tags(std::string* output);
-  void write_oss_label_attributes(std::string* output);
-  void write_oss_publish_order(rpc::context& ctx);
-  void write_oss_close_order(rpc::context& ctx);
-  void write_oss_new_confirmation(rpc::context& ctx, const atfw::trade::DTradeConfirmation& confirmation,
-                                  int64_t trace_confirmation_key, int64_t current_role_guid, uint32_t other_zone_id,
-                                  uint64_t other_openid, int64_t other_role_guid);
-  void write_oss_auction_bid(rpc::context& ctx, const atfw::trade::DTradeBidOrderMeta& bid,
-                             std::pair<int32_t, int32_t> deal_price_change,
-                             std::pair<int32_t, int32_t> bid_price_change, bool take_position);
-
  private:
   object_state data_state_;
   int64_t event_id_alloc_;
   int32_t db_overflow_count_;
-  int32_t db_record_version_;
+  uint64_t db_record_version_;
   int32_t db_save_sequence_next_;
   int32_t db_save_sequence_done_;
   int64_t db_dirty_sequence_current_;
@@ -538,11 +533,11 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   // 推荐视图的索引Key
   atfw::trade_api::trade_order_ticket_recommend_score_index_key stored_global_recommend_view_index_key_;
 
-  // global推荐索引 - 推荐分（价格/SP）
+  // global推荐索引 - 推荐分
   atfw::trade_api::trade_order_ticket_recommend_score_index_key current_global_recommend_score_index_;
   atfw::trade_api::trade_order_ticket_recommend_score_index_key stored_global_recommend_score_index_;
   int32_t stored_global_recommend_rarity_index_;
-  // global推荐索引 - 新上架-推荐分（价格/SP）
+  // global推荐索引 - 新上架-推荐分
   recommend_publish_new_info stored_global_recommend_new_index_;
 
   task_type_trait::task_type io_task_;
@@ -579,7 +574,7 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   order_ticket_wal_publisher_log_operator::strong_ptr<order_ticket_wal_publisher_type> wal_publisher_;
   atfw::util::memory::strong_rc_ptr<atframework::distributed_system::transaction_participator_handle>
       transaction_participator_handle_;
-  absl::btree_map<std::string, atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_ticket_key>>
+  absl::btree_map<std::string, atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_transaction_data>>
       transaction_participator_data_cache_;
   absl::btree_multimap<std::chrono::system_clock::time_point, std::string>
       transaction_participator_data_cache_expire_timepoint_;

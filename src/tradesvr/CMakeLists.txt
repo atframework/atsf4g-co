@@ -49,6 +49,6 @@ endforeach()
 add_subdirectory(sdk)
 add_subdirectory(service)
 
-if(PROJECT_ENABLE_UNITTEST AND PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS)
+if(PROJECT_ENABLE_UNITTEST)
   add_subdirectory(test)
 endif()

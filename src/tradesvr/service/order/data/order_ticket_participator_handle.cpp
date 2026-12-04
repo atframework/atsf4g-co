@@ -77,16 +77,16 @@ create_trade_transaction_vtable() {
   };
 
   ret->check_writable = [](rpc::context&, atframework::distributed_system::transaction_participator_handle& handle,
-                           bool& writable) -> rpc::result_code_type {
+                           bool& writable) -> int32_t {
     writable = false;
     order_ticket* order_ticket_ptr = reinterpret_cast<order_ticket*>(handle.get_private_data());
     if (nullptr == order_ticket_ptr) {
       FWLOGERROR("transaction_participator_handle {} should not has no private data", handle.get_participator_key());
-      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_UNKNOWN);
+      return PROJECT_NAMESPACE_ID::err::EN_SYS_UNKNOWN;
     }
 
     writable = order_ticket_ptr->is_writeable();
-    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SUCCESS);
+    return PROJECT_NAMESPACE_ID::err::EN_SUCCESS;
   };
 
   ret->on_finish_running =
@@ -124,7 +124,7 @@ atfw::util::memory::strong_rc_ptr<order_transaction_participator_handle> create_
     order_ticket& ticket) {
   auto ret = atfw::memory::object_allocator::make_strong_rc<order_transaction_participator_handle>(
       create_trade_transaction_vtable(),
-      tgf::trade_api::trade_ticket_to_transaction_participator_key(ticket.get_area_code(), ticket.get_order_ticket_id(),
+      atfw::trade_api::trade_ticket_to_transaction_participator_key(ticket.get_area_code(), ticket.get_order_ticket_id(),
                                                                    ticket.get_slot_id(), ticket.get_order_type()));
   ret->set_private_data(reinterpret_cast<void*>(&ticket));
   return ret;

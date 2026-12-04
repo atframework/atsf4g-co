@@ -5,6 +5,7 @@
 
 #include <config/logic_config.h>
 #include <rpc/rpc_common_types.h>
+#include <rpc/rpc_context.h>
 
 //clang-format off
 #include <config/compiler/protobuf_prefix.h>
@@ -30,12 +31,36 @@
 
 namespace {
 
-static absl::node_hash_map<uintptr_t, size_t> last_id_check_bound;
-static absl::node_hash_map<uintptr_t, internal_algorithm_for_leak_checking::price_key> last_price_check_bound;
-static absl::node_hash_map<uintptr_t, internal_algorithm_for_leak_checking::sp_key> last_sp_check_bound;
-static absl::node_hash_map<uintptr_t, bool> current_check_status_map;
-static std::chrono::system_clock::duration cpu_time_per_tick;
-uint32_t index_leak_checking_round_count;
+static absl::node_hash_map<uintptr_t, size_t>& get_last_id_check_bound() {
+  static absl::node_hash_map<uintptr_t, size_t> instance;
+  return instance;
+}
+
+static absl::node_hash_map<uintptr_t, internal_algorithm_for_leak_checking::price_key>& get_last_price_check_bound() {
+  static absl::node_hash_map<uintptr_t, internal_algorithm_for_leak_checking::price_key> instance;
+  return instance;
+}
+
+static absl::node_hash_map<uintptr_t, internal_algorithm_for_leak_checking::recommend_score_key>&
+get_last_recommend_score_check_bound() {
+  static absl::node_hash_map<uintptr_t, internal_algorithm_for_leak_checking::recommend_score_key> instance;
+  return instance;
+}
+
+static absl::node_hash_map<uintptr_t, bool>& get_current_check_status_map() {
+  static absl::node_hash_map<uintptr_t, bool> instance;
+  return instance;
+}
+
+static std::chrono::system_clock::duration& get_cpu_time_per_tick() {
+  static std::chrono::system_clock::duration instance;
+  return instance;
+}
+
+static uint32_t& get_index_leak_checking_round_count() {
+  static uint32_t instance = 0;
+  return instance;
+}
 
 template <class>
 struct order_ticket_map_key_getter;
@@ -74,7 +99,7 @@ struct order_ticket_map_key_getter<
 
 template <class Key, class Less, class Allocator, class... Args>
 static bool index_leak_checking_by_base_internal(
-    rpc::context& ctx,
+    rpc::context& /*ctx*/,
     absl::btree_map<Key, atfw::util::memory::strong_rc_ptr<order_ticket>, Less, Allocator>& price_score_index,
     internal_algorithm_for_leak_checking::order_ticket_id_map_type& base_id_index, Key& last_key,
     internal_algorithm_for_leak_checking::dimision_info& info, Args&&... args) {
@@ -153,31 +178,25 @@ static bool index_leak_checking_by_base_internal(
 
     for (auto& leak_key : leak_keys) {
       price_score_index.erase(std::get<0>(leak_key));
-      // 发送OSS
-      std::string leak_info =
-          atfw::util::log::format("LEAK {}({}:{})", info.index_name, std::get<0>(leak_key), std::get<1>(leak_key));
-      // TODO(supercwang) 增加info内其他维度，如gear_sub_type等
-      global_order_manager::send_not_ticket_index_leak_oss_log(
-          ctx, info.area_code, info.market_id, info.product_id, info.order_type, info.major_val, info.minor_val,
-          info.rarity, info.wearing_type, info.publish_time, leak_info);
+      // TODO(any): OSSLOG
     }
   } while (false);
   return need_next_tick;
 }
 
 static bool is_current_round_check_finished_internal(uintptr_t key) {
-  if (current_check_status_map.find(key) == current_check_status_map.end()) {
+  if (get_current_check_status_map().find(key) == get_current_check_status_map().end()) {
     return false;
   }
-  if (current_check_status_map[key]) {
+  if (get_current_check_status_map()[key]) {
     LOCAL_DEBUG_LOG("LEAKCHECKING key {} return true", key);
   }
-  return current_check_status_map[key];
+  return get_current_check_status_map()[key];
 }
 
 static void set_current_round_check_finished_internal(uintptr_t key) {
   LOCAL_DEBUG_LOG("LEAKCHECKING key {} set true", key);
-  current_check_status_map[key] = true;
+  get_current_check_status_map()[key] = true;
 }
 
 template <class IndexType>
@@ -194,20 +213,20 @@ static void set_current_round_check_finished(IndexType& id_index) {
 static internal_algorithm_for_leak_checking::price_key& get_index_last_key(
     internal_algorithm_for_leak_checking::order_ticket_price_map_type& price_index) {
   uintptr_t key = reinterpret_cast<uintptr_t>(&price_index);
-  if (last_price_check_bound.find(key) == last_price_check_bound.end()) {
-    last_price_check_bound[key] =
+  if (get_last_price_check_bound().find(key) == get_last_price_check_bound().end()) {
+    get_last_price_check_bound()[key] =
         internal_algorithm_for_leak_checking::price_key::min(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT);
   }
-  return last_price_check_bound[key];
+  return get_last_price_check_bound()[key];
 }
-static internal_algorithm_for_leak_checking::sp_key& get_index_last_key(
-    internal_algorithm_for_leak_checking::order_ticket_recommend_score_map_type& sp_index) {
-  uintptr_t key = reinterpret_cast<uintptr_t>(&sp_index);
-  if (last_sp_check_bound.find(key) == last_sp_check_bound.end()) {
-    last_sp_check_bound[key] =
-        internal_algorithm_for_leak_checking::sp_key::min(atfw::trade::EnTradePriceMode::EN_TRADE_PRICE_MODE_CURRENT);
+static internal_algorithm_for_leak_checking::recommend_score_key& get_index_last_key(
+    internal_algorithm_for_leak_checking::order_ticket_recommend_score_map_type& recommend_score_index) {
+  uintptr_t key = reinterpret_cast<uintptr_t>(&recommend_score_index);
+  if (get_last_recommend_score_check_bound().find(key) == get_last_recommend_score_check_bound().end()) {
+    get_last_recommend_score_check_bound()[key] = internal_algorithm_for_leak_checking::recommend_score_key::min(
+        atfw::trade::EnTradePriceMode::EN_TRADE_PRICE_MODE_CURRENT);
   }
-  return last_sp_check_bound[key];
+  return get_last_recommend_score_check_bound()[key];
 }
 
 template <class IndexType, class... Args>
@@ -240,17 +259,17 @@ static bool underlying_index_leak_checking_by_base(
   return false;
 }
 
-template <class IndexType, class... Args>
+template <class IndexType, class InfoValueType, class... Args>
 static bool one_layer_index_leak_checking_by_base(
-    rpc::context& ctx, IndexType& one_layer_sp_index,
+    rpc::context& ctx, IndexType& one_layer_recommend_score_index,
     internal_algorithm_for_leak_checking::order_ticket_id_map_type& base_id_index,
-    internal_algorithm_for_leak_checking::dimision_info& info, int32_t& info_val1, Args&&... args) {
-  uintptr_t key = reinterpret_cast<uintptr_t>(&one_layer_sp_index);
+    internal_algorithm_for_leak_checking::dimision_info& info, InfoValueType& info_val1, Args&&... args) {
+  uintptr_t key = reinterpret_cast<uintptr_t>(&one_layer_recommend_score_index);
   if (is_current_round_check_finished_internal(key)) {
     return false;
   }
   bool local_need_next_tick_check = false;
-  for (auto& index_data : one_layer_sp_index) {
+  for (auto& index_data : one_layer_recommend_score_index) {
     if (!index_data.second) {
       continue;
     }
@@ -267,11 +286,12 @@ static bool one_layer_index_leak_checking_by_base(
   return local_need_next_tick_check;
 }
 
-template <class IndexType, class... Args>
+template <class IndexType, class InfoValueType1, class InfoValueType2, class... Args>
 static bool two_layer_index_leak_checking_by_base(
     rpc::context& ctx, IndexType& two_layer_price_index,
     internal_algorithm_for_leak_checking::order_ticket_id_map_type& base_id_index,
-    internal_algorithm_for_leak_checking::dimision_info& info, int32_t& info_val1, int32_t& info_val2, Args&&... args) {
+    internal_algorithm_for_leak_checking::dimision_info& info, InfoValueType1& info_val1, InfoValueType2& info_val2,
+    Args&&... args) {
   uintptr_t key = reinterpret_cast<uintptr_t>(&two_layer_price_index);
   if (is_current_round_check_finished_internal(key)) {
     return false;
@@ -359,22 +379,6 @@ bool internal_algorithm_for_leak_checking::market_price_index_leak_checking_by_b
     need_next_tick_check = true;
   }
 
-  // global_market_price_index_data_type::order_ticket_label_one_type_price_map_type gear_equip_sub_type_price_index;
-  auto& gear_equip_sub_type_price_index = market_price_index.gear_equip_sub_type_price_index;
-  info.index_name = "market gear_equip_sub_type_price_index";
-  if (one_layer_index_leak_checking_by_base(ctx, gear_equip_sub_type_price_index, base_id_index, info,
-                                            info.gear_sub_type, info.price_mode)) {
-    need_next_tick_check = true;
-  }
-
-  // global_market_price_index_data_type::order_ticket_label_one_type_price_map_type affix_gear_set_price_index;
-  auto& affix_gear_set_price_index = market_price_index.affix_gear_set_price_index;
-  info.index_name = "market affix_gear_set_price_index";
-  if (one_layer_index_leak_checking_by_base(ctx, affix_gear_set_price_index, base_id_index, info, info.affix_gear,
-                                            info.price_mode)) {
-    need_next_tick_check = true;
-  }
-
   // global_market_price_index_data_type::order_ticket_label_one_type_price_map_type rarity_index_type_price_index;
   auto& rarity_index_type_price_index = market_price_index.rarity_index_type_price_index;
   info.index_name = "market rarity_index_type_price_index";
@@ -383,93 +387,28 @@ bool internal_algorithm_for_leak_checking::market_price_index_leak_checking_by_b
     need_next_tick_check = true;
   }
 
-  // global_market_price_index_data_type::order_ticket_label_two_types_price_map_type rarity_wearing_part_price_index;
-  auto& rarity_wearing_part_price_index = market_price_index.rarity_wearing_part_price_index;
-  info.index_name = "market rarity_wearing_part_price_index";
-  if (two_layer_index_leak_checking_by_base(ctx, rarity_wearing_part_price_index, base_id_index, info, info.rarity,
-                                            info.wearing_type, info.price_mode)) {
-    need_next_tick_check = true;
+  // custom_price_index;
+  auto& custom_price_index = market_price_index.custom_price_index;
+  for (auto& custom_index_data : custom_price_index) {
+    info.custom_index_type = custom_index_data.first;
+    info.index_name = "market custom_price_index";
+    if (one_layer_index_leak_checking_by_base(ctx, custom_index_data.second, base_id_index, info,
+                                              info.custom_index_value, info.price_mode)) {
+      need_next_tick_check = true;
+    }
+    info.custom_index_type = 0;
   }
 
-  // global_market_price_index_data_type::order_ticket_label_two_types_price_map_type
-  // rarity_gear_equip_sub_type_price_index;
-  auto& rarity_gear_equip_sub_type_price_index = market_price_index.rarity_gear_equip_sub_type_price_index;
-  info.index_name = "market rarity_gear_equip_sub_type_price_index";
-  if (two_layer_index_leak_checking_by_base(ctx, rarity_gear_equip_sub_type_price_index, base_id_index, info,
-                                            info.rarity, info.gear_sub_type, info.price_mode)) {
-    need_next_tick_check = true;
-  }
-
-  // global_market_price_index_data_type::order_ticket_label_two_types_price_map_type rarity_affix_gear_set_price_index;
-  auto& rarity_affix_gear_set_price_index = market_price_index.rarity_affix_gear_set_price_index;
-  info.index_name = "market rarity_affix_gear_set_price_index";
-  if (two_layer_index_leak_checking_by_base(ctx, rarity_affix_gear_set_price_index, base_id_index, info, info.rarity,
-                                            info.affix_gear, info.price_mode)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业) -> (价格, ID) 索引 : 混合商品
-  // order_ticket_label_one_type_price_map_type career_index_type_price_index;
-  auto& career_index_type_price_index = market_price_index.career_index_type_price_index;
-  info.index_name = "market career_index_type_price_index";
-  if (one_layer_index_leak_checking_by_base(ctx, career_index_type_price_index, base_id_index, info, info.career,
-                                            info.price_mode)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业, 稀有度) -> (价格, ID) 索引 : 混合商品
-  // order_ticket_label_two_types_price_map_type career_rarity_price_index;
-  auto& career_rarity_price_index = market_price_index.career_rarity_price_index;
-  info.index_name = "market career_rarity_price_index";
-  if (two_layer_index_leak_checking_by_base(ctx, career_rarity_price_index, base_id_index, info, info.career,
-                                            info.rarity, info.price_mode)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业, 穿戴位置) -> (价格, ID) 索引 : 混合商品
-  // order_ticket_label_two_types_price_map_type career_wearing_part_price_index;
-  auto& career_wearing_part_price_index = market_price_index.career_wearing_part_price_index;
-  info.index_name = "market career_wearing_part_price_index";
-  if (two_layer_index_leak_checking_by_base(ctx, career_wearing_part_price_index, base_id_index, info, info.career,
-                                            info.wearing_type, info.price_mode)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业, 装备类型) -> (价格, ID) 索引 : 混合商品
-  // order_ticket_label_two_types_price_map_type career_gear_equip_sub_type_price_index;
-  auto& career_gear_equip_sub_type_price_index = market_price_index.career_gear_equip_sub_type_price_index;
-  info.index_name = "market career_gear_equip_sub_type_price_index";
-  if (two_layer_index_leak_checking_by_base(ctx, career_gear_equip_sub_type_price_index, base_id_index, info,
-                                            info.career, info.gear_sub_type, info.price_mode)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业, 套装ID) -> (价格, ID) 索引 : 混合商品
-  // order_ticket_label_two_types_price_map_type career_affix_gear_set_price_index;
-  auto& career_affix_gear_set_price_index = market_price_index.career_affix_gear_set_price_index;
-  info.index_name = "market career_affix_gear_set_price_index";
-  if (two_layer_index_leak_checking_by_base(ctx, career_affix_gear_set_price_index, base_id_index, info, info.career,
-                                            info.affix_gear, info.price_mode)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业, 稀有度, 装备类型) -> (价格, ID) 索引 : 混合商品
-  // order_ticket_label_three_types_price_map_type career_rarity_gear_equip_sub_type_price_index;
-  auto& career_rarity_gear_equip_sub_type_price_index =
-      market_price_index.career_rarity_gear_equip_sub_type_price_index;
-  info.index_name = "market career_rarity_gear_equip_sub_type_price_index";
-  if (three_layer_index_leak_checking_by_base(ctx, career_rarity_gear_equip_sub_type_price_index, base_id_index, info,
-                                              info.career, info.rarity, info.gear_sub_type, info.price_mode)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业, 稀有度, 套装ID) -> (价格, ID) 索引 : 混合商品
-  // order_ticket_label_three_types_price_map_type career_rarity_affix_gear_set_price_index;
-  auto& career_rarity_affix_gear_set_price_index = market_price_index.career_rarity_affix_gear_set_price_index;
-  info.index_name = "market career_rarity_affix_gear_set_price_index";
-  if (three_layer_index_leak_checking_by_base(ctx, career_rarity_affix_gear_set_price_index, base_id_index, info,
-                                              info.career, info.rarity, info.affix_gear, info.price_mode)) {
-    need_next_tick_check = true;
+  // rarity_custom_price_index;
+  auto& rarity_custom_price_index = market_price_index.rarity_custom_price_index;
+  for (auto& custom_index_data : rarity_custom_price_index) {
+    info.custom_index_type = custom_index_data.first;
+    info.index_name = "market rarity_custom_price_index";
+    if (two_layer_index_leak_checking_by_base(ctx, custom_index_data.second, base_id_index, info, info.rarity,
+                                              info.custom_index_value, info.price_mode)) {
+      need_next_tick_check = true;
+    }
+    info.custom_index_type = 0;
   }
 
   // 添加新索引可以在此添加，类似上面的索引，一层索引，二层索引的方式
@@ -483,7 +422,7 @@ bool internal_algorithm_for_leak_checking::market_price_index_leak_checking_by_b
 
 // 商城维度推荐泄漏检查
 // 新增推荐也在这个里面添加代码
-bool internal_algorithm_for_leak_checking::market_sp_index_leak_checking_by_base_internal(
+bool internal_algorithm_for_leak_checking::market_recommend_score_index_leak_checking_by_base_internal(
     rpc::context& ctx, global_market_index_data_type& market_index_data, order_ticket_id_map_type& base_id_index,
     dimision_info& info) {
   uintptr_t market_key = reinterpret_cast<uintptr_t>(&market_index_data);
@@ -491,7 +430,7 @@ bool internal_algorithm_for_leak_checking::market_sp_index_leak_checking_by_base
     return false;
   }
   bool need_next_tick_check = false;
-  LOCAL_DEBUG_LOG("LEAKCHECKING check market_sp_index");
+  LOCAL_DEBUG_LOG("LEAKCHECKING check market_recommend_score_index");
   // 20240723
   // global_market_index_data_type::order_ticket_recommend_score_map_type recommend_score_index;;
   auto& recommend_score_index = market_index_data.recommend_score_index;
@@ -501,82 +440,54 @@ bool internal_algorithm_for_leak_checking::market_sp_index_leak_checking_by_base
   }
 
   // global_market_index_data_type::order_ticket_label_one_type_recommend_score_map_type
-  // recommend_major_index_type_sp_index;
-  auto& recommend_major_index_type_sp_index = market_index_data.recommend_major_index_type_sp_index;
-  info.index_name = "market recommend_major_index_type_sp_index";
-  if (one_layer_index_leak_checking_by_base(ctx, recommend_major_index_type_sp_index, base_id_index, info,
+  // recommend_major_index_type_recommend_score_index;
+  auto& recommend_major_index_type_recommend_score_index =
+      market_index_data.recommend_major_index_type_recommend_score_index;
+  info.index_name = "market recommend_major_index_type_recommend_score_index";
+  if (one_layer_index_leak_checking_by_base(ctx, recommend_major_index_type_recommend_score_index, base_id_index, info,
                                             info.major_val)) {
     need_next_tick_check = true;
   }
 
   // global_market_index_data_type::order_ticket_label_one_type_recommend_score_map_type
-  // recommend_minor_index_type_sp_index;
-  auto& recommend_minor_index_type_sp_index = market_index_data.recommend_minor_index_type_sp_index;
-  info.index_name = "market recommend_minor_index_type_sp_index";
-  if (one_layer_index_leak_checking_by_base(ctx, recommend_minor_index_type_sp_index, base_id_index, info,
+  // recommend_minor_index_type_recommend_score_index;
+  auto& recommend_minor_index_type_recommend_score_index =
+      market_index_data.recommend_minor_index_type_recommend_score_index;
+  info.index_name = "market recommend_minor_index_type_recommend_score_index";
+  if (one_layer_index_leak_checking_by_base(ctx, recommend_minor_index_type_recommend_score_index, base_id_index, info,
                                             info.minor_val)) {
     need_next_tick_check = true;
   }
 
-  // global_market_index_data_type:: order_ticket_label_one_type_recommend_score_map_type
-  // recommend_wearing_part_sp_index;
-  auto& recommend_wearing_part_sp_index = market_index_data.recommend_wearing_part_sp_index;
-  info.index_name = "market recommend_wearing_part_sp_index";
-  if (one_layer_index_leak_checking_by_base(ctx, recommend_wearing_part_sp_index, base_id_index, info,
-                                            info.wearing_type)) {
-    need_next_tick_check = true;
-  }
-
   // global_market_index_data_type::order_ticket_label_one_type_recommend_score_map_type
-  // recommend_gear_equip_sub_type_sp_index;
-  auto& recommend_gear_equip_sub_type_sp_index = market_index_data.recommend_gear_equip_sub_type_sp_index;
-  info.index_name = "market recommend_gear_equip_sub_type_sp_index";
-  if (one_layer_index_leak_checking_by_base(ctx, recommend_gear_equip_sub_type_sp_index, base_id_index, info,
-                                            info.gear_sub_type)) {
+  // recommend_rarity_recommend_score_index;
+  auto& recommend_rarity_recommend_score_index = market_index_data.recommend_rarity_recommend_score_index;
+  info.index_name = "market recommend_rarity_recommend_score_index";
+  if (one_layer_index_leak_checking_by_base(ctx, recommend_rarity_recommend_score_index, base_id_index, info,
+                                            info.rarity)) {
     need_next_tick_check = true;
   }
 
-  // global_market_index_data_type::order_ticket_label_one_type_recommend_score_map_type
-  // recommend_affix_gear_set_sp_index;
-  auto& recommend_affix_gear_set_sp_index = market_index_data.recommend_affix_gear_set_sp_index;
-  info.index_name = "market recommend_affix_gear_set_sp_index";
-  if (one_layer_index_leak_checking_by_base(ctx, recommend_affix_gear_set_sp_index, base_id_index, info,
-                                            info.affix_gear)) {
-    need_next_tick_check = true;
+  auto& recommend_custom_recommend_score_index = market_index_data.recommend_custom_recommend_score_index;
+  for (auto& custom_index_data : recommend_custom_recommend_score_index) {
+    info.custom_index_type = custom_index_data.first;
+    info.index_name = "market recommend_custom_recommend_score_index";
+    if (one_layer_index_leak_checking_by_base(ctx, custom_index_data.second, base_id_index, info,
+                                              info.custom_index_value)) {
+      need_next_tick_check = true;
+    }
+    info.custom_index_type = 0;
   }
 
-  // global_market_index_data_type::order_ticket_label_one_type_recommend_score_map_type recommend_rarity_sp_index;
-  auto& recommend_rarity_sp_index = market_index_data.recommend_rarity_sp_index;
-  info.index_name = "market recommend_rarity_sp_index";
-  if (one_layer_index_leak_checking_by_base(ctx, recommend_rarity_sp_index, base_id_index, info, info.rarity)) {
-    need_next_tick_check = true;
-  }
-
-  // global_market_index_data_type::order_ticket_label_two_types_recommend_score_map_type
-  // recommend_rarity_wearing_part_sp_index;
-  auto& recommend_rarity_wearing_part_sp_index = market_index_data.recommend_rarity_wearing_part_sp_index;
-  info.index_name = "market recommend_rarity_wearing_part_sp_index";
-  if (two_layer_index_leak_checking_by_base(ctx, recommend_rarity_wearing_part_sp_index, base_id_index, info,
-                                            info.rarity, info.wearing_type)) {
-    need_next_tick_check = true;
-  }
-
-  // global_market_index_data_type::order_ticket_label_two_types_recommend_score_map_type
-  // recommend_rarity_gear_equip_sub_type_sp_index;
-  auto& recommend_rarity_gear_equip_sub_type_sp_index = market_index_data.recommend_rarity_gear_equip_sub_type_sp_index;
-  info.index_name = "market recommend_rarity_gear_equip_sub_type_sp_index";
-  if (two_layer_index_leak_checking_by_base(ctx, recommend_rarity_gear_equip_sub_type_sp_index, base_id_index, info,
-                                            info.rarity, info.gear_sub_type)) {
-    need_next_tick_check = true;
-  }
-
-  // global_market_index_data_type::order_ticket_label_two_types_recommend_score_map_type
-  // recommend_rarity_affix_gear_set_sp_index;
-  auto& recommend_rarity_affix_gear_set_sp_index = market_index_data.recommend_rarity_affix_gear_set_sp_index;
-  info.index_name = "market recommend_rarity_affix_gear_set_sp_index";
-  if (two_layer_index_leak_checking_by_base(ctx, recommend_rarity_affix_gear_set_sp_index, base_id_index, info,
-                                            info.rarity, info.affix_gear)) {
-    need_next_tick_check = true;
+  auto& recommend_rarity_custom_recommend_score_index = market_index_data.recommend_rarity_custom_recommend_score_index;
+  for (auto& custom_index_data : recommend_rarity_custom_recommend_score_index) {
+    info.custom_index_type = custom_index_data.first;
+    info.index_name = "market recommend_rarity_custom_recommend_score_index";
+    if (two_layer_index_leak_checking_by_base(ctx, custom_index_data.second, base_id_index, info, info.rarity,
+                                              info.custom_index_value)) {
+      need_next_tick_check = true;
+    }
+    info.custom_index_type = 0;
   }
 
   // global_market_index_data_type::order_ticket_recommend_publish_new_map_type recommend_publish_new_index;
@@ -605,70 +516,6 @@ bool internal_algorithm_for_leak_checking::market_sp_index_leak_checking_by_base
     }
   } while (false);
 
-  // 委托单 - (职业) -> (推荐分, ID) 推荐索引
-  // order_ticket_label_one_type_recommend_score_map_type recommend_career_sp_index;
-  auto& recommend_career_sp_index = market_index_data.recommend_career_sp_index;
-  info.index_name = "market recommend_career_sp_index";
-  if (one_layer_index_leak_checking_by_base(ctx, recommend_career_sp_index, base_id_index, info, info.career)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业, 稀有度) -> (推荐分, ID) 推荐索引
-  // order_ticket_label_two_types_recommend_score_map_type recommend_career_rarity_sp_index;
-  auto& recommend_career_rarity_sp_index = market_index_data.recommend_career_rarity_sp_index;
-  info.index_name = "market recommend_career_rarity_sp_index";
-  if (two_layer_index_leak_checking_by_base(ctx, recommend_career_rarity_sp_index, base_id_index, info, info.career,
-                                            info.rarity)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业, 穿戴位置) -> (推荐分, ID) 推荐索引
-  // order_ticket_label_two_types_recommend_score_map_type recommend_career_wearing_part_sp_index;
-  auto& recommend_career_wearing_part_sp_index = market_index_data.recommend_career_wearing_part_sp_index;
-  info.index_name = "market recommend_career_wearing_part_sp_index";
-  if (two_layer_index_leak_checking_by_base(ctx, recommend_career_wearing_part_sp_index, base_id_index, info,
-                                            info.career, info.wearing_type)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业, 装备类型) -> (推荐分, ID) 推荐索引
-  //  order_ticket_label_two_types_recommend_score_map_type recommend_career_gear_equip_sub_type_sp_index;
-  auto& recommend_career_gear_equip_sub_type_sp_index = market_index_data.recommend_career_gear_equip_sub_type_sp_index;
-  info.index_name = "market recommend_career_gear_equip_sub_type_sp_index";
-  if (two_layer_index_leak_checking_by_base(ctx, recommend_career_gear_equip_sub_type_sp_index, base_id_index, info,
-                                            info.career, info.gear_sub_type)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业, 套装ID) -> (推荐分, ID) 推荐索引
-  // order_ticket_label_two_types_recommend_score_map_type recommend_career_affix_gear_set_sp_index;
-  auto& recommend_career_affix_gear_set_sp_index = market_index_data.recommend_career_affix_gear_set_sp_index;
-  info.index_name = "market recommend_career_affix_gear_set_sp_index";
-  if (two_layer_index_leak_checking_by_base(ctx, recommend_career_affix_gear_set_sp_index, base_id_index, info,
-                                            info.career, info.affix_gear)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业, 稀有度, 装备类型) -> (推荐分, ID) 推荐索引
-  // order_ticket_label_three_types_recommend_score_map_type recommend_career_rarity_gear_equip_sub_type_sp_index;
-  auto& recommend_career_rarity_gear_equip_sub_type_sp_index =
-      market_index_data.recommend_career_rarity_gear_equip_sub_type_sp_index;
-  info.index_name = "market recommend_career_rarity_gear_equip_sub_type_sp_index";
-  if (three_layer_index_leak_checking_by_base(ctx, recommend_career_rarity_gear_equip_sub_type_sp_index, base_id_index,
-                                              info, info.career, info.rarity, info.gear_sub_type)) {
-    need_next_tick_check = true;
-  }
-
-  // 委托单 - (职业, 稀有度, 套装ID) -> (推荐分, ID) 推荐索引
-  // order_ticket_label_three_types_recommend_score_map_type recommend_career_rarity_affix_gear_set_sp_index;
-  auto& recommend_career_rarity_affix_gear_set_sp_index =
-      market_index_data.recommend_career_rarity_affix_gear_set_sp_index;
-  info.index_name = "market recommend_career_rarity_affix_gear_set_sp_index";
-  if (three_layer_index_leak_checking_by_base(ctx, recommend_career_rarity_affix_gear_set_sp_index, base_id_index, info,
-                                              info.career, info.rarity, info.affix_gear)) {
-    need_next_tick_check = true;
-  }
-
   // 添加新推荐可以在此添加，类似上面的推荐，一层推荐，二层推荐的方式
 
   if (!need_next_tick_check) {
@@ -678,29 +525,31 @@ bool internal_algorithm_for_leak_checking::market_sp_index_leak_checking_by_base
   return need_next_tick_check;
 }
 
-internal_algorithm_for_leak_checking::internal_algorithm_for_leak_checking() { new_check_leaking_ = false; }
+internal_algorithm_for_leak_checking::internal_algorithm_for_leak_checking() : new_check_leaking_(false) {}
+
 internal_algorithm_for_leak_checking::~internal_algorithm_for_leak_checking() {}
 
 void internal_algorithm_for_leak_checking::start_new_leak_checking() {
   const auto& order_server_cfg = tradesvr_order_get_service_cfg();
 
-  index_leak_checking_round_count = order_server_cfg.global_index_leak_checking_round_count();
+  get_index_leak_checking_round_count() = order_server_cfg.global_index_leak_checking_round_count();
 
-  cpu_time_per_tick = std::chrono::duration_cast<std::chrono::system_clock::duration>(
+  get_cpu_time_per_tick() = std::chrono::duration_cast<std::chrono::system_clock::duration>(
       std::chrono::seconds{order_server_cfg.cpu_time_per_tick().seconds()} +
       std::chrono::nanoseconds{order_server_cfg.cpu_time_per_tick().nanos()});
 
-  if (cpu_time_per_tick < std::chrono::milliseconds{4}) {
-    cpu_time_per_tick = std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::milliseconds{4});
+  if (get_cpu_time_per_tick() < std::chrono::milliseconds{4}) {
+    get_cpu_time_per_tick() =
+        std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::milliseconds{4});
   }
-  if (index_leak_checking_round_count < 500) {
-    index_leak_checking_round_count = 500;
+  if (get_index_leak_checking_round_count() < 500) {
+    get_index_leak_checking_round_count() = 500;
   }
 
-  last_id_check_bound.clear();
-  last_price_check_bound.clear();
-  last_sp_check_bound.clear();
-  current_check_status_map.clear();
+  get_last_id_check_bound().clear();
+  get_last_price_check_bound().clear();
+  get_last_recommend_score_check_bound().clear();
+  get_current_check_status_map().clear();
   new_check_leaking_ = true;
 }
 
@@ -728,7 +577,7 @@ void internal_algorithm_for_leak_checking::tick(rpc::context& ctx) {
     }
     dimision_info info;
     info.area_code = area_iter->first;
-    info.max_check_count = index_leak_checking_round_count;
+    info.max_check_count = get_index_leak_checking_round_count();
 
     auto& order_type_index_map = area_iter->second;
     for (auto order_type_index_iter = order_type_index_map->begin();
@@ -830,8 +679,8 @@ void internal_algorithm_for_leak_checking::tick(rpc::context& ctx) {
             local_need_next_tick = true;
           }
           // 推荐数据
-          if (market_sp_index_leak_checking_by_base_internal(ctx, *market_data.second, type_index_data.id_index,
-                                                             info)) {
+          if (market_recommend_score_index_leak_checking_by_base_internal(ctx, *market_data.second,
+                                                                          type_index_data.id_index, info)) {
             need_next_tick_check = true;
             local_need_next_tick = true;
           }
@@ -925,7 +774,7 @@ bool internal_algorithm_for_leak_checking::id_index_leak_checking_by_slot(rpc::c
   }
 
   // 分帧执行，使用cpu_time_per_tick来限制
-  auto now = atfw::util::time::time_utility::now();
+  auto now = ctx.logical_now();
   auto tick_start = now;
   size_t triggered_count = 0;
   // 检查global_index_.id_index泄漏
@@ -933,8 +782,8 @@ bool internal_algorithm_for_leak_checking::id_index_leak_checking_by_slot(rpc::c
     ++triggered_count;
     if ((triggered_count & 7) == 0) {
       atfw::util::time::time_utility::update();
-      now = atfw::util::time::time_utility::now();
-      if ((now - tick_start) > cpu_time_per_tick) {
+      now = ctx.logical_now();
+      if ((now - tick_start) > get_cpu_time_per_tick()) {
         break;
       }
     }
@@ -1017,8 +866,8 @@ void internal_algorithm_for_leak_checking::id_index_leak_checking_by_slot_intern
 
 size_t& internal_algorithm_for_leak_checking::get_id_index_last_key(order_ticket_id_map_type& id_index) {
   uintptr_t key = reinterpret_cast<uintptr_t>(&id_index);
-  if (last_id_check_bound.find(key) == last_id_check_bound.end()) {
-    last_id_check_bound[key] = 0;
+  if (get_last_id_check_bound().find(key) == get_last_id_check_bound().end()) {
+    get_last_id_check_bound()[key] = 0;
   }
-  return last_id_check_bound[key];
+  return get_last_id_check_bound()[key];
 }

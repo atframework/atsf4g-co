@@ -171,12 +171,11 @@ message trade_product_onsale_price_statistics {
   int64 item_count = 3;
 }
 
-// 订单档位统计
 message trade_product_order_price_statistics_info {
-  int32 order_type = 1;
-
-  // 当前周期的委托单数据
+  // 旧快照按精确挂单价保存；存在 price_ranges 时以区间数据为准。
   repeated trade_product_onsale_price_statistics order_price_statistics = 2;
+  // 挂单价格区间（含两端），由交易行的 ExcelTradeValidPrice 控制
+  repeated DTradeMarketProductOnSaleDistribution price_ranges = 3;
 }
 
 message trade_product_local_deal_statistics {
@@ -202,8 +201,6 @@ message trade_product_standard_price_summary {
 }
 
 message trade_product_deal_statistics_summary {
-  int32 order_type = 1;
-
   // 统一统计数据,统计溢价 及成交单数
   trade_product_deal_statistics_data deal_statistics = 2;
 
@@ -216,14 +213,14 @@ message trade_product_statistics_detail_by_cycle {
   // 结算起始时间
   google.protobuf.Timestamp timestamp = 1;
 
-  // by order_type
-  repeated trade_product_order_price_statistics_info order_price = 3;
+  // 商品挂单价格档位
+  trade_product_order_price_statistics_info order_price = 3;
 
   // 版本号
   int64 version = 7;
 
-  // 汇总数据by order_type
-  repeated trade_product_deal_statistics_summary local_deal_summary = 10;
+  // 商品成交汇总
+  trade_product_deal_statistics_summary local_deal_summary = 10;
 }
 
 /// -----索引服index------
@@ -235,8 +232,9 @@ message trade_product_index_info {
   // - 基准价格相关指标
   trade_product_standard_price_info metric_point = 3;
 
-  // - 成交信息
+  // 挂单统计，on_sale 用于读取旧的逐价记录。
   repeated trade_product_onsale_price_statistics on_sale = 4;
+  repeated DTradeMarketProductOnSaleDistribution onsale_price_ranges = 11;
 
   // - 最低成交价
   int64 lowest_price = 5;

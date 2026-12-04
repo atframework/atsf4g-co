@@ -65,4 +65,15 @@ message ExcelConstConfig {
   int32 default_match_level = 320;
   string default_match_region = 321;
   string default_match_battle_version = 322;
+
+  int32 trade_auction_search_count = 401;
+  int32 trade_market_user_max_history_order = 402;
+  google.protobuf.Duration trade_fixed_order_vaild_time = 403;
+  google.protobuf.Duration trade_order_detail_ttl = 404;
+  google.protobuf.Duration trade_order_publish_new_unit = 405;
+  uint32 trade_market_product_best_selling_count = 407;
+  uint32 trade_market_product_price_increase_count = 408;
+  int32 trade_market_product_show_permillage_bound = 409;
+  int32 trade_market_product_show_price_stat_bound = 410;
+  int32 trade_max_display_stacks_of_same_price = 411;
 }

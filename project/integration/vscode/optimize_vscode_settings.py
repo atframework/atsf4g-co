@@ -32,10 +32,27 @@ Applied rules (existing user values are preserved unless a repair is required):
   ``C_Cpp.intelliSenseEngine`` is not ``disabled``.
 * When clangd is in use, ``clangd.arguments`` is normalized:
     - ``--compile-commands-dir=<build dir>`` is appended only when absent.
-    - ``--query-driver`` is repaired to the real MSVC driver (MSVC compilers only).
+    - ``--query-driver`` is removed when it still points at the MSVC ``cl.exe`` that an older
+      version of this script injected. clangd queries a driver by running ``<driver> -E -v -x c++ -``
+      and parsing GCC/clang-style ``-v`` output; ``cl.exe`` rejects those flags (exit code 2), so the
+      flag never worked for an MSVC ``compile_commands.json`` and only produced an error line on
+      every clangd start. clangd locates the MSVC / Windows SDK include paths through clang's own
+      MSVC toolchain detection instead. A user-provided ``--query-driver`` is left alone.
     - ``--background-index`` and ``--clang-tidy`` are ensured.
     - ``--header-insertion`` is forced to ``never`` (the only value clangd accepts;
       note that ``Never`` / ``iwyu`` casing variants are rejected by clangd).
+* When clangd is in use and a build directory is known, a launcher script is generated at
+  ``<build dir>/.cache/clangd/clangd.cmd`` (``clangd.sh`` on Linux/macOS) and ``clangd.path`` points
+  at it with ``clangd.useScriptAsExecutable`` enabled. clangd offers no option for the location of
+  its preamble files (``preamble-*.pch``, 100+ MB each with the default ``--pch-storage=disk``): it
+  always calls ``llvm::sys::fs::createTemporaryFile``, which resolves ``TMP`` -> ``TEMP`` ->
+  ``USERPROFILE`` from the process environment. The launcher overrides those variables to point at
+  ``<build dir>/.cache/clangd/preamble`` and forwards every ``clangd.arguments`` entry to the real
+  clangd (the previously configured ``clangd.path``, else ``clangd`` from ``PATH``), so the files stay
+  inside the build tree — e.g. inside a Defender-excluded project directory — instead of the system
+  temp directory. ``preamble-*.pch`` files left there by killed clangd processes are removed once
+  they are older than a week (the age rule never touches the files of a running editor session).
+  A user-managed launcher script in ``clangd.path`` is left untouched.
 * File-watcher / search exclusions are ensured to keep the editor responsive on workspaces
   with a large build tree. ``files.watcherExclude`` and ``search.exclude`` gain the configured
   build directory (``--build-dir``, sourced by the CMake driver from
@@ -68,6 +85,7 @@ JSONC comments are not preserved on rewrite; a ``.bak`` copy is written before a
 
 import argparse
 import copy
+import fnmatch
 import importlib.util
 import json
 import ntpath
@@ -77,6 +95,7 @@ import re
 import shutil
 import sys
 import sysconfig
+import time
 
 # Env vars required during CMake configure only.
 DESIRED_CONFIGURE_ENVIRONMENT = (("CPRINTF_MODE", "none"),)
@@ -133,6 +152,26 @@ TERMINAL_ENV_SETTING_BY_PLATFORM = {
     PLATFORM_LINUX: "terminal.integrated.env.linux",
     PLATFORM_OSX: "terminal.integrated.env.osx",
 }
+
+# clangd writes its preamble (``preamble-*.pch``) through ``llvm::sys::fs::createTemporaryFile``,
+# which resolves the temporary directory from the process environment (``TMP`` -> ``TEMP`` ->
+# ``USERPROFILE``); there is no clangd option for it. The generated launcher overrides those
+# variables so the files land inside the build tree, next to clangd's background index
+# (``<build dir>/.cache/clangd/index``).
+CLANGD_CACHE_DIRNAME = ".cache/clangd"
+CLANGD_PREAMBLE_DIRNAME = "preamble"
+# A running clangd keeps its preamble files open for as long as the document is open, and an
+# editor session easily lives for days, so only files untouched for a week are treated as
+# leftovers of killed processes (same rule as the system temp directory sweep in
+# OptimizeVsCodeSettings.cmake).
+CLANGD_PREAMBLE_MIN_AGE_SECONDS = 7 * 24 * 3600
+CLANGD_WRAPPER_NAME_BY_PLATFORM = {
+    PLATFORM_WINDOWS: "clangd.cmd",
+    PLATFORM_LINUX: "clangd.sh",
+    PLATFORM_OSX: "clangd.sh",
+}
+CLANGD_WRAPPER_REAL_MARKER = re.compile(r"^(?:rem|#) real-clangd: (.*)$", re.MULTILINE)
+CLANGD_LAUNCHER_EXTENSIONS = (".cmd", ".bat", ".sh", ".ps1")
 
 
 def strip_jsonc_comments(text):
@@ -431,16 +470,6 @@ def compute_compile_commands_dir(build_dir, workspace_dir):
     return normalize_path(build_abs)
 
 
-def compute_query_driver(compiler_path):
-    """Return the concrete compiler path clangd may query for system includes.
-
-    clangd matches the driver recorded in compile_commands.json against this glob
-    whitelist; using the exact resolved compiler is the deterministic correct value,
-    and (unlike a re-globbed path) it actually reflects the currently configured toolchain.
-    """
-    return normalize_path(compiler_path)
-
-
 def find_arg_index(args, flag):
     """Index of ``flag`` (bare or ``flag=value``) in ``args``; -1 when absent.
 
@@ -642,14 +671,19 @@ def apply_clangd_arguments(data, opts, changes):
         changes.append("clangd.arguments: add --compile-commands-dir=%s" % value)
 
     if (opts.compiler_id or "").upper() == "MSVC" and opts.compiler_path:
-        desired = "--query-driver=%s" % compute_query_driver(opts.compiler_path)
+        # clangd runs the compile_commands.json driver as ``<driver> -E -v -x c++ -`` and parses
+        # GCC/clang-style ``-v`` output. cl.exe rejects ``-v``/``-x``/``-`` (exit code 2), so a
+        # ``--query-driver`` naming cl.exe can never work; clangd finds the MSVC / Windows SDK
+        # include paths through clang's own MSVC toolchain detection. Only the value this script
+        # used to inject is dropped; anything else is a user choice and is kept.
+        injected = "--query-driver=%s" % normalize_path(opts.compiler_path)
         index = find_arg_index(args, "--query-driver")
-        if index < 0:
-            args.append(desired)
-            changes.append("clangd.arguments: add %s" % desired)
-        elif args[index] != desired:
-            changes.append("clangd.arguments: repair %s -> %s" % (args[index], desired))
-            args[index] = desired
+        if index >= 0 and str(args[index]).strip() == injected:
+            changes.append(
+                "clangd.arguments: remove %s (clangd cannot query cl.exe; MSVC includes "
+                "are auto-detected)" % args[index]
+            )
+            del args[index]
 
     for flag in ("--background-index", "--clang-tidy"):
         if find_arg_index(args, flag) < 0:
@@ -668,6 +702,199 @@ def apply_clangd_arguments(data, opts, changes):
         args[index] = desired_header
 
     data["clangd.arguments"] = args
+
+
+def expand_setting_path(value, workspace_dir, platform):
+    """Resolve a VS Code setting path (``${workspaceFolder}`` tokens, relative paths) for comparison."""
+    pathmod = get_path_module(platform)
+    expanded = expand_workspace_tokens(str(value).strip(), workspace_dir, platform)
+    if not pathmod.isabs(expanded):
+        expanded = pathmod.join(
+            normalize_platform_path(workspace_dir, platform), expanded
+        )
+    return normalize_platform_path(expanded, platform)
+
+
+def is_same_setting_path(left, right, workspace_dir, platform):
+    """Whether two setting paths denote the same file (case-insensitive on Windows)."""
+    if left is None or right is None:
+        return left is right
+    left_text, right_text = str(left).strip(), str(right).strip()
+    if left_text == right_text:
+        return True
+    left_norm = expand_setting_path(left_text, workspace_dir, platform)
+    right_norm = expand_setting_path(right_text, workspace_dir, platform)
+    if platform == PLATFORM_WINDOWS:
+        return left_norm.lower() == right_norm.lower()
+    return left_norm == right_norm
+
+
+def render_clangd_wrapper(platform, preamble_dir, real_clangd):
+    """Return the launcher script that redirects clangd's temp directory and forwards its arguments."""
+    if platform == PLATFORM_WINDOWS:
+        command = (
+            real_clangd
+            if real_clangd.startswith('"') or " " not in real_clangd
+            else '"%s"' % real_clangd
+        )
+        lines = [
+            "@echo off",
+            "rem Generated by project/integration/vscode/optimize_vscode_settings.py; "
+            "re-run the CMake configure step to refresh.",
+            "rem real-clangd: " + real_clangd,
+            "rem clangd has no option for the location of preamble-*.pch (100+ MB each): LLVM "
+            "resolves the",
+            "rem temporary directory from TMP -> TEMP -> USERPROFILE, so those point at the build "
+            "tree and",
+            "rem every argument is forwarded to the real clangd.",
+            "setlocal",
+            'set "CLANGD_TMP=' + preamble_dir + '"',
+            'if not exist "%CLANGD_TMP%" mkdir "%CLANGD_TMP%"',
+            'set "TMP=%CLANGD_TMP%"',
+            'set "TEMP=%CLANGD_TMP%"',
+            command + " %*",
+            "exit /b %ERRORLEVEL%",
+        ]
+        return ("\r\n".join(lines) + "\r\n").encode("utf-8")
+
+    quoted = real_clangd if "'" not in real_clangd else '"%s"' % real_clangd
+    lines = [
+        "#!/bin/sh",
+        "# Generated by project/integration/vscode/optimize_vscode_settings.py; "
+        "re-run the CMake configure step to refresh.",
+        "# real-clangd: " + real_clangd,
+        "# clangd has no option for the location of preamble-*.pch (100+ MB each): LLVM "
+        "resolves the",
+        "# temporary directory from TMPDIR -> TMP -> TEMP, so those point at the build tree and",
+        "# every argument is forwarded to the real clangd.",
+        "CLANGD_TMP='" + preamble_dir + "'",
+        'mkdir -p "$CLANGD_TMP"',
+        'export TMPDIR="$CLANGD_TMP" TMP="$CLANGD_TMP" TEMP="$CLANGD_TMP"',
+        "exec " + quoted + ' "$@"',
+    ]
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def read_wrapper_real_clangd(wrapper_path):
+    """Return the real clangd recorded in an existing generated launcher, if any."""
+    try:
+        with open(wrapper_path, "rb") as handle:
+            content = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    match = CLANGD_WRAPPER_REAL_MARKER.search(content)
+    return match.group(1).strip() if match else None
+
+
+def cleanup_stale_preambles(preamble_dir, changes):
+    """Remove ``preamble-*.pch`` files untouched for a week (leftovers of killed clangd processes).
+
+    Best-effort and never fatal: the age rule leaves the files of a running clangd alone, and a
+    removal that fails for another reason is skipped.
+    """
+    try:
+        names = os.listdir(preamble_dir)
+    except OSError:
+        return
+    removed, total_bytes = 0, 0
+    now = time.time()
+    for name in names:
+        if not fnmatch.fnmatchcase(name, "preamble-*.pch"):
+            continue
+        path = os.path.join(preamble_dir, name)
+        try:
+            stat = os.stat(path)
+            if now - stat.st_mtime < CLANGD_PREAMBLE_MIN_AGE_SECONDS:
+                continue
+            os.remove(path)
+        except OSError:
+            continue
+        removed += 1
+        total_bytes += stat.st_size
+    if removed:
+        changes.append(
+            "clangd preamble cache: removed %d file(s) older than a week (%d MB) from %s"
+            % (removed, total_bytes // 1048576, preamble_dir)
+        )
+
+
+def apply_clangd_wrapper(data, opts, changes):
+    """Point ``clangd.path`` at a generated launcher keeping ``preamble-*.pch`` inside the build tree.
+
+    Returns ``(path, content, executable)`` when the launcher must be (re)written, else ``None``.
+    """
+    if not opts.build_dir or not opts.workspace_dir:
+        return None
+    platform = detect_host_platform(opts.platform)
+    workspace_dir = os.path.abspath(opts.workspace_dir)
+    build_dir = os.path.abspath(opts.build_dir)
+    cache_dir = normalize_platform_path(
+        os.path.join(build_dir, *CLANGD_CACHE_DIRNAME.split("/")), platform
+    )
+    wrapper_path = normalize_platform_path(
+        os.path.join(cache_dir, CLANGD_WRAPPER_NAME_BY_PLATFORM[platform]), platform
+    )
+    preamble_dir = normalize_platform_path(
+        os.path.join(cache_dir, CLANGD_PREAMBLE_DIRNAME), platform
+    )
+    if not opts.dry_run:
+        cleanup_stale_preambles(preamble_dir, changes)
+
+    current = data.get("clangd.path")
+    current_text = str(current).strip() if current is not None else ""
+    current_path = (
+        expand_setting_path(current_text, workspace_dir, platform) if current_text else ""
+    )
+    if current_text in ("", "clangd"):
+        real_clangd = "clangd"
+    elif "${" in current_path:
+        real_clangd = None  # An unexpandable VS Code variable cannot be baked into the launcher.
+    elif current_text.lower().endswith(CLANGD_LAUNCHER_EXTENSIONS):
+        # A launcher generated by this script (possibly for another build tree) keeps its recorded
+        # binary and is re-pointed at the current build tree; a user-managed launcher is skipped.
+        real_clangd = read_wrapper_real_clangd(current_path)
+        if real_clangd is None and is_same_setting_path(
+            current_path, wrapper_path, workspace_dir, platform
+        ):
+            real_clangd = "clangd"  # Our own path, but the launcher has not been written yet.
+    else:
+        real_clangd = current_path
+    if real_clangd is None:
+        if not opts.quiet:
+            print(
+                "[optimize-vscode] skip clangd launcher: clangd.path is a user-managed script or "
+                "uses an unknown variable (%s)" % current_text,
+                file=sys.stderr,
+            )
+        return None
+
+    content = render_clangd_wrapper(platform, preamble_dir, real_clangd)
+    wrapper_write = None
+    try:
+        with open(wrapper_path, "rb") as handle:
+            existing = handle.read()
+    except OSError:
+        existing = None
+    if existing != content:
+        changes.append(
+            "clangd launcher: write %s (TMP/TEMP -> %s, real clangd: %s)"
+            % (wrapper_path, preamble_dir, real_clangd)
+        )
+        wrapper_write = (wrapper_path, content, platform != PLATFORM_WINDOWS)
+
+    desired = format_env_dir(wrapper_path, workspace_dir, platform)
+    if not is_same_setting_path(current, desired, workspace_dir, platform):
+        changes.append(
+            "clangd.path: %s -> %s" % (current if current is not None else "<unset>", desired)
+        )
+        data["clangd.path"] = desired
+    if data.get("clangd.useScriptAsExecutable") is not True:
+        changes.append(
+            "clangd.useScriptAsExecutable: %s -> true"
+            % data.get("clangd.useScriptAsExecutable")
+        )
+        data["clangd.useScriptAsExecutable"] = True
+    return wrapper_write
 
 
 def detect_host_platform(explicit=None):
@@ -1265,15 +1492,21 @@ def main(argv):
             changes,
         )
 
+    wrapper_write = None
     if is_using_clangd(data, intellisense_disabled):
         apply_clangd_arguments(data, opts, changes)
+        wrapper_write = apply_clangd_wrapper(data, opts, changes)
 
-    changed = json.dumps(original, sort_keys=True, ensure_ascii=False) != json.dumps(
-        data, sort_keys=True, ensure_ascii=False
-    )
+    settings_changed = json.dumps(
+        original, sort_keys=True, ensure_ascii=False
+    ) != json.dumps(data, sort_keys=True, ensure_ascii=False)
+    changed = settings_changed or wrapper_write is not None
 
     if not changed:
         if not opts.quiet:
+            for entry in changes:
+                # Only maintenance notes (e.g. stale preamble cleanup) can get here.
+                print("  - %s" % entry)
             print("[optimize-vscode] settings.json already optimized; no changes.")
         return 0
 
@@ -1285,6 +1518,27 @@ def main(argv):
     if opts.dry_run:
         if not opts.quiet:
             print("[optimize-vscode] dry-run: no file written.")
+        return 0
+
+    if wrapper_write is not None:
+        wrapper_path, wrapper_content, wrapper_executable = wrapper_write
+        try:
+            os.makedirs(os.path.dirname(wrapper_path), exist_ok=True)
+            with open(wrapper_path, "wb") as handle:
+                handle.write(wrapper_content)
+            if wrapper_executable:
+                os.chmod(wrapper_path, 0o755)
+        except OSError as error:
+            print(
+                "[optimize-vscode] failed to write clangd launcher %s: %s"
+                % (wrapper_path, error),
+                file=sys.stderr,
+            )
+            return 1
+
+    if not settings_changed:
+        if not opts.quiet:
+            print("[optimize-vscode] settings.json unchanged; clangd launcher is up to date.")
         return 0
 
     try:

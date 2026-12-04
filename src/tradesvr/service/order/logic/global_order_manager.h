@@ -53,6 +53,7 @@
 #include <utility>
 
 #include "data/order_ticket.h"
+#include "logic/order_onsale_price_statistics.h"
 
 namespace PROJECT_NAMESPACE_ID {
 namespace config {
@@ -68,8 +69,6 @@ namespace atframework {
 namespace trade {
 class trade_order_ticket_key;
 class table_trade_product_metric_blob_data;
-class table_trade_product_calculate_pool_blob_data;
-class SSTradePoolCycleHeartBeatRsp;
 }  // namespace trade
 }  // namespace atframework
 
@@ -89,60 +88,37 @@ class internal_algorithm_for_leak_checking;
 class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     : public atfw::util::design_pattern::local_singleton<global_order_manager> {
  private:
+#if defined(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS) && PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS
+  friend class trade_order_slot_recovery_test;
+#endif
   friend class internal_algorithm_for_order_ticket_common;
   friend class internal_algorithm_for_order_ticket_price;
   friend class internal_algorithm_for_order_ticket_recommend_score;
   friend class internal_algorithm_for_leak_checking;
 
   using slot_timer_type = atfw::util::time::jiffies_timer<>;
-  // 拍卖行sp结算周期历史
-  struct ATFW_UTIL_SYMBOL_LOCAL calculate_pool_cycle_cache {
-    std::set<time_t> calculate_cycle_idx_list;  // 结算周期历史
-    std::set<int32_t> unfinish_product_ids;     // 当前结算周期未完成结算商品id
-  };
-
-  using trade_market_sp_calculate_cycle_history_map_type =
-      atfw::memory::stl::unordered_map<std::pair<int32_t, int32_t>, calculate_pool_cycle_cache,
-                                       atfw::trade_api::trade_pair_hash_type, atfw::trade_api::trade_pair_equal_type>;
 
   struct ATFW_UTIL_SYMBOL_LOCAL distribution_order_idx {
     int32_t order_type;
-    bool need_sp_info;
+    bool need_standard_price_info;
     atfw::trade::DTradeMarketProductKey key;
 
-    distribution_order_idx(int32_t type, bool need_sp, const atfw::trade::DTradeMarketProductKey& product_key);
+    distribution_order_idx(int32_t type, bool need_standard_price,
+                           const atfw::trade::DTradeMarketProductKey& product_key);
   };
 
-  struct ATFW_UTIL_SYMBOL_LOCAL product_sp_sync_key {
+  struct ATFW_UTIL_SYMBOL_LOCAL product_standard_price_sync_key {
     int32_t slot_id;
     int32_t order_type;
     atfw::trade::DTradeMarketProductKey key;
-    product_sp_sync_key() : slot_id(0), order_type(0) {}
-    product_sp_sync_key(int32_t slot_idx, int32_t type, const atfw::trade::DTradeMarketProductKey& product_key);
+    product_standard_price_sync_key() : slot_id(0), order_type(0) {}
+    product_standard_price_sync_key(int32_t slot_idx, int32_t type,
+                                    const atfw::trade::DTradeMarketProductKey& product_key);
   };
   // 拍卖行挂单数据待同步
   using global_pending_sync_product_list_type =
       atfw::memory::stl::unordered_map<std::pair<int32_t, int32_t>, std::vector<distribution_order_idx>,
                                        atfw::trade_api::trade_pair_hash_type, atfw::trade_api::trade_pair_equal_type>;
-
-  struct ATFW_UTIL_SYMBOL_LOCAL pending_calculate_product_info {
-    int32_t calculate_pool_id;
-    int32_t calculate_sp_cycle_idx;
-    std::queue<int32_t> product_ids;
-
-    pending_calculate_product_info() : calculate_pool_id(0), calculate_sp_cycle_idx(0) {}
-    void clear() {
-      calculate_pool_id = 0;
-      calculate_sp_cycle_idx = 0;
-      std::queue<int32_t> empty = {};
-      product_ids.swap(empty);
-    }
-  };
-
-  using global_pending_calculate_product_list_type =
-      std::map<int32_t, atfw::memory::stl::unordered_map<std::pair<int32_t, int32_t>, pending_calculate_product_info,
-                                                         atfw::trade_api::trade_pair_hash_type,
-                                                         atfw::trade_api::trade_pair_equal_type>>;
 
  public:
   using trade_order_ticket_price_index_key = atfw::trade_api::trade_order_ticket_price_index_key;
@@ -254,25 +230,22 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
                          atfw::trade::SSTradeOrderFetchProductHotSaleRsp& rsp);
 
   atfw::util::memory::strong_rc_ptr<atfw::trade::trade_product_standard_price_summary>
-  get_current_product_sp_info_by_price_key(const atfw::trade::DTradeStandardPriceKey& price_key) {
-    return const_cast<global_order_manager*>(this)->get_mutable_current_product_sp_info_by_price_key(price_key);
+  get_current_product_standard_price_info_by_price_key(const atfw::trade::DTradeStandardPriceKey& price_key) {
+    return const_cast<global_order_manager*>(this)->get_mutable_current_product_standard_price_info_by_price_key(
+        price_key);
   }
 
   atfw::util::memory::strong_rc_ptr<atfw::trade::trade_product_standard_price_summary>
-  get_mutable_current_product_sp_info_by_price_key(const atfw::trade::DTradeStandardPriceKey& product_key);
+  get_mutable_current_product_standard_price_info_by_price_key(const atfw::trade::DTradeStandardPriceKey& product_key);
 
   atfw::util::memory::strong_rc_ptr<atfw::trade::trade_product_standard_price_summary>
-  get_current_product_sp_info_by_product_key(const atfw::trade::DTradeMarketProductKey& product_key);
+  get_current_product_standard_price_info_by_product_key(const atfw::trade::DTradeMarketProductKey& product_key);
 
   // 查询热销的top n 商品 和 溢价率 的 top n商品
   int32_t get_top_sale_and_top_premium_product_by_last_calculate_cycle(
-      rpc::context& ctx, int32_t area_code, int32_t market_id, atfw::trade::DTradeOrderTicketMeta::TypeCase order_type,
-      size_t sale_top_n, size_t premium_top_n,
+      rpc::context& ctx, int32_t area_code, int32_t market_id, size_t sale_top_n, size_t premium_top_n,
       ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeMarketProductKey>* sale_out_ptr,
       ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeMarketProductKey>* premium_out_ptr) const;
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type get_current_calculate_cycle_from_db_by_market_id(
-      rpc::context& ctx, int32_t area_code, int32_t market_id, int32_t* out_cycle) const;
 
   void add_io_event_busy() noexcept;
 
@@ -310,9 +283,6 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   void global_metrics_increase_order_ticket_destructor_counter(atfw::trade::DTradeOrderTicketMeta::TypeCase order_type);
 
  private:
-  void merge_order_price_stat_brief(const atfw::trade::trade_product_order_price_statistics_info& in_stat_info,
-                                    atfw::trade::trade_product_order_price_statistics_info& out_stat_info);
-
   rpc::result_code_type::value_type mutable_order_ticket(rpc::context& ctx,
                                                          const atfw::trade::trade_order_ticket_key& key,
                                                          atfw::util::memory::strong_rc_ptr<order_ticket>& output,
@@ -358,13 +328,10 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
 
   // 价格索引 - 一层类型
   using order_ticket_label_one_type_price_map_type =
-      absl::node_hash_map<int32_t, atfw::util::memory::strong_rc_ptr<order_ticket_price_map_type>>;
+      absl::node_hash_map<int64_t, atfw::util::memory::strong_rc_ptr<order_ticket_price_map_type>>;
   // 价格索引 - 二层类型
   using order_ticket_label_two_types_price_map_type =
       absl::node_hash_map<int32_t, atfw::util::memory::strong_rc_ptr<order_ticket_label_one_type_price_map_type>>;
-  // 价格索引 - 三层类型
-  using order_ticket_label_three_types_price_map_type =
-      absl::node_hash_map<int32_t, atfw::util::memory::strong_rc_ptr<order_ticket_label_two_types_price_map_type>>;
 
   // 推荐索引 - 新上架
   using order_ticket_recommend_publish_new_map_type = absl::btree_map<
@@ -383,54 +350,28 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
 
   // 推荐索引 - 一层类型
   using order_ticket_label_one_type_recommend_score_map_type =
-      absl::node_hash_map<int32_t, atfw::util::memory::strong_rc_ptr<order_ticket_recommend_score_map_type>>;
+      absl::node_hash_map<int64_t, atfw::util::memory::strong_rc_ptr<order_ticket_recommend_score_map_type>>;
   // 推荐索引 - 二层类型
   using order_ticket_label_two_types_recommend_score_map_type =
       absl::node_hash_map<int32_t,
                           atfw::util::memory::strong_rc_ptr<order_ticket_label_one_type_recommend_score_map_type>>;
-  // 推荐索引 - 三层类型
-  using order_ticket_label_three_types_recommend_score_map_type =
-      absl::node_hash_map<int32_t,
-                          atfw::util::memory::strong_rc_ptr<order_ticket_label_two_types_recommend_score_map_type>>;
 
   // 委托单 - (生效时间, ID) 索引
   using order_ticket_effect_time_map_type =
       absl::btree_map<std::pair<time_t, int64_t>, atfw::util::memory::strong_rc_ptr<order_ticket>>;
 
   // 商品时间段sp
-  using product_sp_cycle_type = time_t;
+  using product_standard_price_cycle_type = time_t;
   // 商品 统计数据 索引
   using product_standard_price_time_map_type =
       atfw::memory::stl::unordered_map<atfw::trade::DTradeMarketProductKey,
                                        atfw::trade::trade_product_statistics_detail_by_cycle,
                                        atfw::trade_api::product_key_hash_type, atfw::trade_api::product_key_equal_type>;
 
-  // 对应pb内的atfw::trade::trade_product_order_price_statistics_info
-  struct product_order_price_stat_summary_info {
-    int32_t order_type = 0;
-    absl::btree_map<int64_t, atfw::trade::trade_product_onsale_price_statistics> order_price_stat;
-    product_order_price_stat_summary_info() {}
-  };
-
-  using product_onsale_cache_stat_map_type =
-      atfw::memory::stl::unordered_map<int32_t, product_order_price_stat_summary_info>;
-
   struct ATFW_UTIL_SYMBOL_LOCAL product_order_ticket_stat_st {
-    // <order_type, stat> 订单汇总数据
-    product_onsale_cache_stat_map_type onsale_summary_stat;
-    // <order_type, <onsale_price, <order_ticket_id, item_count>>> 订单id <-> 数量 分布
-    std::unordered_map<int32_t, std::unordered_map<int64_t, std::unordered_map<int64_t, int32_t>>> onsale_ticket_stat;
-    // <ticket_id, last_price> 最近价格更新
-    std::unordered_map<int64_t, int64_t> last_onsale_price_index;
+    order_onsale_price_statistics onsale;
     // 当前商品单一价格信息（最低价，均价等）
     std::unordered_map<int32_t, atfw::trade::trade_product_single_price_info> product_single_price_info;
-
-    void clear() {
-      onsale_summary_stat.clear();
-      onsale_ticket_stat.clear();
-      last_onsale_price_index.clear();
-      product_single_price_info.clear();
-    }
   };
 
   using product_onsale_ticket_stat_map_type =
@@ -438,7 +379,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
                                        atfw::trade_api::product_key_hash_type, atfw::trade_api::product_key_equal_type>;
 
   using product_history_price_time_map_type =
-      std::map<product_sp_cycle_type,
+      std::map<product_standard_price_cycle_type,
                atfw::util::memory::strong_rc_ptr<atfw::trade::trade_product_standard_price_summary>>;
   // 商品 历史sp
   using product_standard_price_history_map_type =
@@ -459,12 +400,12 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   // 全局热销商品cache
   using global_top_sale_product_map_type = atfw::memory::stl::unordered_map<
       std::pair<int32_t, int32_t>,
-      std::map<int32_t, std::map<int64_t, std::vector<atfw::trade::DTradeMarketProductKey>, std::greater<int64_t>>>,
+      std::map<int64_t, std::vector<atfw::trade::DTradeMarketProductKey>, std::greater<int64_t>>,
       atfw::trade_api::trade_pair_hash_type, atfw::trade_api::trade_pair_equal_type>;
   // 全局溢价商品top
   using global_top_premium_product_map_type = atfw::memory::stl::unordered_map<
       std::pair<int32_t, int32_t>,
-      std::map<int32_t, std::map<int32_t, std::vector<atfw::trade::DTradeMarketProductKey>, std::greater<int32_t>>>,
+      std::map<int32_t, std::vector<atfw::trade::DTradeMarketProductKey>, std::greater<int32_t>>,
       atfw::trade_api::trade_pair_hash_type, atfw::trade_api::trade_pair_equal_type>;
 
   struct slot_data_order_type_db_slice_set;
@@ -473,23 +414,22 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     std::chrono::system_clock::time_point writable_timepoint = std::chrono::system_clock::from_time_t(0);
 
     // 0表示未拉取过，需要先拉取数据
-    int32_t db_data_version = 0;
+    uint64_t db_data_version = 0;
 
-    int32_t db_dirty_version = 0;
-    int32_t db_saved_version = 0;
+    uint64_t db_dirty_version = 0;
+    uint64_t db_saved_version = 0;
 
     // 在迁出过程中，要暂存移除的单，以保证Dump Meta的时候可以获取到
     order_ticket_id_map_type moving_out_cache;
 
     // 分片保存
-    int32_t current_saving_dirty_version = 0;
+    uint64_t current_saving_dirty_version = 0;
     atfw::util::memory::strong_rc_ptr<slot_data_order_type_db_slice_set> current_saving_slot_slices;
     size_t current_saving_meta_size = 0;
-    int32_t current_saving_data_version = 0;
 
     // 分片拉取
     int32_t current_loading_slice_index = 0;
-    int32_t current_loading_data_version = 0;
+    uint64_t current_loading_data_version = 0;
     atfw::util::memory::strong_rc_ptr<slot_data_order_type_db_slice_set> current_loading_slot_slices;
 
     slot_data_order_type_db_data() {}
@@ -512,7 +452,6 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     bool need_cleanup = false;
 
     std::chrono::system_clock::time_point next_leak_check_timepoint = std::chrono::system_clock::from_time_t(0);
-    std::chrono::system_clock::time_point next_sp_check_timepoint = std::chrono::system_clock::from_time_t(0);
     std::chrono::system_clock::time_point next_busy_check_timepoint = std::chrono::system_clock::from_time_t(0);
 
     std::chrono::system_clock::time_point next_save_timepoint = std::chrono::system_clock::from_time_t(0);
@@ -531,6 +470,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
 
     // 所有待GC订单（委托单）- ID 索引
     order_ticket_recycle_id_map_type slot_order_ticket_recycle_id_index;
+    bool contains_ticket(const order_ticket::ptr_type& ticket) const;
     // 所有待GC订单（委托单）- (GC时间+ID 索引)
     absl::btree_set<order_ticket_recycle_timer_key, std::less<order_ticket_recycle_timer_key>,
                     atfw::memory::object_allocator::allocator<order_ticket_recycle_timer_key>>
@@ -544,7 +484,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     // 商铺SP -（商品key）-> (timestamp, lowest_price, standard_price) 索引
     // 只记录当前周期的当前slot的数据 <包含同质化交易的统计，拍卖行的交易统计>
     product_standard_price_time_map_type local_slot_product_price_stat_index;
-    // 缓存挂单单号<商品key， <order_type, <onsale_price, <order_ticket_id>>>>
+    // 每种商品的挂单价格分档和订单贡献
     product_onsale_ticket_stat_map_type local_slot_product_onsale_ticket_index;
 
     slot_data_set_type() {}
@@ -588,6 +528,9 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     // 委托单 - (稀有度) -> (价格, ID) 索引 : 混合商品
     order_ticket_label_one_type_price_map_type rarity_index_type_price_index;
 
+    // 委托单 - (自定义索引的类型) -> (自定义索引的值) -> (价格, ID) 索引 : 混合商品
+    absl::node_hash_map<int32_t, order_ticket_label_one_type_price_map_type> custom_price_index;
+
     // 委托单 - (自定义索引的类型) -> (稀有度, 自定义索引的值) -> (价格, ID) 索引 : 混合商品
     absl::node_hash_map<int32_t, order_ticket_label_two_types_price_map_type> rarity_custom_price_index;
   };
@@ -603,20 +546,21 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     order_ticket_recommend_score_map_type recommend_score_index;
 
     // 委托单 - (一级大类) -> (推荐分, ID) 索引 : 混合商品
-    order_ticket_label_one_type_recommend_score_map_type recommend_major_index_type_sp_index;
+    order_ticket_label_one_type_recommend_score_map_type recommend_major_index_type_recommend_score_index;
 
     // 委托单 - (二级大类) -> (推荐分, ID) 索引 : 混合商品
-    order_ticket_label_one_type_recommend_score_map_type recommend_minor_index_type_sp_index;
+    order_ticket_label_one_type_recommend_score_map_type recommend_minor_index_type_recommend_score_index;
 
     // 委托单 - (自定义索引的类型) -> (自定义索引的值) -> (推荐分, ID) 推荐索引
-    absl::node_hash_map<int32_t, order_ticket_label_one_type_recommend_score_map_type> recommend_custom_sp_index;
+    absl::node_hash_map<int32_t, order_ticket_label_one_type_recommend_score_map_type>
+        recommend_custom_recommend_score_index;
 
     // 委托单 - (稀有度) -> (推荐分, ID) 推荐索引
-    order_ticket_label_one_type_recommend_score_map_type recommend_rarity_sp_index;
+    order_ticket_label_one_type_recommend_score_map_type recommend_rarity_recommend_score_index;
 
     // 委托单 - (自定义索引的类型) -> (稀有度, 自定义索引的值) -> (推荐分, ID) 推荐索引
     absl::node_hash_map<int32_t, order_ticket_label_two_types_recommend_score_map_type>
-        recommend_rarity_custom_sp_index;
+        recommend_rarity_custom_recommend_score_index;
 
     // 委托单 - 新上架推荐索引
     order_ticket_recommend_publish_new_map_type recommend_publish_new_index;
@@ -794,7 +738,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
 
   void process_slot_data_set_leak_checking(rpc::context& ctx);
 
-  void process_slot_data_set_leak_checking_internal(rpc::context& ctx, const slot_data_set_type& slot_set_data);
+  void process_slot_data_set_leak_checking_internal(rpc::context& /*ctx*/, const slot_data_set_type& slot_set_data);
 
   void insert_slot_timer(const atfw::util::memory::strong_rc_ptr<slot_data_group_type>& lifetime,
                          slot_data_set_type& slot_data);
@@ -869,20 +813,22 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
                                            const std::shared_ptr<metrics_market_data>& metrics_data);
 
   void fetch_lock_foreach_forward(
-      const order_ticket_price_map_type& data_source, const atfw::trade::SSTradeOrderPriceIdBoundUnit& price_unit,
+      rpc::context& ctx, const order_ticket_price_map_type& data_source,
+      const atfw::trade::SSTradeOrderPriceIdBoundUnit& price_unit,
       const atfw::trade::trade_order_fetch_lock_data& lock_data, bool check_transaction_lock,
       std::unordered_set<int64_t>* selected_order_ids,
       atfw::util::nostd::function_ref<bool(const atfw::util::memory::strong_rc_ptr<order_ticket>&)> fn);
 
   void fetch_lock_foreach_backward(
-      const order_ticket_price_map_type& data_source, const atfw::trade::SSTradeOrderPriceIdBoundUnit& price_unit,
+      rpc::context& ctx, const order_ticket_price_map_type& data_source,
+      const atfw::trade::SSTradeOrderPriceIdBoundUnit& price_unit,
       const atfw::trade::trade_order_fetch_lock_data& lock_data, bool check_transaction_lock,
       std::unordered_set<int64_t>* selected_order_ids,
       atfw::util::nostd::function_ref<bool(const atfw::util::memory::strong_rc_ptr<order_ticket>&)> fn);
 
   void save_order_price_stat_brief(
-      const slot_data_set_type& slot_data, const atfw::trade::DTradeMarketProductKey& key, int32_t order_type,
-      google::protobuf::Map<int64_t, atfw::trade::trade_product_onsale_price_statistics>& out_stat_list,
+      const slot_data_set_type& slot_data, const atfw::trade::DTradeMarketProductKey& key,
+      ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeMarketProductOnSaleDistribution>& out_stat_list,
       atfw::trade::trade_product_single_price_info* order_single_price_stat_ptr);
 
  private:
@@ -938,22 +884,18 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     absl::node_hash_map<int32_t, std::shared_ptr<metrics_order_type_data>> order_type_metric;
   };
 
-  // sp metircs
-  struct metrics_sp_data {
+  // standard_price metrics
+  struct metrics_standard_price_data {
     // only use in main sale slot
     bool is_sale_main_slot = false;
     int32_t rarity;
-    std::atomic<int64_t> sp;
-
-    // on sale metrics
-    absl::node_hash_map<int64_t, std::shared_ptr<std::atomic<int64_t>>> price_count_map;
-    std::atomic<int64_t> total_count;
+    std::atomic<int64_t> standard_price;
   };
-  struct metrics_market_sp_data {
-    absl::node_hash_map<int32_t, std::shared_ptr<metrics_sp_data>> product_sp_metric;
+  struct metrics_market_standard_price_data {
+    absl::node_hash_map<int32_t, std::shared_ptr<metrics_standard_price_data>> product_standard_price_metric;
   };
-  struct metrics_area_sp_data {
-    absl::node_hash_map<int32_t, std::shared_ptr<metrics_market_sp_data>> market_sp_metric;
+  struct metrics_area_standard_price_data {
+    absl::node_hash_map<int32_t, std::shared_ptr<metrics_market_standard_price_data>> market_standard_price_metric;
   };
 
   struct metrics_global_data {
@@ -986,8 +928,9 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     std::atomic<int64_t> order_ticket_destructor_counter_auction;
     std::atomic<int64_t> onsale_order_ticket_id_cache_counter;
 
-    // sp metircs
-    absl::node_hash_map<int32_t, std::shared_ptr<metrics_area_sp_data>> area_sp_price_count_metric_data;
+    // standard_price metrics
+    absl::node_hash_map<int32_t, std::shared_ptr<metrics_area_standard_price_data>>
+        area_standard_price_count_metric_data;
   };
 
   // leak_checking struct
@@ -1034,37 +977,17 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
 
   void tick_metrics(rpc::context& ctx);
 
-  void tick_price_pool_calculation(rpc::context& ctx);
-
-  void tick_refresh_global_product_sp_cache(rpc::context& ctx);
-
-  void tick_refresh_pool_calculate_heartbeat(rpc::context& ctx);
-
   std::shared_ptr<metrics_market_data> mutable_market_metrics_data(int32_t area_code, int32_t order_type,
                                                                    int32_t market_id);
 
-  std::shared_ptr<metrics_sp_data> mutable_sp_price_count_metrics_data(int32_t area_code, int32_t market_id,
-                                                                       int32_t product_id, bool is_sale_main_slot);
+  std::shared_ptr<metrics_standard_price_data> mutable_standard_price_count_metrics_data(int32_t area_code,
+                                                                                         int32_t market_id,
+                                                                                         int32_t product_id,
+                                                                                         bool is_sale_main_slot);
 
-  // 全局索引泄漏检查及OSS日志
+  // 全局索引泄漏检查
   void process_global_index_leak_recycle(
       rpc::context& ctx, std::pair<atfw::util::memory::strong_rc_ptr<order_ticket>, std::string>& order_ticket_info);
-
- public:
-  static void send_index_leak_oss_log(
-      rpc::context& ctx, std::pair<atfw::util::memory::strong_rc_ptr<order_ticket>, std::string>& order_ticket_info,
-      std::string& index_name);
-
-  static void send_global_index_leak_oss_log(
-      rpc::context& ctx, std::pair<atfw::util::memory::strong_rc_ptr<order_ticket>, std::string>& order_ticket_info);
-
-  static void send_order_type_id_product_index_leak_oss_log(
-      rpc::context& ctx, std::pair<atfw::util::memory::strong_rc_ptr<order_ticket>, std::string>& order_ticket_info);
-
-  static void send_not_ticket_index_leak_oss_log(rpc::context& ctx, int32_t area_code, int32_t market_id,
-                                                 int32_t product_id, int32_t order_type, int32_t major, int32_t minor,
-                                                 int32_t rarity, int32_t wearing_type, time_t publish_time,
-                                                 std::string& reason);
 
  private:
   void setup_metrics();
@@ -1073,30 +996,22 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
 
   int32_t get_calculate_pool_id_by_market_id(int32_t market_id) const;
 
-  int32_t get_product_sp_calculate_duration_ts_by_calculate_pool_id(int32_t calculate_pool_id) const;
+  int32_t get_product_standard_price_calculate_duration_ts_by_calculate_pool_id(int32_t calculate_pool_id) const;
 
-  product_sp_cycle_type get_current_product_sp_calculate_cycle_ts_by_calculate_pool_id(int32_t area_code,
-                                                                                       int32_t calculate_pool_id) const;
+  product_standard_price_cycle_type get_current_product_standard_price_calculate_cycle_ts_by_calculate_pool_id(
+      int32_t area_code, int32_t calculate_pool_id) const;
 
-  product_sp_cycle_type get_next_product_sp_calculate_cycle_ts_by_calculate_pool_id(int32_t area_code,
-                                                                                    int32_t calculate_pool_id);
+  product_standard_price_cycle_type get_next_product_standard_price_calculate_cycle_ts_by_calculate_pool_id(
+      int32_t area_code, int32_t calculate_pool_id);
 
-  product_sp_cycle_type get_current_product_sp_calculate_cycle_ts(const atfw::trade::DTradeMarketProductKey& key) {
-    auto sp_ptr = get_current_product_sp_info_by_product_key(key);
-    if (!sp_ptr) {
+  product_standard_price_cycle_type get_current_product_standard_price_calculate_cycle_ts(
+      const atfw::trade::DTradeMarketProductKey& key) {
+    auto standard_price_ptr = get_current_product_standard_price_info_by_product_key(key);
+    if (!standard_price_ptr) {
       return 0;
     }
-    return sp_ptr->total_standard_price().timestamp().seconds();
+    return standard_price_ptr->total_standard_price().timestamp().seconds();
   }
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type calculate_product_sp_by_pool_id(
-      rpc::context& ctx, product_sp_cycle_type calculate_cycle_ts,
-      const atfw::trade::DTradeStandardPriceKey& price_key);
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type collect_calculate_product_sp_info_by_market(
-      rpc::context& ctx, slot_data_set_type& slot_data, const atfw::trade::DTradeMarketProductKey& key,
-      product_sp_cycle_type calculate_cycle_ts,
-      atfw::trade::trade_product_statistics_detail_by_cycle& total_stats_data);
 
   int32_t get_main_slot_id_by_product_key(const atfw::trade::DTradeMarketProductKey& key, int32_t order_type) const;
 
@@ -1114,59 +1029,30 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   bool check_product_is_in_sale_main_slot(const atfw::trade::DTradeMarketProductKey& key,
                                           slot_data_set_type& slot_data) const;
 
-  bool check_local_service_is_product_calculate_pool_controller(
-      const atfw::trade::DTradeStandardPriceKey& price_key) const;
-
   int32_t get_product_sale_main_slot_id(const atfw::trade::DTradeMarketProductKey& key) const;
 
   void save_product_stat_info(slot_data_set_type& slot_data, const distribution_order_idx& order_idx,
                               atfw::trade::trade_product_distribution_order_detail& out_stat, int64_t cycle_id = 0);
 
-  void calculate_product_sp_by_slot(rpc::context& ctx, int32_t area_code, int32_t slot_id, int32_t calculate_pool_id,
-                                    int32_t calculate_sp_ts,
-                                    const ::google::protobuf::RepeatedField<int32_t>& product_ids);
-
-  void sync_trade_market_calculate_cycle_index(rpc::context& ctx, int32_t area_code, int32_t calculate_pool_id,
-                                               product_sp_cycle_type calculate_cycle_index);
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_void_type static load_all_product_sp_by_sales_slot(
+  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_void_type static load_all_product_standard_price_by_sales_slot(
       rpc::context& ctx, slot_data_set_type& slot_data);
 
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type static save_product_sp_info_to_db(
-      rpc::context& ctx, const atfw::trade::DTradeMarketProductKey& key,
-      product_sp_cycle_type product_calculate_start_ts, int32_t order_type,
-      const atfw::trade::trade_product_statistics_detail_by_cycle& stats_info);
-
   // 设置指定商品（具体到交易行）的sp
-  int32_t set_product_sp(rpc::context& ctx, const atfw::trade::DTradeMarketProductKey& key,
-                         slot_data_set_type& slot_data,
-                         const atfw::trade::trade_product_standard_price_summary& sp_summary_info, int32_t order_type);
+  int32_t set_product_standard_price(
+      rpc::context& ctx, const atfw::trade::DTradeMarketProductKey& key, slot_data_set_type& slot_data,
+      const atfw::trade::trade_product_standard_price_summary& standard_price_summary_info, int32_t order_type);
 
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type set_calculate_pool_sp(
-      rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& key,
-      const atfw::trade::trade_product_standard_price_summary& sp_info);
-
-  rpc::result_code_type sync_pool_sp_info_to_all_service(
-      rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& key,
-      const atfw::trade::trade_product_standard_price_summary& sp_info);
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type load_trade_market_calculate_pool_db(
-      rpc::context& ctx, int32_t area_code, int32_t trade_calculate_pool_id);
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type load_trade_market_calculate_pool_sp_db(
+  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type load_trade_market_calculate_pool_standard_price_db(
       rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& price_key);
 
-  int32_t load_trade_market_calculate_pool_sp_db_by_pool_id(int32_t area_code, int32_t calculate_pool_id);
+  int32_t load_trade_market_calculate_pool_standard_price_db_by_pool_id(int32_t area_code, int32_t calculate_pool_id);
 
-  void async_load_trade_market_calculate_pool_db_and_update_sp_lock(
-      rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& price_key);
+  void async_load_trade_market_calculate_pool_standard_price_db(rpc::context& ctx,
+                                                                const atfw::trade::DTradeStandardPriceKey& price_key);
 
   // 根据商店type 遍历商店id
   using foreach_market_id_cb = std::function<int32_t(int32_t)>;
   int32_t foreach_market_id_by_market_type(int32_t market_type, const foreach_market_id_cb& cb) const;
-
-  // 检查指定结算池的 结算周期
-  void check_pool_cycle_heartbeat(rpc::context& ctx, int32_t area_code);
 
   void handle_pending_product_stat_info(rpc::context& ctx);
 
@@ -1178,48 +1064,28 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
                                       const atfw::trade::DTradeMarketProductKey& key);
   void increase_local_slot_stat_version(slot_data_set_type& slot_data, const atfw::trade::DTradeMarketProductKey& key);
 
-  void sum_of_product_local_deal_stat(int32_t order_type,
+  void sum_of_product_local_deal_stat(int32_t market_id,
                                       const atfw::trade::trade_product_statistics_detail_by_cycle& in_stats,
                                       atfw::trade::trade_product_statistics_detail_by_cycle& out_stats);
 
-  void sum_of_sp_calculate_stat_info(const atfw::trade::DTradeMarketProductKey& product_key,
-                                     const atfw::trade::trade_product_deal_statistics_summary& in_stats,
-                                     bool is_calculate_sp,
-                                     atfw::trade::trade_product_standard_price_summary& out_sp_summary);
-
-  bool init_trade_product_sp_info_summary(const atfw::trade::DTradeStandardPriceKey& price_key,
-                                          atfw::trade::trade_product_standard_price_summary& out_sp_summary, int64_t sp,
-                                          product_sp_cycle_type cycle_idx);
+  bool init_trade_product_standard_price_info_summary(
+      const atfw::trade::DTradeStandardPriceKey& price_key,
+      atfw::trade::trade_product_standard_price_summary& out_standard_price_summary, int64_t standard_price,
+      product_standard_price_cycle_type cycle_idx);
 
  public:
-  using foreach_onsale_stat_info_cb = atfw::util::nostd::function_ref<bool(
-      int64_t, int32_t, const atfw::trade::trade_product_onsale_price_statistics&)>;
-
-  bool foreach_local_slot_product_onsale_stat_info(const slot_data_set_type& slot_data,
-                                                   const atfw::trade::DTradeMarketProductKey& key, int32_t order_type,
-                                                   const foreach_onsale_stat_info_cb fn);
-
-  bool foreach_local_slot_product_onsale_stat_info(const slot_data_set_type& slot_data,
-                                                   const atfw::trade::DTradeMarketProductKey& key,
-                                                   const foreach_onsale_stat_info_cb fn);
-
-  int32_t set_product_sp(rpc::context& ctx, const atfw::trade::SSTradeOrderProductStandardPriceSync& sync);
+  int32_t set_product_standard_price(rpc::context& ctx, const atfw::trade::SSTradeOrderProductStandardPriceSync& sync);
 
   void make_product_stat_sync_dirty(slot_data_set_type& slot_data, const atfw::trade::DTradeMarketProductKey& key);
 
   void make_product_stat_sync_dirty(slot_data_set_type& slot_data, const distribution_order_idx& order_idx);
 
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type collect_calculate_product_sp_info_by_market(
-      rpc::context& ctx, int32_t slot_id, const atfw::trade::DTradeMarketProductKey& key,
-      product_sp_cycle_type calculate_cycle_ts,
-      atfw::trade::trade_product_statistics_detail_by_cycle& total_stats_data);
-
   int32_t get_product_stat_info(rpc::context& ctx, const atfw::trade::SSTradeOrderGetProductStatisticsReq& req,
                                 atfw::trade::SSTradeOrderGetProductStatisticsRsp& rsp);
 
   void update_product_deal_info(rpc::context& ctx, int32_t area_id, int32_t slot_id,
-                                const order_ticket::ptr_type& order_ticket_ptr, int32_t total_price,
-                                int32_t total_count, uint32_t unit_price, int32_t premium_rate = 0);
+                                const order_ticket::ptr_type& order_ticket_ptr, int64_t total_price,
+                                int64_t total_count, int64_t unit_price, int32_t premium_rate = 0);
 
   void update_product_onsale_info(rpc::context& ctx, const order_ticket::ptr_type& order_ticket_ptr,
                                   EnProductOnSaleUpdateType type = EnProductOnSaleUpdateType::kAdd);
@@ -1228,88 +1094,31 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
                                       order_ticket_price_map_type& price_index,
                                       atfw::trade::EnTradePriceMode price_mode);
 
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type collect_product_deal_and_onsale_info(
-      rpc::context& ctx, const atfw::trade::DTradeMarketProductKey& key,
-      product_sp_cycle_type product_calculate_start_ts, int32_t order_type,
-      atfw::trade::trade_product_statistics_detail_by_cycle& out_stats, bool is_sp_calculate);
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type collect_product_stats_info_and_save_db(
-      rpc::context& ctx, const atfw::trade::DTradeMarketProductKey& key, product_sp_cycle_type calculate_cycle_ts,
-      int32_t order_type, atfw::trade::trade_product_statistics_detail_by_cycle& out_stats, bool need_clear_stat);
-
   int32_t on_product_heartbeat(rpc::context& ctx, const atfw::trade::SSTradeOrderProductHeartbeatSync& req);
 
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type on_gm_set_price_key_sp(
-      rpc::context& ctx, const google::protobuf::RepeatedPtrField<
-                             atfw::trade::DTradeOrderGmSetProductStandardPirce_OneProductStandardPirce>& key_list);
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type on_gm_get_price_key_sp(
+  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type on_gm_get_price_key_standard_price(
       rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& price_key,
       atfw::trade::trade_product_standard_price_by_price_key& info);
 
   void on_stat_product_auction_order_deal(rpc::context& ctx, int32_t area_id, int32_t slot_id,
                                           const order_ticket::ptr_type& order_ticket_ptr,
-                                          const atfw::trade::DTradeAuctionMeta& auction_ticket, int32_t total_price,
-                                          int32_t total_count, uint32_t unit_price);
+                                          const atfw::trade::DTradeAuctionMeta& auction_ticket, int64_t total_price,
+                                          int64_t total_count, int64_t unit_price);
 
   // 更新全局结算池sp信息缓存
   void update_calculate_pool_price_info(const atfw::trade::DTradeStandardPriceKey& price_key,
-                                        const atfw::trade::trade_product_standard_price_summary& sp_summary,
-                                        bool opt_sp_cache = true);
-
-  void do_local_product_sp_sync(rpc::context& ctx, int32_t slot_id, const atfw::trade::DTradeMarketProductKey& key,
-                                const atfw::trade::trade_product_standard_price_summary& sp_info, int32_t order_type);
+                                        const atfw::trade::trade_product_standard_price_summary& standard_price_summary,
+                                        bool opt_standard_price_cache = true);
 
   // 全局热销商品缓存数据更新
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_void_type refresh_global_top_sale_and_top_premium_product_info(
       rpc::context& ctx, int32_t area_code, int32_t market_id);
 
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_void_type check_and_calculate_trade_market_pool(rpc::context& ctx,
-                                                                                           int32_t area_code,
-                                                                                           int32_t calculate_pool_id);
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type has_pool_complete_calculate_by_cycle(
-      rpc::context& ctx, int32_t area_code, int32_t calculate_pool_id, product_sp_cycle_type cycle_idx,
-      uint64_t& out_calculate_sid);
-
-  product_sp_cycle_type get_trade_market_calculate_ts(int32_t area_code, int32_t market_id);
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type get_product_sp_calculate_cycle_info_from_db(
-      rpc::context& ctx, const atfw::trade::DTradeMarketProductKey& key, product_sp_cycle_type cycle_ts,
-      int32_t order_type, atfw::trade::trade_product_statistics_detail_by_cycle& out_data);
-
-  // 检查当前节点服务是否是交易行结算检测节点
-  bool check_trade_market_calculate_service(int32_t area_code, int32_t calculate_pool_id);
-
-  // 校正锁定价格 by 当前服务
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_void_type check_and_update_trade_product_sp_lock_by_local_service(
-      rpc::context& ctx, int32_t area_code);
-
-  // 新版 锁定价格 by 结算池
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_void_type check_and_update_trade_product_sp_lock_by_calculate_pool(
-      rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& key);
-
-  // 计算最新sp
-  int64_t calculate_product_pool_sp(
-      int64_t current_product_sp,
-      const ::excel::excel_config_type_traits::shared_ptr<const PROJECT_NAMESPACE_ID::config::ExcelTradeCommodity>&
-          product_config,
-      const atfw::trade::trade_product_standard_price_info* sp_info_ptr);
-
-  // 计算集群sp
-  int32_t calculate_product_pool_sp_by_group_summary(
-      rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& price_key,
-      const atfw::trade::trade_product_standard_price_summary& in_summary,
-      atfw::trade::trade_product_standard_price_summary& out_summary, product_sp_cycle_type cycle_ts,
-      const ::excel::excel_config_type_traits::shared_ptr<const PROJECT_NAMESPACE_ID::config::ExcelTradeCommodity>&
-          product_config,
-      bool auto_calculate);
-
-  // 构建剪裁过的sp信息
-  void construction_trade_pool_sp_info(const atfw::trade::DTradeStandardPriceKey& price_key);
+  // 从数据库历史记录补齐缺少的基准价快照
+  void construction_trade_pool_standard_price_info(const atfw::trade::DTradeStandardPriceKey& price_key);
 
   // 检查并淘汰冗余sp信息
-  void check_and_eliminate_trade_pool_sp_info(const atfw::trade::DTradeStandardPriceKey& price_key);
+  void check_and_eliminate_trade_pool_standard_price_info(const atfw::trade::DTradeStandardPriceKey& price_key);
 
  public:
   void update_metrics_product_time_histogram_data(atfw::util::memory::strong_rc_ptr<order_ticket> order_ticket_ptr);
@@ -1329,23 +1138,6 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   void update_hpa_product_sales_count_in_tick();
   void setup_hpa_policy();
 
-  void handle_pending_calculate_product(rpc::context& ctx);
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type save_calculate_pool_cycle_to_db(rpc::context& ctx,
-                                                                                     int32_t area_code,
-                                                                                     int32_t calculate_pool_id);
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type save_calculate_pool_product_sp_to_db(
-      rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& key,
-      const atfw::trade::trade_product_standard_price_summary& sp_info);
-
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type check_and_update_unfinished_products_by_last_calculate_cycle(
-      rpc::context& ctx, int32_t area_code, int32_t calculate_pool_id);
-
-  void compare_and_update_sp_info_version_in_cache(
-      rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& price_key,
-      const atfw::trade::table_trade_product_calculate_pool_blob_data& db_blob);
-
  private:
   // IO计数和保护
   size_t io_events_per_tick_current_;
@@ -1354,6 +1146,13 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
 
   // Slot索引, key: (area_id)
   area_slots_index_type area_slots_;
+  std::unordered_map<int32_t, order_onsale_price_statistics::price_rules> market_onsale_price_rules_;
+  order_onsale_price_statistics::resolved_range lookup_onsale_price_range(int32_t market_id, int64_t price);
+  const order_ticket* repricing_sales_ticket_ = nullptr;
+  const order_ticket_price_map_type* find_onsale_price_index(int32_t area_code, int32_t market_id, int32_t product_id);
+  void foreach_onsale_price_range(
+      int32_t market_id, const order_ticket_price_map_type& prices,
+      atfw::util::nostd::function_ref<void(order_onsale_price_statistics::resolved_range, int64_t)> observe);
   global_area_index_data_type global_index_;
   std::chrono::system_clock::time_point next_global_index_leak_check_timepoint_;
 
@@ -1364,9 +1163,6 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   bool closing_;
   bool ready_;
   ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeOrderSlotTransferSync> pending_notify_transfer_;
-  atfw::memory::stl::unordered_map<std::pair<int32_t, int32_t>, int32_t, atfw::trade_api::trade_pair_hash_type,
-                                   atfw::trade_api::trade_pair_equal_type>
-      last_calculate_sid_interrupt_times_map_;
 
   int64_t slot_distribute_version_;
   int64_t slot_distribute_etcd_current_revision_;
@@ -1376,7 +1172,6 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   std::chrono::system_clock::time_point slot_distribute_etcd_next_update_time_;
   int32_t last_process_slot_index_;
   bool last_process_slot_only_writable_;
-  bool product_calculate_pool_create_succ_;
   time_t last_process_slot_reset_time_;
   int32_t last_leak_checking_slot_index_;
 
@@ -1412,31 +1207,19 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   uint32_t metrics_order_ticket_time_histogram_bucket_count_;
   uint32_t last_push_bucket_index_;
 
-  // global product pending calculate
-  global_pending_calculate_product_list_type global_pending_calculate_products_;
-
-  // global trade product current sp info
+  // global trade product current standard_price info
   // 全局结算池价格缓存
-  global_calculate_pool_standard_price_map_type global_calculate_pool_sp_history_;
+  global_calculate_pool_standard_price_map_type global_calculate_pool_standard_price_history_;
   // 同质化交易行热销
   global_top_sale_product_map_type global_top_sale_product_info_;
   global_top_premium_product_map_type global_top_premium_product_info_;
 
-  std::chrono::system_clock::time_point next_refresh_global_product_sp_cache_timepoint_ =
-      std::chrono::system_clock::from_time_t(0);
-  std::chrono::system_clock::time_point next_sp_check_timepoint_ = std::chrono::system_clock::from_time_t(0);
-  // 拍卖行结算时间缓存 --(商店id) -> set<cycle_index>
-  // 全局交易行结算池时间缓存
-  trade_market_sp_calculate_cycle_history_map_type global_trade_market_sp_calculate_cycle_history_;
   std::chrono::system_clock::time_point next_global_product_onsale_stat_sync_timepoint_ =
       std::chrono::system_clock::from_time_t(0);
 
   global_pending_sync_product_list_type global_pending_sync_product_stat_by_slot_;
-  bool market_db_load_finish_{false};
-  bool product_calculate_pool_db_load_finish_{false};
-
-  std::chrono::system_clock::time_point next_refresh_pool_calculate_heartbeat_timepoint_ =
-      std::chrono::system_clock::from_time_t(0);
+  std::chrono::system_clock::time_point next_price_pool_load_retry_{};
+  std::chrono::system_clock::time_point next_product_histogram_refresh_{};
 
   std::chrono::system_clock::time_point show_all_slot_status_timepoint_;
 

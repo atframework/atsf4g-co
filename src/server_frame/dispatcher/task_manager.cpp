@@ -755,8 +755,12 @@ void task_manager::internal_trigger_callback(generic_resume_generator_record &re
 
 #endif
 
-SERVER_FRAME_API bool task_manager::is_busy() const {
+SERVER_FRAME_API bool task_manager::is_busy() const noexcept {
   return conf_busy_count_ > 0 && native_mgr_->get_task_size() > conf_busy_count_;
+}
+
+SERVER_FRAME_API bool task_manager::is_busy_warn() const noexcept {
+  return conf_busy_warn_count_ > 0 && native_mgr_->get_task_size() > conf_busy_warn_count_;
 }
 
 SERVER_FRAME_API void task_manager::reset_private_data(task_private_data_type &priv_data) {
@@ -851,7 +855,7 @@ task_manager::make_resume_generator(uintptr_t message_type, const dispatcher_awa
   std::chrono::system_clock::duration timeout = await_options.timeout;
   if (timeout <= std::chrono::system_clock::duration::zero()) {
     timeout = std::chrono::duration_cast<std::chrono::system_clock::duration>(
-        std::chrono::seconds {logic_config::me()->get_cfg_task().csmsg().timeout().seconds()} +
+        std::chrono::seconds{logic_config::me()->get_cfg_task().csmsg().timeout().seconds()} +
         std::chrono::nanoseconds{logic_config::me()->get_cfg_task().csmsg().timeout().nanos()});
   }
 
@@ -1010,4 +1014,3 @@ int task_manager::mock_create_task_check(gsl::string_view demangled_task_type_na
   return 0;
 }
 #endif
-

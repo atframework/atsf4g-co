@@ -49,6 +49,20 @@ static uint64_t make_area_order_hash_key(int32_t area_code,
   // 保留订单类型在原有哈希输入中的符号扩展。
   return (static_cast<uint64_t>(area_code) << 32U) | static_cast<uint64_t>(static_cast<int32_t>(order_type));
 }
+
+static XXH64_hash_t hash_custom_index_rules(XXH64_hash_t result,
+                                            const atfw::trade::DTradeOrderTicketSearchRule &rule) noexcept {
+  for (const auto &custom_index : rule.custom_index_type()) {
+    int32_t type_id = custom_index.type_id();
+    result = XXH64(&type_id, sizeof(type_id), result);
+    if (custom_index.type_value_size() > 0) {
+      size_t unit_size = sizeof(*custom_index.type_value().data());
+      size_t unit_count = static_cast<size_t>(custom_index.type_value_size());
+      result = XXH64(custom_index.type_value().data(), unit_size * unit_count, result);
+    }
+  }
+  return result;
+}
 }  // namespace
 
 TRADE_SDK_COMMON_API size_t product_key_hash_type::operator()(int32_t area_code, int32_t trade_product_id,
@@ -275,6 +289,16 @@ TRADE_SDK_COMMON_API void normalize(atfw::trade::DTradeOrderTicketSearchRule &ru
     rule.set_max_price(rule.min_price());
   }
 
+  // 稀有度标准化, 0 表示不限制
+  if (rule.min_rarity() < 0) {
+    rule.set_min_rarity(0);
+  }
+  if (rule.max_rarity() < 0) {
+    rule.set_max_rarity(0);
+  } else if (rule.max_rarity() > 0 && rule.max_rarity() < rule.min_rarity()) {
+    rule.set_max_rarity(rule.min_rarity());
+  }
+
   // 搜索Tag标准化
   if (rule.item_tag_size() > 0) {
     auto &tags = *rule.mutable_item_tag();
@@ -330,6 +354,32 @@ TRADE_SDK_COMMON_API void normalize(atfw::trade::DTradeOrderTicketSearchRule &ru
               });
   }
 
+  // 自定义索引标准化
+  if (rule.custom_index_type_size() > 0) {
+    auto &custom_indexes = *rule.mutable_custom_index_type();
+    for (auto &custom_index : custom_indexes) {
+      std::sort(custom_index.mutable_type_value()->begin(), custom_index.mutable_type_value()->end());
+    }
+
+    std::sort(custom_indexes.begin(), custom_indexes.end(),
+              [](const atfw::trade::DTradeIndexCustomTypeKey &l, const atfw::trade::DTradeIndexCustomTypeKey &r) {
+                if (l.type_id() != r.type_id()) {
+                  return l.type_id() < r.type_id();
+                }
+                if (l.type_value_size() != r.type_value_size()) {
+                  return l.type_value_size() < r.type_value_size();
+                }
+
+                for (int i = 0; i < l.type_value_size(); ++i) {
+                  if (l.type_value(i) != r.type_value(i)) {
+                    return l.type_value(i) < r.type_value(i);
+                  }
+                }
+
+                return false;
+              });
+  }
+
   // 搜索Attribute 标准化
   if (rule.item_attribute_size() > 0) {
     auto &attributes = *rule.mutable_item_attribute();
@@ -337,6 +387,12 @@ TRADE_SDK_COMMON_API void normalize(atfw::trade::DTradeOrderTicketSearchRule &ru
         attributes.begin(), attributes.end(),
         [](const atfw::trade::DTradeOrderTicketSearchAttribute &l,
            const atfw::trade::DTradeOrderTicketSearchAttribute &r) { return l.attribute_type() < r.attribute_type(); });
+  }
+}
+
+TRADE_SDK_COMMON_API void normalize(std::unordered_map<int32_t, std::vector<int64_t>> &custom_index) {
+  for (auto &ci : custom_index) {
+    std::sort(ci.second.begin(), ci.second.end());
   }
 }
 
@@ -405,6 +461,8 @@ TRADE_SDK_COMMON_API product_label_view_key::product_label_view_key(int32_t trad
   rule_->set_minor_index_type(origin.minor_index_type());
   rule_->set_min_price(origin.min_price());
   rule_->set_max_price(origin.max_price());
+  rule_->set_min_rarity(origin.min_rarity());
+  rule_->set_max_rarity(origin.max_rarity());
 
   if (origin.item_tag_size() > 0) {
     protobuf_copy_message(*rule_->mutable_item_tag(), origin.item_tag());
@@ -467,6 +525,17 @@ TRADE_SDK_COMMON_API bool product_label_view_key::check_subview(const product_la
   if (self_rule.trade_market_id() != other_rule.trade_market_id() ||
       (self_rule.major_index_type() != 0 && self_rule.major_index_type() != other_rule.major_index_type()) ||
       (self_rule.minor_index_type() != 0 && self_rule.minor_index_type() != other_rule.minor_index_type())) {
+    return false;
+  }
+
+  if (self_rule.min_rarity() > other_rule.min_rarity() ||
+      (self_rule.max_rarity() > 0 &&
+       (other_rule.max_rarity() <= 0 || other_rule.max_rarity() > self_rule.max_rarity()))) {
+    return false;
+  }
+
+  // 自定义索引只使用精确视图，不在不同自定义规则之间推导父子视图
+  if (self_rule.custom_index_type_size() > 0 || other_rule.custom_index_type_size() > 0) {
     return false;
   }
 
@@ -627,17 +696,19 @@ TRADE_SDK_COMMON_API size_t product_label_view_key::hash_code() const noexcept {
   }
 
   {
-    char hash_buffer[(sizeof(int32_t) * 6) + (sizeof(int64_t) * 3)];
+    char hash_buffer[(sizeof(int32_t) * 8) + (sizeof(int64_t) * 3)];
     copy_buffer_into(hash_buffer, 0, rule_->trade_market_id());
     copy_buffer_into(hash_buffer, sizeof(int32_t), rule_->major_index_type());
     copy_buffer_into(hash_buffer, sizeof(int32_t) * 2, rule_->minor_index_type());
     copy_buffer_into(hash_buffer, sizeof(int32_t) * 3, rule_->min_price());
     copy_buffer_into(hash_buffer, sizeof(int32_t) * 4, rule_->max_price());
     copy_buffer_into(hash_buffer, sizeof(int32_t) * 5, static_cast<int32_t>(rule_->price_mode()));
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 6, static_cast<int64_t>(rule_->bound_exclude().price()));
-    copy_buffer_into(hash_buffer, (sizeof(int32_t) * 6) + sizeof(int64_t),
+    copy_buffer_into(hash_buffer, sizeof(int32_t) * 6, static_cast<int32_t>(rule_->min_rarity()));
+    copy_buffer_into(hash_buffer, sizeof(int32_t) * 7, static_cast<int32_t>(rule_->max_rarity()));
+    copy_buffer_into(hash_buffer, sizeof(int32_t) * 8, static_cast<int64_t>(rule_->bound_exclude().price()));
+    copy_buffer_into(hash_buffer, (sizeof(int32_t) * 8) + sizeof(int64_t),
                      static_cast<int64_t>(rule_->bound_exclude().recommend_score()));
-    copy_buffer_into(hash_buffer, (sizeof(int32_t) * 6) + (sizeof(int64_t) * 2),
+    copy_buffer_into(hash_buffer, (sizeof(int32_t) * 8) + (sizeof(int64_t) * 2),
                      rule_->bound_exclude().trade_order_ticket_id());
 
     result = XXH64(hash_buffer, sizeof(hash_buffer), result);
@@ -718,6 +789,7 @@ TRADE_SDK_COMMON_API size_t product_label_view_key::hash_code() const noexcept {
     result = XXH64(hash_buffer, sizeof(hash_buffer), result);
   }
 
+  result = hash_custom_index_rules(result, *rule_);
   const_cast<product_label_view_key *>(this)->hash_code_ = static_cast<size_t>(result);
   return hash_code_;
 }
@@ -733,16 +805,18 @@ TRADE_SDK_COMMON_API size_t product_label_view_key::hash_code_ignore_bound_value
   }
 
   {
-    char hash_buffer[(sizeof(int32_t) * 6) + (sizeof(int64_t) * 3)];
+    char hash_buffer[(sizeof(int32_t) * 8) + (sizeof(int64_t) * 3)];
     copy_buffer_into(hash_buffer, 0, rule_->trade_market_id());
     copy_buffer_into(hash_buffer, sizeof(int32_t), rule_->major_index_type());
     copy_buffer_into(hash_buffer, sizeof(int32_t) * 2, rule_->minor_index_type());
     copy_buffer_into(hash_buffer, sizeof(int32_t) * 3, rule_->min_price());
     copy_buffer_into(hash_buffer, sizeof(int32_t) * 4, rule_->max_price());
     copy_buffer_into(hash_buffer, sizeof(int32_t) * 5, static_cast<int32_t>(rule_->price_mode()));
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 6, 0);
-    copy_buffer_into(hash_buffer, (sizeof(int32_t) * 6) + sizeof(int64_t), 0);
-    copy_buffer_into(hash_buffer, (sizeof(int32_t) * 6) + (sizeof(int64_t) * 2), 0);
+    copy_buffer_into(hash_buffer, sizeof(int32_t) * 6, static_cast<int32_t>(rule_->min_rarity()));
+    copy_buffer_into(hash_buffer, sizeof(int32_t) * 7, static_cast<int32_t>(rule_->max_rarity()));
+    copy_buffer_into(hash_buffer, sizeof(int32_t) * 8, 0);
+    copy_buffer_into(hash_buffer, (sizeof(int32_t) * 8) + sizeof(int64_t), 0);
+    copy_buffer_into(hash_buffer, (sizeof(int32_t) * 8) + (sizeof(int64_t) * 2), 0);
 
     result = XXH64(hash_buffer, sizeof(hash_buffer), result);
   }
@@ -822,6 +896,7 @@ TRADE_SDK_COMMON_API size_t product_label_view_key::hash_code_ignore_bound_value
     result = XXH64(hash_buffer, sizeof(hash_buffer), result);
   }
 
+  result = hash_custom_index_rules(result, *rule_);
   const_cast<product_label_view_key *>(this)->hash_code_ignore_bound_value_ = static_cast<size_t>(result);
   return hash_code_ignore_bound_value_;
 }
@@ -881,6 +956,11 @@ TRADE_SDK_COMMON_API bool product_label_view_key::match(
   }
 
   if (rule.minor_index_type() != 0 && rule.minor_index_type() != label.minor_index_type()) {
+    return false;
+  }
+
+  if ((rule.min_rarity() > 0 && label.rarity() < rule.min_rarity()) ||
+      (rule.max_rarity() > 0 && label.rarity() > rule.max_rarity())) {
     return false;
   }
 
@@ -983,6 +1063,40 @@ TRADE_SDK_COMMON_API bool product_label_view_key::match(
   return true;
 }
 
+TRADE_SDK_COMMON_API bool product_label_view_key::match(
+    const atfw::trade::DTradeOrderTicketLabel &label,
+    const std::unordered_map<int32_t, std::vector<int64_t>> &custom_indexes) const noexcept {
+  if (!match(label)) {
+    return false;
+  }
+
+  const auto &rule = get_search_rule();
+  for (const auto &custom_rule : rule.custom_index_type()) {
+    auto iter_type = custom_indexes.find(custom_rule.type_id());
+    if (iter_type == custom_indexes.end() || iter_type->second.empty()) {
+      return false;
+    }
+    if (custom_rule.type_value().empty()) {
+      continue;
+    }
+
+    bool has_matched = false;
+    for (int64_t type_value : custom_rule.type_value()) {
+      // 标准化后自定义索引的值是有序的,直接二分查找。
+      auto iter_value = std::lower_bound(iter_type->second.begin(), iter_type->second.end(), type_value);
+      if (iter_value != iter_type->second.end() && *iter_value == type_value) {
+        has_matched = true;
+        break;
+      }
+    }
+    if (!has_matched) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 TRADE_SDK_COMMON_API bool product_label_view_key::operator==(const product_label_view_key &other) const noexcept {
   return equal(*this, other);
 }
@@ -1021,6 +1135,10 @@ TRADE_SDK_COMMON_API bool product_label_view_key::equal(const atfw::trade::DTrad
   }
 
   if (l.minor_index_type() != r.minor_index_type()) {
+    return false;
+  }
+
+  if (l.min_rarity() != r.min_rarity() || l.max_rarity() != r.max_rarity()) {
     return false;
   }
 
@@ -1067,6 +1185,10 @@ TRADE_SDK_COMMON_API bool product_label_view_key::equal(const atfw::trade::DTrad
   }
 
   if (l.item_attribute_size() != r.item_attribute_size()) {
+    return false;
+  }
+
+  if (l.custom_index_type_size() != r.custom_index_type_size()) {
     return false;
   }
 
@@ -1125,6 +1247,20 @@ TRADE_SDK_COMMON_API bool product_label_view_key::equal(const atfw::trade::DTrad
     }
   }
 
+  for (int i = 0; i < l.custom_index_type_size(); ++i) {
+    const auto &lcustom = l.custom_index_type(i);
+    const auto &rcustom = r.custom_index_type(i);
+    if (lcustom.type_id() != rcustom.type_id() || lcustom.type_value_size() != rcustom.type_value_size()) {
+      return false;
+    }
+
+    for (int j = 0; j < lcustom.type_value_size(); ++j) {
+      if (lcustom.type_value(j) != rcustom.type_value(j)) {
+        return false;
+      }
+    }
+  }
+
   return true;
 }
 
@@ -1135,6 +1271,10 @@ TRADE_SDK_COMMON_API bool product_label_view_key::equal(const atfw::trade::DTrad
   }
 
   if (l.minor_index_type() != r.minor_index_type()) {
+    return false;
+  }
+
+  if (l.rarity() != r.rarity()) {
     return false;
   }
 

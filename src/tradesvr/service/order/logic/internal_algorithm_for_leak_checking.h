@@ -25,43 +25,33 @@ class internal_algorithm_for_leak_checking {
   using order_ticket_price_map_type = global_order_manager::order_ticket_price_map_type;
   using order_ticket_recommend_score_map_type = global_order_manager::order_ticket_recommend_score_map_type;
   using price_key = atfw::trade_api::trade_order_ticket_price_index_key;
-  using sp_key = atfw::trade_api::trade_order_ticket_recommend_score_index_key;
+  using recommend_score_key = atfw::trade_api::trade_order_ticket_recommend_score_index_key;
   using slot_data_group_type = global_order_manager::slot_data_group_type;
   using slot_data_set_type = global_order_manager::slot_data_set_type;
   using global_market_price_index_data_type = global_order_manager::global_market_price_index_data_type;
   using global_market_index_data_type = global_order_manager::global_market_index_data_type;
   using order_ticket_label_one_type_price_map_type = global_order_manager::order_ticket_label_one_type_price_map_type;
   using order_ticket_label_two_types_price_map_type = global_order_manager::order_ticket_label_two_types_price_map_type;
-  using order_ticket_label_three_types_price_map_type =
-      global_order_manager::order_ticket_label_three_types_price_map_type;
   using order_ticket_label_one_type_recommend_score_map_type =
       global_order_manager::order_ticket_label_one_type_recommend_score_map_type;
   using order_ticket_label_two_types_recommend_score_map_type =
       global_order_manager::order_ticket_label_two_types_recommend_score_map_type;
-  using order_ticket_label_three_types_recommend_score_map_type =
-      global_order_manager::order_ticket_label_three_types_recommend_score_map_type;
 
   struct dimision_info {
     int32_t area_code = 0;
     int32_t order_type = 0;
     int32_t market_id = 0;
     int32_t product_id = 0;
-    int32_t major_val = 0;
-    int32_t minor_val = 0;
-    int32_t rarity = 0;
-    int32_t wearing_type = 0;
+    int64_t major_val = 0;
+    int64_t minor_val = 0;
+    int64_t rarity = 0;
+    int32_t custom_index_type = 0;
+    int64_t custom_index_value = 0;
     time_t publish_time = 0;
-    int32_t gear_sub_type = 0;
-    int32_t affix_gear = 0;
-    int32_t career = 0;
     atfw::trade::EnTradePriceMode price_mode;
     uint32_t max_check_count = 0;
     std::string index_name = "";
     dimision_info() {}
-    std::string get_oss_info() {
-      // TODO(supercwang) 补全泄漏的oss信息
-      return "";
-    }
   };
 
   internal_algorithm_for_leak_checking();
@@ -84,12 +74,11 @@ class internal_algorithm_for_leak_checking {
 
   // 商城维度推荐泄漏检查
   // 新增推荐也在这个里面添加代码
-  static bool market_sp_index_leak_checking_by_base_internal(rpc::context& ctx,
-                                                             global_market_index_data_type& market_index_data,
-                                                             order_ticket_id_map_type& base_id_index,
-                                                             dimision_info& info);
+  static bool market_recommend_score_index_leak_checking_by_base_internal(
+      rpc::context& ctx, global_market_index_data_type& market_index_data, order_ticket_id_map_type& base_id_index,
+      dimision_info& info);
 
-  // 缓存分为三种，分为id_index和price_index和sp_index
+  // 缓存分为三种，分为id_index和price_index和recommend_score_index
   // 用缓存的地址作为key，存储对应分帧的检查位置，每一轮检查完成，都会清空leak_cheking的对应信息
   static size_t& get_id_index_last_key(order_ticket_id_map_type& id_index);
   // 最上层id_index，需要和slot内数据进行比对

@@ -27,18 +27,17 @@
 
 #include <utility/protobuf_mini_dumper.h>
 #include <utility/random_engine.h>
-#include <utility/tls_buffers.h>
 
 #include <config/logic_config.h>
 
-// #include <rpc/db/async_jobs.h>
-#include <rpc/db/uuid.h>
-// #include <rpc/lobby/lobbysvrservice.atfw.gen.h>
 #include <rpc/db/local_db_interface.atfw.gen.h>
+#include <rpc/db/uuid.h>
+#include <rpc/lobby/lobbysvrservice.atfw.gen.h>
 #include <rpc/rpc_async_invoke.h>
 #include <rpc/rpc_common_types.h>
 #include <rpc/rpc_utils.h>
 #include <rpc/trade_order/tradeorderservice.atfw.gen.h>
+#include "rpc/async_jobs/async_jobs.h"
 
 #include <config/excel/config_easy_api.h>
 #include <config/excel/config_set_ExcelTradeCommodity.h>
@@ -53,6 +52,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -154,8 +154,8 @@ void order_ticket::manager_accessor::set_stored_global_recommend_view_index_key(
 }
 
 void order_ticket::manager_accessor::set_stored_global_recommend_score_index(
-    order_ticket& obj, atfw::trade_api::trade_order_ticket_recommend_score_index_key sp_index) {
-  obj.stored_global_recommend_score_index_ = sp_index;
+    order_ticket& obj, atfw::trade_api::trade_order_ticket_recommend_score_index_key recommend_score_index) {
+  obj.stored_global_recommend_score_index_ = recommend_score_index;
 }
 
 void order_ticket::manager_accessor::set_stored_global_recommend_rarity_index(order_ticket& obj, int32_t rarity_index) {
@@ -192,9 +192,9 @@ order_ticket::order_ticket(order_ticket_ctor_helper_type&, const atfw::trade::tr
       stored_slot_fixed_price_index_{get_invalid_price_index()},
       stored_global_current_price_index_{get_invalid_price_index()},
       stored_global_fixed_price_index_{get_invalid_price_index()},
-      stored_global_recommend_view_index_key_{get_invalid_sp_index()},
-      current_global_recommend_score_index_{get_invalid_sp_index()},
-      stored_global_recommend_score_index_{get_invalid_sp_index()},
+      stored_global_recommend_view_index_key_{get_invalid_recommend_score_index()},
+      current_global_recommend_score_index_{get_invalid_recommend_score_index()},
+      stored_global_recommend_score_index_{get_invalid_recommend_score_index()},
       stored_global_recommend_rarity_index_{-1},
       stored_global_recommend_new_index_{},
       delay_delay_ticket_state_{atfw::trade::EN_TRADE_ORDER_TICKET_STATE_UNKNOWN},
@@ -228,7 +228,8 @@ atfw::trade_api::trade_order_ticket_price_index_key order_ticket::get_invalid_pr
   return atfw::trade_api::trade_order_ticket_price_index_key::get_invalid_instance();
 }
 
-atfw::trade_api::trade_order_ticket_recommend_score_index_key order_ticket::get_invalid_sp_index() noexcept {
+atfw::trade_api::trade_order_ticket_recommend_score_index_key
+order_ticket::get_invalid_recommend_score_index() noexcept {
   return atfw::trade_api::trade_order_ticket_recommend_score_index_key::get_invalid_instance();
 }
 
@@ -253,9 +254,9 @@ order_ticket::order_ticket(order_ticket_ctor_helper_type&, atfw::trade::DTradeOr
       stored_slot_fixed_price_index_{get_invalid_price_index()},
       stored_global_current_price_index_{get_invalid_price_index()},
       stored_global_fixed_price_index_{get_invalid_price_index()},
-      stored_global_recommend_view_index_key_{get_invalid_sp_index()},
-      current_global_recommend_score_index_{get_invalid_sp_index()},
-      stored_global_recommend_score_index_{get_invalid_sp_index()},
+      stored_global_recommend_view_index_key_{get_invalid_recommend_score_index()},
+      current_global_recommend_score_index_{get_invalid_recommend_score_index()},
+      stored_global_recommend_score_index_{get_invalid_recommend_score_index()},
       stored_global_recommend_rarity_index_{-1},
       stored_global_recommend_new_index_{},
       delay_delay_ticket_state_{atfw::trade::EN_TRADE_ORDER_TICKET_STATE_UNKNOWN},
@@ -495,9 +496,6 @@ int32_t order_ticket::load(rpc::context& ctx,
         meta_.set_trade_order_ticket_id(order_ticket_id);
       }
     }
-
-    // 更新推荐系数
-    update_recommend_score_index(ctx);
   }
 
   protobuf_copy_message(item_, immutable_db_data.order_ticket_data_immutable().item_data());
@@ -540,11 +538,13 @@ int32_t order_ticket::load(rpc::context& ctx,
 
   protobuf_copy_message(label_, immutable_db_data.order_ticket_data_immutable().label());
   atfw::trade_api::normalize(label_);
+  atfw::trade_api::normalize(label_custom_index_);
 
   meta_.set_label_cache_rarity(label_.rarity());
   meta_.set_recommend_score(label_.recommend_score());
+  update_recommend_score_index(ctx);
 
-  // 装备部位一旦设置，不允许变更。这样可以减少索引检查开销
+  // 自定义索引一旦设置，不允许变更。这样可以减少索引检查开销
   if (label_custom_index_.empty() && immutable_db_data.order_ticket_data_immutable().custom_index_type_size() > 0) {
     label_custom_index_.reserve(
         static_cast<size_t>(immutable_db_data.order_ticket_data_immutable().custom_index_type_size()));
@@ -608,7 +608,7 @@ int32_t order_ticket::load(rpc::context& ctx,
   db_dirty_sequence_current_ = mutable_db_data.order_ticket_data_mutable().data_version();
   db_dirty_sequence_saved_ = db_dirty_sequence_current_;
   db_save_interval_dirty_ = false;
-  db_save_next_inverval_time_ = atfw::util::time::time_utility::get_now();
+  db_save_next_inverval_time_ = std::chrono::system_clock::to_time_t(ctx.logical_now());
 
   FCTXLOGDEBUG(ctx, "slot {}:{} order id {} load. event_id_alloc_ {}", get_area_code(), get_slot_id(),
                get_order_ticket_id(), event_id_alloc_);
@@ -714,6 +714,17 @@ int32_t order_ticket::dump_mutable(rpc::context& ctx, atfw::trade::DTradeOrderTi
 int32_t order_ticket::dump_immutable(atfw::trade::DTradeOrderTicketDetailImmutable& immutable_detail) {
   protobuf_copy_message(*immutable_detail.mutable_item_data(), item_);
   protobuf_copy_message(*immutable_detail.mutable_label(), label_);
+  immutable_detail.mutable_custom_index_type()->Reserve(static_cast<int>(label_custom_index_.size()));
+  for (const auto& custom_index : label_custom_index_) {
+    auto* output = immutable_detail.add_custom_index_type();
+    if (nullptr == output) {
+      continue;
+    }
+    output->set_type_id(custom_index.first);
+    for (int64_t value : custom_index.second) {
+      output->add_type_value(value);
+    }
+  }
   protobuf_copy_message(*immutable_detail.mutable_publisher(), publisher_);
   return PROJECT_NAMESPACE_ID::err::EN_SUCCESS;
 }
@@ -722,6 +733,17 @@ int32_t order_ticket::dump_snapshot(rpc::context& ctx, atfw::trade::DTradeOrderT
   // immutable
   protobuf_copy_message(*detail.mutable_item_data(), item_);
   protobuf_copy_message(*detail.mutable_label(), label_);
+  detail.mutable_custom_index_type()->Reserve(static_cast<int>(label_custom_index_.size()));
+  for (const auto& custom_index : label_custom_index_) {
+    auto* output = detail.add_custom_index_type();
+    if (nullptr == output) {
+      continue;
+    }
+    output->set_type_id(custom_index.first);
+    for (int64_t value : custom_index.second) {
+      output->add_type_value(value);
+    }
+  }
   protobuf_copy_message(*detail.mutable_publisher(), publisher_);
 
   // mutable
@@ -792,7 +814,7 @@ int32_t order_ticket::dump(rpc::context& ctx,
 
   mutable_db_data.mutable_event_logs()->Reserve(
       static_cast<int>(wal_publisher_->get_log_manager().get_all_logs().size()));
-  for (auto& log : wal_publisher_->get_log_manager().get_all_logs()) {
+  for (const auto& log : wal_publisher_->get_log_manager().get_all_logs()) {
     if (log) {
       protobuf_copy_message(*mutable_db_data.add_event_logs(), *log);
     }
@@ -835,18 +857,14 @@ int32_t order_ticket::dump(rpc::context& ctx,
         continue;
       }
 
-      auto dump_subscriber = mutable_db_data.add_subscriber();
+      auto* dump_subscriber = mutable_db_data.add_subscriber();
       if (nullptr == dump_subscriber) {
         continue;
       }
-      auto last_heartbeat = (*subscriber_range.first).second->get_last_heartbeat_time_point().time_since_epoch();
-
       protobuf_copy_message(*dump_subscriber->mutable_user_key(), (*subscriber_range.first).first);
       dump_subscriber->set_server_instance_id(server_instance_id);
-      dump_subscriber->mutable_last_heartbeat_time_point()->set_seconds(
-          static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(last_heartbeat).count()));
-      dump_subscriber->mutable_last_heartbeat_time_point()->set_nanos(static_cast<int32_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(last_heartbeat).count() % 1000000000));
+      *dump_subscriber->mutable_last_heartbeat_time_point() =
+          protobuf_from_system_clock((*subscriber_range.first).second->get_last_heartbeat_time_point());
     }
   }
 
@@ -886,13 +904,13 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
           });
 
           FCTXLOGDEBUG(child_ctx, "{} start dump to DB", *self);
-          rpc::shared_message<tgf_trade_storage::order_detail> db_table{child_ctx};
-          int32_t db_record_version = self->db_record_version_;
+          rpc::shared_message<PROJECT_NAMESPACE_ID::table_trade_order_ticket_detail> db_table{child_ctx};
+          uint64_t db_record_version = self->db_record_version_;
           db_table->set_area_code(self->get_area_code());
           db_table->set_trade_order_tick_id(self->get_order_ticket_id());
 
           // replace时使用 order_detail_unstable_blob_data
-          self->dump_mutable(child_ctx, *db_table->mutable_order_detail_unstable_blob_data());
+          self->dump_mutable(child_ctx, *db_table->mutable_order_detail_unstable());
 
           int32_t order_ticket_db_overflow_retry_times =
               tradesvr_order_get_service_cfg().order_ticket_db_overflow_retry_times();
@@ -910,7 +928,7 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
             }
           }
 
-          int32_t before_record_version = db_record_version;
+          uint64_t before_record_version = db_record_version;
           int64_t db_dirty_sequence = self->db_dirty_sequence_current_;
 
           if (self->db_save_previous_failed_) {
@@ -921,7 +939,8 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
           self->db_save_interval_dirty_ = false;
           int32_t res = PROJECT_NAMESPACE_ID::err::EN_SUCCESS;
           if (!skip_save_overflow) {
-            res = RPC_AWAIT_CODE_RESULT(tgf_trade_storage::replace_mutable(child_ctx, *db_table, db_record_version));
+            res = RPC_AWAIT_CODE_RESULT(
+                rpc::db::table_trade_order_ticket_detail::replace(child_ctx, db_table, db_record_version));
           }
           if (res < 0) {
             self->db_save_previous_failed_ = true;
@@ -938,13 +957,13 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
               global_order_manager::me()->add_io_event_busy();
               self->is_last_save_timeout_ = true;
             } else if (db_table_byte_size_long > 60000) {
-              // TODO(owentou): 调试日志：订单数据过大
-              rpc::shared_message<tgf_trade_storage::order_detail> debug_db_table{child_ctx};
+              // TODO(owent): 调试日志：订单数据过大
+              rpc::shared_message<PROJECT_NAMESPACE_ID::table_trade_order_ticket_detail> debug_db_table{child_ctx};
               debug_db_table->set_area_code(self->get_area_code());
               debug_db_table->set_trade_order_tick_id(self->get_order_ticket_id());
 
               // replace时使用 order_detail_unstable_blob_data
-              self->dump_mutable(child_ctx, *debug_db_table->mutable_order_detail_unstable_blob_data());
+              self->dump_mutable(child_ctx, *debug_db_table->mutable_order_detail_unstable());
               FWLOGWARNING("{} DB blob too large:\n{}", *self, debug_db_table->DebugString());
             }
 
@@ -959,19 +978,21 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
               FCTXLOGERROR(child_ctx, "{} old version, except: {}", *self, before_record_version);
               if (self->data_state_ == object_state::kWritable || self->data_state_ == object_state::kReadable) {
                 if (self->is_last_save_timeout_) {
-                  rpc::shared_message<tgf_trade_storage::order_detail> tmp_db_table{child_ctx};
+                  rpc::shared_message<PROJECT_NAMESPACE_ID::table_trade_order_ticket_detail> tmp_db_table{child_ctx};
                   db_record_version = 0;
-                  rpc::result_code_type::value_type tmp_res = RPC_AWAIT_CODE_RESULT(
-                      tgf_trade_storage::get(child_ctx, {self->get_area_code(), self->get_order_ticket_id()},
-                                             tmp_db_table, &db_record_version));
+                  rpc::result_code_type::value_type tmp_res =
+                      RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::get_all(
+                          child_ctx, logic_config::me()->get_deployment_environment_name(), self->get_area_code(),
+                          self->get_order_ticket_id(), *tmp_db_table, db_record_version));
                   if (tmp_res == 0) {
-                    if (tmp_db_table->order_detail_unstable_blob_data().last_process_order_server_id() ==
+                    if (tmp_db_table->order_detail_unstable().last_process_order_server_id() ==
                         logic_config::me()->get_local_server_id()) {
                       //
                       // 因为前一次的save超时，tcaplus版本其实已经更新，这里用的新的版本号立即保存一次
-                      self->dump_mutable(child_ctx, *tmp_db_table->mutable_order_detail_unstable_blob_data());
-                      res = RPC_AWAIT_CODE_RESULT(
-                          tgf_trade_storage::replace_mutable(child_ctx, *tmp_db_table, db_record_version));
+                      self->dump_mutable(child_ctx, *tmp_db_table->mutable_order_detail_unstable());
+                      res = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::partly_save_mutable_data(
+                          child_ctx, logic_config::me()->get_deployment_environment_name(), self->get_area_code(),
+                          self->get_order_ticket_id(), tmp_db_table, db_record_version));
                       if (res != 0) {
                         // 保存失败，这里强制覆盖本地的版本号，等待下一次save，不做其他的处理
                         self->db_record_version_ = db_record_version;
@@ -994,7 +1015,7 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
 
                       need_reset_timer = true;
                       FCTXLOGINFO(child_ctx, "{} TABLE_TRADE_ORDER_TICKET_DETAIL server change {} != {}", *self,
-                                  tmp_db_table->order_detail_unstable_blob_data().last_process_order_server_id(),
+                                  tmp_db_table->order_detail_unstable().last_process_order_server_id(),
                                   logic_config::me()->get_local_server_id());
                     }
                   } else {
@@ -1039,14 +1060,14 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
               // old version错误已纠正，继续后面的逻辑
               // 如果订单已结束，刷新TTL
               if (self->is_final_finished()) {
-                int64_t ttl_ms = excel::get_const_config().trade_order_detail_ttl_hour() *
-                                 atfw::util::time::time_utility::HOUR_SECONDS * 1000;
-                if (ttl_ms <= 0) {
-                  ttl_ms = atfw::util::time::time_utility::DAY_SECONDS * 7000;
+                auto ttl = protobuf_to_system_clock(excel::get_const_config().trade_order_detail_ttl());
+                if (ttl < std::chrono::seconds(1)) {
+                  ttl = std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::hours(7 * 24));
                 }
-                RPC_AWAIT_IGNORE_RESULT(tgf_trade_storage::set_ttl(child_ctx,
-                                                                   {self->get_area_code(), self->get_order_ticket_id()},
-                                                                   static_cast<uint64_t>(ttl_ms), false));
+                RPC_AWAIT_IGNORE_RESULT(rpc::db::table_trade_order_ticket_detail::set_ttl(
+                    child_ctx, logic_config::me()->get_deployment_environment_name(), self->get_area_code(),
+                    self->get_order_ticket_id(),
+                    static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(ttl).count())));
               }
             }
           }
@@ -1073,7 +1094,7 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
 
           if (self->db_dirty_sequence_saved_ != self->db_dirty_sequence_current_ && !self->db_save_interval_dirty_) {
             self->db_save_interval_dirty_ = true;
-            self->db_save_next_inverval_time_ = atfw::util::time::time_utility::get_now();
+            self->db_save_next_inverval_time_ = std::chrono::system_clock::to_time_t(child_ctx.logical_now());
 
             // 如果上次保存之后又有新的变化，再次设置保存定时器
             global_order_manager::me()->force_trigger_order_ticket_timer(child_ctx, self);
@@ -1089,13 +1110,14 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
           self->notify_async_job_snapshot_.erase(iter);
           ++send_snapshot_count;
 
-          rpc::shared_message<PROJECT_NAMESPACE_ID::table_user_async_jobs_blob_data> job_data{child_ctx};
+          rpc::shared_message<PROJECT_NAMESPACE_ID::user_async_jobs_blob_data> job_data{child_ctx};
           protobuf_copy_message(*job_data->mutable_trade_order()->mutable_data()->mutable_ticket_key(),
                                 self->get_ticket_key());
           job_data->mutable_trade_order()->mutable_data()->set_ticket_martet_id(self->get_trade_market_id());
           self->dump_snapshot(child_ctx, *job_data->mutable_trade_order()->mutable_data()->mutable_snapshot());
-          RPC_AWAIT_IGNORE_RESULT(rpc::db::async_jobs::add_jobs(child_ctx, PROJECT_NAMESPACE_ID::EN_PAJT_TRADE,
-                                                                player_user_id, player_zone_id, *job_data, false));
+          RPC_AWAIT_IGNORE_RESULT(rpc::async_jobs::add_jobs(child_ctx, PROJECT_NAMESPACE_ID::EN_PAJT_NORMAL,
+                                                            player_user_id, player_zone_id, job_data,
+                                                            rpc::async_jobs::action_options{false}));
         }
 
         if (send_snapshot_count > 0 && !global_order_manager::is_instance_destroyed()) {
@@ -1380,7 +1402,7 @@ atfw::trade_api::trade_order_ticket_price_index_key order_ticket::get_fixed_pric
 
 atfw::trade_api::trade_order_ticket_recommend_score_index_key order_ticket::get_recommend_score_index() const noexcept {
   if (is_finished()) {
-    return get_invalid_sp_index();
+    return get_invalid_recommend_score_index();
   }
 
   if (is_pending()) {
@@ -1399,51 +1421,38 @@ void order_ticket::update_recommend_score_index(rpc::context& ctx) {
     return;
   }
 
-  auto& key = get_product_key();
-  auto sp_info = global_order_manager::me()->get_current_product_sp_info_by_product_key(key);
-  if (!sp_info) {
-    FCTXLOGERROR(ctx, "get_current_product_sp_info_by_product_key failed by product_key:{}:{}:{}", key.area_code(),
-                 key.trade_market_id(), key.trade_product_id());
+  const auto& key = get_product_key();
+  auto standard_price_info = global_order_manager::me()->get_current_product_standard_price_info_by_product_key(key);
+  if (!standard_price_info) {
+    FCTXLOGERROR(ctx, "get_current_product_standard_price_info_by_product_key failed by product_key:{}:{}:{}",
+                 key.area_code(), key.trade_market_id(), key.trade_product_id());
     return;
   }
 
-  if (label_equipment_rating_ > 0) {
+  if (label_.recommend_score() > 0) {
     int64_t use_price = get_fixed_price();
-    auto current_recommend_score_index_price_mode = atfw::trade::EnTradePriceMode::EN_TRADE_PRICE_MODE_FIXED;
+    auto price_mode = atfw::trade::EnTradePriceMode::EN_TRADE_PRICE_MODE_FIXED;
     if (use_price <= 0) {
       use_price = get_current_price();
-      current_recommend_score_index_price_mode = atfw::trade::EnTradePriceMode::EN_TRADE_PRICE_MODE_CURRENT;
+      price_mode = atfw::trade::EnTradePriceMode::EN_TRADE_PRICE_MODE_CURRENT;
     }
     current_global_recommend_score_index_ = atfw::trade_api::trade_order_ticket_recommend_score_index_key{
-        label_equipment_rating_, use_price, get_order_ticket_id(), get_label_rarity(),
-        current_recommend_score_index_price_mode};
-  } else {
-    // 临时兼容老逻辑
-    constexpr const int64_t ratio = 1000000;
-
-    // 按照现在的需求，推荐分为装备强度价值评分，不会超过 int32
-    atfw::trade_api::trade_order_ticket_price_index_key price_index = get_current_price_index();
-    if (!price_index.is_valid()) {
-      current_global_recommend_score_index_ = atfw::trade_api::trade_order_ticket_recommend_score_index_key{
-          0, 0, get_order_ticket_id(), get_label_rarity(), price_index.price_type};
-      return;
-    }
-
-    int64_t sp = sp_info->total_sp_info().standard_price();
-    if (sp <= 0) {
-      sp = 1000;
-    }
-    current_global_recommend_score_index_ = {price_index.price * ratio / sp, price_index.price, get_order_ticket_id(),
-                                             get_label_rarity(), price_index.price_type};
+        label_.recommend_score(), use_price, get_order_ticket_id(), get_label_rarity(), price_mode};
   }
 }
 
-std::pair<int64_t, int32_t> order_ticket::get_onsale_price() const noexcept {
+std::pair<int64_t, int64_t> order_ticket::get_onsale_price() const noexcept {
   switch (meta_.type_case()) {
-    case atfw::trade::DTradeOrderTicketMeta::kSalesOrder:
-      return {meta_.sales_order().unit_price() * meta_.sales_order().unit_count(),
-              meta_.sales_order().left_item_count()};
-      break;
+    case atfw::trade::DTradeOrderTicketMeta::kSalesOrder: {
+      const auto& order = meta_.sales_order();
+      if (order.unit_price() <= 0 || order.unit_count() <= 0) {
+        return {0, 0};
+      }
+      const int64_t limit = std::numeric_limits<int64_t>::max();
+      const int64_t price =
+          order.unit_price() > limit / order.unit_count() ? limit : order.unit_price() * order.unit_count();
+      return {price, order.left_item_count()};
+    }
     default:
       break;
   }
@@ -1475,7 +1484,7 @@ order_ticket::global_price_index_mode order_ticket::get_global_price_index_mode(
   return global_price_index_mode::kAll;
 }
 
-bool order_ticket::is_global_recommand_index_available() const noexcept {
+bool order_ticket::is_global_recommend_index_available() const noexcept {
   return !is_sales_order() && !is_purchase_order();
 }
 
@@ -1500,7 +1509,7 @@ bool order_ticket::create_confirm(rpc::context& ctx, uint64_t operator_server_id
       wal_publisher_->get_log_manager().set_last_removed_key(1);
     }
 
-    write_oss_publish_order(ctx);
+    // TODO(any): OSSLOG
   }
 
   // auto subscribe
@@ -1571,7 +1580,7 @@ int32_t order_ticket::confirm_trading(rpc::context& ctx) {
 
     unchecked_confirmation->set_confirmation_key(auction_confirmation_key_);
     unchecked_confirmation->set_confirmation_type(atfw::trade::EN_TRADE_CONFIRMATION_TYPE_SYSTEM_CONFIRM);
-    unchecked_confirmation->mutable_confirm_timepoint()->set_seconds(atfw::util::time::time_utility::get_now());
+    *unchecked_confirmation->mutable_confirm_timepoint() = protobuf_from_system_clock(ctx.logical_now());
 
     protobuf_copy_message(*unchecked_confirmation->mutable_product_profile(), product_profile_);
 
@@ -1586,12 +1595,13 @@ int32_t order_ticket::confirm_trading(rpc::context& ctx) {
                           meta_.auction_order().bid_order_meta().user_key());
 
     if (market_cfg) {
-      unchecked_confirmation->mutable_purchase_item_data()->mutable_basic()->set_type_id(market_cfg->currency_type());
+      unchecked_confirmation->mutable_purchase_item_data()->mutable_item_basic()->set_type_id(
+          market_cfg->currency_type());
     }
-    unchecked_confirmation->mutable_purchase_item_data()->mutable_basic()->set_count(
+    unchecked_confirmation->mutable_purchase_item_data()->mutable_item_basic()->set_count(
         meta_.auction_order().auction_order_meta().current_price());
 
-    make_unchecked_confirmation(ctx, *unchecked_confirmation, item_.basic().count());
+    make_unchecked_confirmation(ctx, *unchecked_confirmation, item_.item_basic().count());
   }
 
   close_trading(ctx, atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION, true);
@@ -1607,7 +1617,7 @@ bool order_ticket::auto_confirm_trading(rpc::context& ctx) {
     return false;
   }
 
-  int32_t fixed_price = meta_.auction_order().auction_order_meta().fixed_price();
+  int64_t fixed_price = meta_.auction_order().auction_order_meta().fixed_price();
   if (fixed_price > 0 && meta_.auction_order().auction_order_meta().current_price() >= fixed_price) {
     return confirm_trading(ctx) >= 0;
   }
@@ -1632,10 +1642,10 @@ bool order_ticket::lockable(rpc::context& ctx, uint64_t ignore_server_id,
   auto timeout = protobuf_to_system_clock(lock_.lock_timeout());
   if (timeout >= ctx.logical_now()) {
     return false;
-  } else {
-    const_cast<atfw::trade::trade_order_ticket_key*>(&lock_)->Clear();
-    return true;
   }
+
+  const_cast<atfw::trade::trade_order_transaction_data*>(&lock_)->Clear();
+  return true;
 }
 
 bool order_ticket::unlock(rpc::context& ctx, uint64_t expected_server_id,
@@ -1673,7 +1683,7 @@ void order_ticket::mark_snapshot_sync(const PROJECT_NAMESPACE_ID::DUserIDKey& us
   notify_async_job_snapshot_.insert(user_key);
 }
 
-int32_t order_ticket::lock(rpc::context& ctx, const atfw::trade::trade_order_ticket_key& transaction_data) {
+int32_t order_ticket::lock(rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data) {
   if (!is_writeable()) {
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_UNAVAILABLE;
   }
@@ -1757,8 +1767,7 @@ std::pair<time_t, int64_t> order_ticket::get_db_save_interval_dirty_timeout() co
 
   // db定时间隔保存
   time_t timeout =
-      db_save_next_inverval_time_ +
-      tradesvr_order_get_service_cfg().order_ticket_db_save_interval_base().seconds();
+      db_save_next_inverval_time_ + tradesvr_order_get_service_cfg().order_ticket_db_save_interval_base().seconds();
 
   return {timeout, get_order_ticket_id()};
 }
@@ -1780,19 +1789,7 @@ bool order_ticket::is_in_any_stored_index() const noexcept {
     return true;
   }
 
-  if (stored_global_current_price_wearing_part_index_) {
-    return true;
-  }
-
-  if (stored_global_current_price_gear_equip_sub_type_index_) {
-    return true;
-  }
-
-  if (stored_global_current_price_affix_gear_set_index_) {
-    return true;
-  }
-
-  if (stored_global_current_price_career_index_) {
+  if (!stored_global_current_price_custom_index_.empty()) {
     return true;
   }
 
@@ -1800,35 +1797,11 @@ bool order_ticket::is_in_any_stored_index() const noexcept {
     return true;
   }
 
-  if (stored_global_fixed_price_wearing_part_index_) {
+  if (!stored_global_fixed_price_custom_index_.empty()) {
     return true;
   }
 
-  if (stored_global_fixed_price_gear_equip_sub_type_index_) {
-    return true;
-  }
-
-  if (stored_global_fixed_price_affix_gear_set_index_) {
-    return true;
-  }
-
-  if (stored_global_fixed_price_career_index_) {
-    return true;
-  }
-
-  if (stored_global_recommend_wearing_part_index_) {
-    return true;
-  }
-
-  if (stored_global_recommend_gear_equip_sub_type_index_) {
-    return true;
-  }
-
-  if (stored_global_recommend_affix_gear_set_index_) {
-    return true;
-  }
-
-  if (stored_global_recommend_career_index_) {
+  if (!stored_global_recommend_custom_index_.empty()) {
     return true;
   }
 
@@ -1885,7 +1858,7 @@ const order_ticket::recommend_publish_new_info& order_ticket::get_stored_global_
 
 time_t order_ticket::get_current_publish_timepoint() const noexcept {
   time_t timepoint_unit = excel::get_const_config().trade_order_publish_new_unit().seconds();
-  if (timepoint_unit <= 0) {
+  if (timepoint_unit < 1) {
     timepoint_unit = 60;
   }
   return meta_.ticket_publish_timestamp().seconds() / timepoint_unit;
@@ -1894,7 +1867,7 @@ time_t order_ticket::get_current_publish_timepoint() const noexcept {
 order_ticket::recommend_publish_new_info order_ticket::get_current_global_recommend_new_index() const noexcept {
   recommend_publish_new_info ret;
   ret.recommend_score_key = get_recommend_score_index();
-  if (ret.recommend_score_key == order_ticket::get_invalid_sp_index()) {
+  if (ret.recommend_score_key == order_ticket::get_invalid_recommend_score_index()) {
     ret.timepoint = -1;
     ret.rarity = 0;
     return ret;
@@ -1973,7 +1946,7 @@ void order_ticket::process_confirmation_checking(rpc::context& ctx) {
     return;
   }
 
-  time_t now = ctx.logical_now();
+  time_t now = std::chrono::system_clock::to_time_t(ctx.logical_now());
 
   // Copy checking confirmation, the element in unchecked_confirmation_ may be destroyed when iterating.
   std::unordered_map<int64_t, atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_confirmation>>
@@ -1992,10 +1965,8 @@ void order_ticket::process_confirmation_checking(rpc::context& ctx) {
   }
 
   const auto& server_cfg = tradesvr_order_get_service_cfg();
-  int64_t retry_interval_base =
-      server_cfg.order_ticket_confirmation_retry_interval_base().seconds();
-  int64_t retry_interval_random = server_cfg.order_ticket_confirmation_retry_interval_random()
-                                      .seconds();
+  int64_t retry_interval_base = server_cfg.order_ticket_confirmation_retry_interval_base().seconds();
+  int64_t retry_interval_random = server_cfg.order_ticket_confirmation_retry_interval_random().seconds();
   if (retry_interval_base <= 0) {
     retry_interval_base = 5;
   }
@@ -2008,7 +1979,7 @@ void order_ticket::process_confirmation_checking(rpc::context& ctx) {
     }
     int64_t retry_interval = retry_interval_base;
     retry_interval += retry_interval_random > 0
-                          ? atfw::util::random_engine::fast_random_between<int64_t>(0, retry_interval_random + 1)
+                          ? atfw::component::random_engine::fast_random_between<int64_t>(0, retry_interval_random + 1)
                           : 0;
     confirmation.second->mutable_next_checkpoint()->set_seconds(now + retry_interval);
 
@@ -2029,7 +2000,7 @@ void order_ticket::process_confirmation_checking(rpc::context& ctx) {
 
 void order_ticket::make_unchecked_confirmation(rpc::context& ctx,
                                                const atfw::trade::trade_order_confirmation& confirmation,
-                                               int32_t fix_sales_item_count) {
+                                               int64_t fix_sales_item_count) {
   if (confirmation.confirmation_key() <= 0) {
     FCTXLOGERROR(ctx, "{} try to make invalid confirmation {}", *this, confirmation.DebugString());
     return;
@@ -2046,9 +2017,9 @@ void order_ticket::make_unchecked_confirmation(rpc::context& ctx,
     return;
   }
   protobuf_copy_message(*confirmation_ptr, confirmation);
-  confirmation_ptr->mutable_sales_item_data()->mutable_basic()->set_count(fix_sales_item_count);
+  confirmation_ptr->mutable_sales_item_data()->mutable_item_basic()->set_count(fix_sales_item_count);
 
-  time_t now = ctx.logical_now();
+  time_t now = std::chrono::system_clock::to_time_t(ctx.logical_now());
   if (!meta_.has_next_confirmation_checkpoint() || meta_.next_confirmation_checkpoint().seconds() > now) {
     meta_.mutable_next_confirmation_checkpoint()->set_seconds(now);
   }
@@ -2059,72 +2030,14 @@ void order_ticket::make_unchecked_confirmation(rpc::context& ctx,
 }
 
 rpc::result_code_type order_ticket::check_confirmation_for_auction(
-    rpc::context& ctx, const atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_confirmation>& confirmation_ptr,
-    make_confirmation_options& options) {
+    rpc::context& /*ctx*/,
+    const atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_confirmation>& confirmation_ptr,
+    make_confirmation_options& /*options*/) {
   if (!confirmation_ptr) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_PARAM);
   }
 
-  // 忽略系统订单
-  if (publisher_.zone_id() == 0 && publisher_.user_id() == 0) {
-    RPC_RETURN_CODE(0);
-  }
-
-  // ACE检查
-  int32_t ace_ignore_percent = logic_config::me()->get_logic().trade().ace().auction_judge_deal_check_ignore_percent();
-  // TODO (kermitliu): 可能接入七彩石？两个取大的值
-  if (ace_ignore_percent >= 100) {
-    FCTXLOGDEBUG(ctx, "{} ignore check confirmation {}, because auction_judge_deal_check_ignore_percent={}", *this,
-                 confirmation_ptr->confirmation_key(), ace_ignore_percent);
-    RPC_RETURN_CODE(0);
-  }
-
-  if (ace_ignore_percent > 0) {
-    // 忽略比例
-    int32_t random_factor = atfw::util::random_engine::fast_random_between<int32_t>(0, 100);
-    if (random_factor < ace_ignore_percent) {
-      FCTXLOGDEBUG(ctx, "{} ignore check confirmation {}, because auction_judge_deal_check_ignore_percent={}/{}", *this,
-                   confirmation_ptr->confirmation_key(), ace_ignore_percent, random_factor);
-      RPC_RETURN_CODE(0);
-    }
-  }
-
-  // 未配置则忽略
-  if (!logic_config::me()->get_logic().ace().enable_http() || logic_config::me()->get_logic().ace().game_id() <= 0 ||
-      logic_config::me()->get_logic().ace().base_url().empty()) {
-    FCTXLOGDEBUG(ctx, "{} ignore check confirmation {}, because ACE configure not set", *this,
-                 confirmation_ptr->confirmation_key());
-    RPC_RETURN_CODE(0);
-  }
-
   // TODO(any): 接入安全组件，订单成交
-
-  if (ret == PROJECT_NAMESPACE_ID::err::EN_ACE_SERVICE_NOT_CONFIGURE ||
-      ret == PROJECT_NAMESPACE_ID::err::EN_SYS_PARAM) {
-    FCTXLOGWARNING(ctx, "{} check confirmation {} failed but ignored, result: {}({})", *this,
-                   confirmation_ptr->confirmation_key(), ret, protobuf_mini_dumper_get_error_msg(ret));
-    RPC_RETURN_CODE(0);
-  }
-
-  if (ret < 0) {
-    FCTXLOGERROR(ctx, "{} check confirmation {} failed, result: {}({})", *this, confirmation_ptr->confirmation_key(),
-                 ret, protobuf_mini_dumper_get_error_msg(ret));
-    RPC_RETURN_CODE(0);
-  }
-
-  if (rsp_body->err_code() != 0 || !rsp_body->err_msg().empty()) {
-    FCTXLOGINFO(ctx, "{} check confirmation {} with error, code: {}, message: {}", *this,
-                confirmation_ptr->confirmation_key(), rsp_body->err_code(), rsp_body->err_msg());
-  }
-
-  if (rsp_body->data().sus_type() != 0) {
-    FCTXLOGDEBUG(ctx, "{} check confirmation {} with error, code: {}, message: {}", *this,
-                 confirmation_ptr->confirmation_key(), rsp_body->err_code(), rsp_body->err_msg());
-    if (rsp_body->data().sus_type() == PROJECT_NAMESPACE_ID::ace::EN_ACE_AUCTION_JUDGE_DCS_TRANSFER_MONEY) {
-      confirmation_ptr->set_confirmation_type(atfw::trade::EN_TRADE_CONFIRMATION_TYPE_ACE_CLONE);
-      options.final_state = atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION_ERROR;
-    }
-  }
 
   RPC_RETURN_CODE(0);
 }
@@ -2141,7 +2054,7 @@ rpc::result_code_type order_ticket::check_confirmation(
   options.final_state = atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION;
 
   // 实际执行检查，错误次数过多则视为放过
-  int32_t max_check_times = logic_config::me()->get_logic().trade().order_ticket_confirmation_max_check_times();
+  int32_t max_check_times = logic_config::me()->get_logic_cfg().trade().order_ticket_confirmation_max_check_times();
   if (max_check_times <= 0) {
     max_check_times = 3;
   }
@@ -2157,41 +2070,42 @@ rpc::result_code_type order_ticket::check_confirmation(
     unchecked_confirmation_ptr->set_checking_times(unchecked_confirmation_ptr->checking_times() + 1);
   }
 
-  int32_t prealloc_uuid = 0;
+  int64_t prealloc_uuid = 0;
   bool reset_confirmation_key = false;
   auto commodity_row = ::excel::get_ExcelTradeCommodity_by_id_market_id(meta_.trade_product_key().trade_product_id(),
                                                                         meta_.trade_product_key().trade_market_id());
 
   // 如果对方是系统挂单，我们总是需要重置UUID
+  uint32_t zone_id = 0;
   if (is_sales_order()) {
-    if (unchecked_confirmation_ptr->purchase_item_data().basic().guid() != 0 &&
-        ((commodity_row && PROJECT_NAMESPACE_ID::trade::will_product_confirmation_reset_guid(*commodity_row)) ||
-         (unchecked_confirmation_ptr->purchase_server_profile().user_key().zone_id() == 0 &&
-          unchecked_confirmation_ptr->purchase_server_profile().user_key().user_id() == 0))) {
-      prealloc_uuid = unchecked_confirmation_ptr->purchase_item_data().basic().count();
+    zone_id = unchecked_confirmation_ptr->purchase_server_profile().user_key().zone_id();
+    if (unchecked_confirmation_ptr->purchase_item_data().item_basic().guid() != 0 &&
+        ((commodity_row && atfw::trade::will_product_confirmation_reset_guid(*commodity_row)) ||
+         (zone_id == 0 && unchecked_confirmation_ptr->purchase_server_profile().user_key().user_id() == 0))) {
+      prealloc_uuid = unchecked_confirmation_ptr->purchase_item_data().item_basic().count();
       if (prealloc_uuid <= 0) {
         prealloc_uuid = 1;
       }
       reset_confirmation_key = prealloc_uuid > 1;
     }
   } else if (is_purchase_order()) {
-    if (unchecked_confirmation_ptr->sales_item_data().basic().guid() != 0 &&
-        ((commodity_row && PROJECT_NAMESPACE_ID::trade::will_product_confirmation_reset_guid(*commodity_row)) ||
-         (unchecked_confirmation_ptr->sales_server_profile().user_key().zone_id() == 0 &&
-          unchecked_confirmation_ptr->sales_server_profile().user_key().user_id() == 0))) {
-      prealloc_uuid = unchecked_confirmation_ptr->sales_item_data().basic().count();
+    zone_id = unchecked_confirmation_ptr->sales_server_profile().user_key().zone_id();
+    if (unchecked_confirmation_ptr->sales_item_data().item_basic().guid() != 0 &&
+        ((commodity_row && atfw::trade::will_product_confirmation_reset_guid(*commodity_row)) ||
+         (zone_id == 0 && unchecked_confirmation_ptr->sales_server_profile().user_key().user_id() == 0))) {
+      prealloc_uuid = unchecked_confirmation_ptr->sales_item_data().item_basic().count();
       if (prealloc_uuid <= 0) {
         prealloc_uuid = 1;
       }
       reset_confirmation_key = prealloc_uuid > 1;
     }
   } else if (is_auction_order()) {
+    zone_id = unchecked_confirmation_ptr->sales_server_profile().user_key().zone_id();
     // 买方是系统无需重置，因为直接丢弃了，不需要存储
-    if (unchecked_confirmation_ptr->sales_item_data().basic().guid() != 0 &&
-        ((commodity_row && PROJECT_NAMESPACE_ID::trade::will_product_confirmation_reset_guid(*commodity_row)) ||
-         (unchecked_confirmation_ptr->sales_server_profile().user_key().zone_id() == 0 &&
-          unchecked_confirmation_ptr->sales_server_profile().user_key().user_id() == 0))) {
-      prealloc_uuid = unchecked_confirmation_ptr->sales_item_data().basic().count();
+    if (unchecked_confirmation_ptr->sales_item_data().item_basic().guid() != 0 &&
+        ((commodity_row && atfw::trade::will_product_confirmation_reset_guid(*commodity_row)) ||
+         (zone_id == 0 && unchecked_confirmation_ptr->sales_server_profile().user_key().user_id() == 0))) {
+      prealloc_uuid = unchecked_confirmation_ptr->sales_item_data().item_basic().count();
       if (prealloc_uuid <= 0) {
         prealloc_uuid = 1;
       }
@@ -2201,9 +2115,9 @@ rpc::result_code_type order_ticket::check_confirmation(
 
   if (0 == prealloc_uuid &&
       unchecked_confirmation_ptr->confirmation_type() == atfw::trade::EN_TRADE_CONFIRMATION_TYPE_ACE_CLONE) {
-    if (is_purchase_order() && unchecked_confirmation_ptr->sales_item_data().basic().guid() != 0) {
+    if (is_purchase_order() && unchecked_confirmation_ptr->sales_item_data().item_basic().guid() != 0) {
       prealloc_uuid = 1;
-    } else if (is_auction_order() && unchecked_confirmation_ptr->sales_item_data().basic().guid() != 0) {
+    } else if (is_auction_order() && unchecked_confirmation_ptr->sales_item_data().item_basic().guid() != 0) {
       prealloc_uuid = 1;
     }
 
@@ -2212,20 +2126,22 @@ rpc::result_code_type order_ticket::check_confirmation(
 
   if (prealloc_uuid > 0) {
     options.reset_item_uuid.reserve(static_cast<size_t>(prealloc_uuid));
-    for (int32_t i = 0; i < prealloc_uuid; ++i) {
+    for (int64_t i = 0; i < prealloc_uuid; ++i) {
       make_confirmation_reset_guid_option reset_option;
-      int32_t ret = RPC_AWAIT_CODE_RESULT(item_algorithm::generate_item_guid_only(ctx, reset_option.item_guid));
-      if (ret != 0) {
-        RPC_RETURN_CODE(ret);
+      reset_option.item_guid = RPC_AWAIT_TYPE_RESULT(rpc::db::uuid::generate_global_unique_id(
+          ctx, PROJECT_NAMESPACE_ID::EN_GLOBAL_UUID_MAT_ITEM_GUID, zone_id, 0));
+      if (reset_option.item_guid < 0) {
+        RPC_RETURN_CODE(static_cast<rpc::result_code_type::value_type>(reset_option.item_guid));
       }
 
       if (reset_confirmation_key) {
         // 第一个订单不用重置key
         if (i > 0) {
-          ret = RPC_AWAIT_CODE_RESULT(rpc::trade_common_api::alloc_ticket_id(ctx, reset_option.confirmation_key));
-          if (ret != 0) {
-            FWLOGWARNING("rpc::trade_common_api::alloc_ticket_id fail");
-            RPC_RETURN_CODE(ret);
+          reset_option.confirmation_key = RPC_AWAIT_TYPE_RESULT(rpc::db::uuid::generate_global_unique_id(
+              ctx, PROJECT_NAMESPACE_ID::EN_GLOBAL_UUID_MAT_TRADE_ORDER, 0, 0));
+          if (reset_option.confirmation_key < 0) {
+            FWLOGWARNING("rpc allocate ticket_id fail");
+            RPC_RETURN_CODE(static_cast<rpc::result_code_type::value_type>(reset_option.confirmation_key));
           }
         } else {
           reset_option.confirmation_key = 0;
@@ -2278,14 +2194,14 @@ static void fill_confirmation_virtual_fields(atfw::trade::DTradeConfirmation& co
   } else {
     int64_t slice_total_price = confirmation.total_price() / static_cast<int64_t>(slice_size);
     int64_t slice_final_price = confirmation.final_price() / static_cast<int64_t>(slice_size);
-    int32_t slice_trade_count = confirmation.trade_count() / static_cast<int32_t>(slice_size);
+    int64_t slice_trade_count = confirmation.trade_count() / static_cast<int64_t>(slice_size);
     if (first_slice) {
       confirmation.set_virtual_total_price(confirmation.total_price() -
-                                           slice_total_price * (static_cast<int64_t>(slice_size) - 1));
+                                           (slice_total_price * (static_cast<int64_t>(slice_size) - 1)));
       confirmation.set_virtual_final_price(confirmation.final_price() -
-                                           slice_final_price * (static_cast<int64_t>(slice_size) - 1));
+                                           (slice_final_price * (static_cast<int64_t>(slice_size) - 1)));
       confirmation.set_virtual_trade_count(confirmation.trade_count() -
-                                           slice_trade_count * (static_cast<int32_t>(slice_size) - 1));
+                                           (slice_trade_count * (static_cast<int64_t>(slice_size) - 1)));
     } else {
       confirmation.set_virtual_total_price(slice_total_price);
       confirmation.set_virtual_final_price(slice_final_price);
@@ -2324,15 +2240,15 @@ void order_ticket::make_confirmation_checked_for_sales(rpc::context& ctx,
     reset_item_uuids = options.reset_item_uuid;
   }
 
-  int64_t origin_unit_price;
-  if (confirmation.sales_item_data().basic().count() > 0) {
+  int64_t origin_unit_price = 0;
+  if (confirmation.sales_item_data().item_basic().count() > 0) {
     origin_unit_price =
-        confirmation.purchase_item_data().basic().count() / confirmation.sales_item_data().basic().count();
+        confirmation.purchase_item_data().item_basic().count() / confirmation.sales_item_data().item_basic().count();
   } else {
-    origin_unit_price = confirmation.purchase_item_data().basic().count();
+    origin_unit_price = confirmation.purchase_item_data().item_basic().count();
   }
-  int64_t origin_total_price = confirmation.purchase_item_data().basic().count();
-  int64_t origin_final_price = confirmation.purchase_item_data().basic().count();
+  int64_t origin_total_price = confirmation.purchase_item_data().item_basic().count();
+  int64_t origin_final_price = confirmation.purchase_item_data().item_basic().count();
   auto commodity_row = excel::get_ExcelTradeCommodity_by_id_market_id(meta_.trade_product_key().trade_product_id(),
                                                                       meta_.trade_product_key().trade_market_id());
   if (commodity_row) {
@@ -2345,19 +2261,19 @@ void order_ticket::make_confirmation_checked_for_sales(rpc::context& ctx,
       origin_final_price = (origin_final_price - point_price) / 10;
     } else {
       // 五入
-      origin_final_price = (origin_final_price - point_price) / 10 + 1;
+      origin_final_price = ((origin_final_price - point_price) / 10) + 1;
     }
   }
-  int32_t origin_trade_count = confirmation.sales_item_data().basic().count();
+  int64_t origin_trade_count = confirmation.sales_item_data().item_basic().count();
 
   bool has_changed = false;
   bool first_slice = true;
   for (const make_confirmation_reset_guid_option& reset_item_option : reset_item_uuids) {
-    auto confirmation_wal = wal_log->mutable_confirmation()->mutable_confirmation();
+    auto* confirmation_wal = wal_log->mutable_confirmation()->mutable_confirmation();
     if (nullptr != confirmation_wal) {
       confirmation_wal->set_confirmation_key(confirmation.confirmation_key());
       confirmation_wal->set_confirmation_type(confirmation.confirmation_type());
-      confirmation_wal->mutable_confirm_timepoint()->set_seconds(atfw::util::time::time_utility::get_now());
+      *confirmation_wal->mutable_confirm_timepoint() = protobuf_from_system_clock(ctx.logical_now());
 
       confirmation_wal->set_unit_price(origin_unit_price);
       confirmation_wal->set_total_price(origin_total_price);
@@ -2367,28 +2283,16 @@ void order_ticket::make_confirmation_checked_for_sales(rpc::context& ctx,
 
       // 卖单copy买单数据
       protobuf_copy_message(*confirmation_wal->mutable_item_data(), confirmation.purchase_item_data());
-      confirmation_wal->mutable_item_data()->mutable_basic()->set_count(static_cast<int32_t>(origin_final_price));
+      confirmation_wal->mutable_item_data()->mutable_item_basic()->set_count(origin_final_price);
 
       // 重置UUID，数量，订单ID
       if (reset_item_option.item_guid != 0 && confirmation_wal->has_item_data() &&
-          confirmation_wal->item_data().basic().guid() != 0) {
-        telemetry_oss_player_information player_info;
-        char openid_str[64] = {0};
-
-        atfw::util::string::int2str(openid_str, sizeof(openid_str) - 1, publisher_.user_id());
-        player_info.openid = openid_str;
-        player_info.zone_id = publisher_.zone_id();
-
-        item_algorithm::generate_item_guid(
-            ctx, *confirmation_wal->mutable_item_data(), reset_item_option.item_guid,
-            item_algorithm::generate_guid_sender{player_info},
-            item_algorithm::generate_guid_reason{PROJECT_NAMESPACE_ID::EN_ICMT_TRADE,
-                                                 PROJECT_NAMESPACE_ID::EN_ICST_TRADE_SALES_COST, 0},
-            item_algorithm::generate_guid_peer_key{confirmation.purchase_server_profile().user_key().zone_id(),
-                                                   confirmation.purchase_server_profile().user_key().user_id()});
+          confirmation_wal->item_data().item_basic().guid() != 0) {
+        confirmation_wal->mutable_item_data()->mutable_item_basic()->set_guid(reset_item_option.item_guid);
+        // TODO(any): OSSLOG
       }
       if (reset_item_option.item_count != 0 && confirmation_wal->has_item_data()) {
-        confirmation_wal->mutable_item_data()->mutable_basic()->set_count(reset_item_option.item_count);
+        confirmation_wal->mutable_item_data()->mutable_item_basic()->set_count(reset_item_option.item_count);
       }
       if (reset_item_option.confirmation_key != 0) {
         confirmation_wal->set_confirmation_key(reset_item_option.confirmation_key);
@@ -2402,20 +2306,16 @@ void order_ticket::make_confirmation_checked_for_sales(rpc::context& ctx,
       has_changed = true;
 
       // update deal info to local sale slot
-      uint32_t unit_price = confirmation.sales_item_data().basic().count() > 0
-                                ? static_cast<uint32_t>(confirmation.purchase_item_data().basic().count() /
-                                                        confirmation.sales_item_data().basic().count())
-                                : static_cast<uint32_t>(confirmation.purchase_item_data().basic().count());
+      int64_t unit_price = confirmation.sales_item_data().item_basic().count() > 0
+                               ? static_cast<int64_t>(confirmation.purchase_item_data().item_basic().count() /
+                                                      confirmation.sales_item_data().item_basic().count())
+                               : static_cast<int64_t>(confirmation.purchase_item_data().item_basic().count());
       global_order_manager::me()->update_product_deal_info(ctx, get_area_code(), get_slot_id(), shared_from_this(),
-                                                           confirmation.purchase_item_data().basic().count(),
-                                                           confirmation.sales_item_data().basic().count(), unit_price);
+                                                           confirmation.purchase_item_data().item_basic().count(),
+                                                           confirmation.sales_item_data().item_basic().count(),
+                                                           unit_price);
 
-      // OSS Log
-      write_oss_new_confirmation(ctx, *confirmation_wal, confirmation.trace_confirmation_key(),
-                                 confirmation.sales_client_profile().role_guid(),
-                                 confirmation.purchase_server_profile().user_key().zone_id(),
-                                 confirmation.purchase_server_profile().user_key().user_id(),
-                                 confirmation.purchase_client_profile().role_guid());
+      // TODO(any): OSSLOG
     }
 
     // 系统订单不需要产生log，否则数量比较大可能超过存储上限
@@ -2447,15 +2347,15 @@ void order_ticket::make_confirmation_checked_for_purchase(rpc::context& ctx,
   }
 
   bool has_changed = false;
-  int64_t origin_unit_price;
-  if (confirmation.sales_item_data().basic().count() > 0) {
+  int64_t origin_unit_price = 0;
+  if (confirmation.sales_item_data().item_basic().count() > 0) {
     origin_unit_price =
-        confirmation.purchase_item_data().basic().count() / confirmation.sales_item_data().basic().count();
+        confirmation.purchase_item_data().item_basic().count() / confirmation.sales_item_data().item_basic().count();
   } else {
-    origin_unit_price = confirmation.purchase_item_data().basic().count();
+    origin_unit_price = confirmation.purchase_item_data().item_basic().count();
   }
-  int64_t origin_total_price = confirmation.purchase_item_data().basic().count();
-  int64_t origin_final_price = confirmation.purchase_item_data().basic().count();
+  int64_t origin_total_price = confirmation.purchase_item_data().item_basic().count();
+  int64_t origin_final_price = confirmation.purchase_item_data().item_basic().count();
   auto commodity_row = excel::get_ExcelTradeCommodity_by_id_market_id(meta_.trade_product_key().trade_product_id(),
                                                                       meta_.trade_product_key().trade_market_id());
   if (commodity_row) {
@@ -2468,10 +2368,10 @@ void order_ticket::make_confirmation_checked_for_purchase(rpc::context& ctx,
       origin_final_price = (origin_final_price - point_price) / 10;
     } else {
       // 五入
-      origin_final_price = (origin_final_price - point_price) / 10 + 1;
+      origin_final_price = ((origin_final_price - point_price) / 10) + 1;
     }
   }
-  int32_t origin_trade_count = confirmation.sales_item_data().basic().count();
+  int64_t origin_trade_count = confirmation.sales_item_data().item_basic().count();
 
   bool first_slice = true;
   for (const make_confirmation_reset_guid_option& reset_item_option : reset_item_uuids) {
@@ -2482,11 +2382,11 @@ void order_ticket::make_confirmation_checked_for_purchase(rpc::context& ctx,
       return;
     }
 
-    auto confirmation_wal = wal_log->mutable_confirmation()->mutable_confirmation();
+    auto* confirmation_wal = wal_log->mutable_confirmation()->mutable_confirmation();
     if (nullptr != confirmation_wal) {
       confirmation_wal->set_confirmation_key(confirmation.confirmation_key());
       confirmation_wal->set_confirmation_type(confirmation.confirmation_type());
-      confirmation_wal->mutable_confirm_timepoint()->set_seconds(atfw::util::time::time_utility::get_now());
+      *confirmation_wal->mutable_confirm_timepoint() = protobuf_from_system_clock(ctx.logical_now());
 
       confirmation_wal->set_unit_price(origin_unit_price);
       confirmation_wal->set_total_price(origin_total_price);
@@ -2499,24 +2399,12 @@ void order_ticket::make_confirmation_checked_for_purchase(rpc::context& ctx,
 
       // 重置UUID，数量，订单ID
       if (reset_item_option.item_guid != 0 && confirmation_wal->has_item_data() &&
-          confirmation_wal->item_data().basic().guid() != 0) {
-        telemetry_oss_player_information player_info;
-        char openid_str[64] = {0};
-
-        atfw::util::string::int2str(openid_str, sizeof(openid_str) - 1, publisher_.user_id());
-        player_info.openid = openid_str;
-        player_info.zone_id = publisher_.zone_id();
-
-        item_algorithm::generate_item_guid(
-            ctx, *confirmation_wal->mutable_item_data(), reset_item_option.item_guid,
-            item_algorithm::generate_guid_sender{player_info},
-            item_algorithm::generate_guid_reason{PROJECT_NAMESPACE_ID::EN_ICMT_TRADE,
-                                                 PROJECT_NAMESPACE_ID::EN_ICST_TRADE_PURCHASE_COST, 0},
-            item_algorithm::generate_guid_peer_key{confirmation.sales_server_profile().user_key().zone_id(),
-                                                   confirmation.sales_server_profile().user_key().user_id()});
+          confirmation_wal->item_data().item_basic().guid() != 0) {
+        confirmation_wal->mutable_item_data()->mutable_item_basic()->set_guid(reset_item_option.item_guid);
+        // TODO(any): OSSLOG
       }
       if (reset_item_option.item_count != 0 && confirmation_wal->has_item_data()) {
-        confirmation_wal->mutable_item_data()->mutable_basic()->set_count(reset_item_option.item_count);
+        confirmation_wal->mutable_item_data()->mutable_item_basic()->set_count(reset_item_option.item_count);
       }
       if (reset_item_option.confirmation_key != 0) {
         confirmation_wal->set_confirmation_key(reset_item_option.confirmation_key);
@@ -2528,11 +2416,7 @@ void order_ticket::make_confirmation_checked_for_purchase(rpc::context& ctx,
       checked_confirmation_[confirmation_wal->confirmation_key()] = *confirmation_wal;
       has_changed = true;
 
-      // OSS Log
-      write_oss_new_confirmation(
-          ctx, *confirmation_wal, confirmation.trace_confirmation_key(),
-          confirmation.purchase_client_profile().role_guid(), confirmation.sales_server_profile().user_key().zone_id(),
-          confirmation.sales_server_profile().user_key().user_id(), confirmation.sales_client_profile().role_guid());
+      // TODO(any): OSSLOG
     }
 
     // 系统订单不需要产生log，否则数量比较大可能超过存储上限
@@ -2563,8 +2447,8 @@ void order_ticket::make_confirmation_checked_for_auction(rpc::context& ctx,
     reset_item_uuids = options.reset_item_uuid;
   }
 
-  int64_t origin_unit_price = confirmation.purchase_item_data().basic().count();
-  int64_t origin_total_price = confirmation.purchase_item_data().basic().count();
+  int64_t origin_unit_price = confirmation.purchase_item_data().item_basic().count();
+  int64_t origin_total_price = confirmation.purchase_item_data().item_basic().count();
   int64_t origin_final_price = origin_total_price;
   auto commodity_row = excel::get_ExcelTradeCommodity_by_id_market_id(meta_.trade_product_key().trade_product_id(),
                                                                       meta_.trade_product_key().trade_market_id());
@@ -2578,10 +2462,10 @@ void order_ticket::make_confirmation_checked_for_auction(rpc::context& ctx,
       origin_final_price = (origin_final_price - point_price) / 10;
     } else {
       // 五入
-      origin_final_price = (origin_final_price - point_price) / 10 + 1;
+      origin_final_price = ((origin_final_price - point_price) / 10) + 1;
     }
   }
-  int32_t origin_trade_count = confirmation.sales_item_data().basic().count();
+  int64_t origin_trade_count = confirmation.sales_item_data().item_basic().count();
 
   bool has_changed = false;
   bool first_slice = true;
@@ -2595,11 +2479,11 @@ void order_ticket::make_confirmation_checked_for_auction(rpc::context& ctx,
 
     wal_log->mutable_confirmation()->set_bid_order_ticket_id(
         meta_.auction_order().bid_order_meta().bid_trade_order_ticket_id());
-    auto confirmation_wal = wal_log->mutable_confirmation()->mutable_confirmation();
+    auto* confirmation_wal = wal_log->mutable_confirmation()->mutable_confirmation();
     if (nullptr != confirmation_wal) {
       confirmation_wal->set_confirmation_key(confirmation.confirmation_key());
       confirmation_wal->set_confirmation_type(confirmation.confirmation_type());
-      confirmation_wal->mutable_confirm_timepoint()->set_seconds(atfw::util::time::time_utility::get_now());
+      *confirmation_wal->mutable_confirm_timepoint() = protobuf_from_system_clock(ctx.logical_now());
 
       protobuf_copy_message(*confirmation_wal->mutable_item_data(), confirmation.sales_item_data());
 
@@ -2611,24 +2495,12 @@ void order_ticket::make_confirmation_checked_for_auction(rpc::context& ctx,
 
       // 重置UUID，数量，订单ID
       if (reset_item_option.item_guid != 0 && confirmation_wal->has_item_data() &&
-          confirmation_wal->item_data().basic().guid() != 0) {
-        telemetry_oss_player_information player_info;
-        char openid_str[64] = {0};
-
-        atfw::util::string::int2str(openid_str, sizeof(openid_str) - 1, publisher_.user_id());
-        player_info.openid = openid_str;
-        player_info.zone_id = publisher_.zone_id();
-
-        item_algorithm::generate_item_guid(
-            ctx, *confirmation_wal->mutable_item_data(), reset_item_option.item_guid,
-            item_algorithm::generate_guid_sender{player_info},
-            item_algorithm::generate_guid_reason{PROJECT_NAMESPACE_ID::EN_ICMT_TRADE,
-                                                 PROJECT_NAMESPACE_ID::EN_ICST_TRADE_AUCTION_COST, 0},
-            item_algorithm::generate_guid_peer_key{confirmation.purchase_server_profile().user_key().zone_id(),
-                                                   confirmation.purchase_server_profile().user_key().user_id()});
+          confirmation_wal->item_data().item_basic().guid() != 0) {
+        confirmation_wal->mutable_item_data()->mutable_item_basic()->set_guid(reset_item_option.item_guid);
+        // TODO(any): OSSLOG
       }
       if (reset_item_option.item_count != 0 && confirmation_wal->has_item_data()) {
-        confirmation_wal->mutable_item_data()->mutable_basic()->set_count(reset_item_option.item_count);
+        confirmation_wal->mutable_item_data()->mutable_item_basic()->set_count(reset_item_option.item_count);
       }
       if (reset_item_option.confirmation_key != 0) {
         confirmation_wal->set_confirmation_key(reset_item_option.confirmation_key);
@@ -2640,21 +2512,16 @@ void order_ticket::make_confirmation_checked_for_auction(rpc::context& ctx,
       checked_confirmation_[confirmation_wal->confirmation_key()] = *confirmation_wal;
       has_changed = true;
 
-      uint32_t unit_price = confirmation.sales_item_data().basic().count() > 0
-                                ? static_cast<uint32_t>(confirmation.purchase_item_data().basic().count() /
-                                                        confirmation.sales_item_data().basic().count())
-                                : static_cast<uint32_t>(confirmation.purchase_item_data().basic().count());
+      int64_t unit_price = confirmation.sales_item_data().item_basic().count() > 0
+                               ? static_cast<int64_t>(confirmation.purchase_item_data().item_basic().count() /
+                                                      confirmation.sales_item_data().item_basic().count())
+                               : static_cast<int64_t>(confirmation.purchase_item_data().item_basic().count());
       global_order_manager::me()->on_stat_product_auction_order_deal(
           ctx, get_area_code(), get_slot_id(), shared_from_this(), get_auction_meta(),
-          confirmation.purchase_item_data().basic().count(), confirmation.sales_item_data().basic().count(),
+          confirmation.purchase_item_data().item_basic().count(), confirmation.sales_item_data().item_basic().count(),
           unit_price);
 
-      // OSS Log
-      write_oss_new_confirmation(ctx, *confirmation_wal, confirmation.trace_confirmation_key(),
-                                 confirmation.sales_client_profile().role_guid(),
-                                 confirmation.purchase_server_profile().user_key().zone_id(),
-                                 confirmation.purchase_server_profile().user_key().user_id(),
-                                 confirmation.purchase_client_profile().role_guid());
+      // TODO(any): OSSLOG
     }
 
     // 通知买家snapshot，卖家有event log通知
@@ -2758,14 +2625,14 @@ void order_ticket::switch_state_to(rpc::context& ctx, atfw::trade::EnTradeOrderT
 
   if (to_state >= atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION) {
     final_finish_timepoint_ = ctx.logical_now();
-    write_oss_close_order(ctx);
+    // TODO(any): OSSLOG
   }
 
   global_order_manager::me()->mark_order_ticket_slot_order_type_dirty(ctx, get_area_code(), get_slot_id(),
                                                                       meta_.type_case());
   // 仅统计confirmation和expired
-  if (get_state() == tgf::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION ||
-      get_state() == tgf::EN_TRADE_ORDER_TICKET_STATE_EXPIRATION) {
+  if (get_state() == atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION ||
+      get_state() == atfw::trade::EN_TRADE_ORDER_TICKET_STATE_EXPIRATION) {
     global_order_manager::me()->update_metrics_product_time_histogram_data(shared_from_this());
   }
 }
@@ -2843,11 +2710,11 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
         }
 
         FCTXLOGDEBUG(child_ctx, "{} start load from DB", *self);
-        rpc::shared_message<tgf_trade_storage::order_detail> db_table{child_ctx};
-        int32_t db_record_version = 0;
-        rpc::result_code_type::value_type res = RPC_AWAIT_CODE_RESULT(tgf_trade_storage::get(
-            child_ctx, {self->get_area_code(), self->get_order_ticket_id()}, db_table, &db_record_version));
-
+        rpc::shared_message<PROJECT_NAMESPACE_ID::table_trade_order_ticket_detail> db_table{child_ctx};
+        uint64_t db_record_version = 0;
+        rpc::result_code_type::value_type res = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::get_all(
+            child_ctx, logic_config::me()->get_deployment_environment_name(), self->get_area_code(),
+            self->get_order_ticket_id(), *db_table, db_record_version));
         if (res < 0) {
           self->db_read_previous_failed_ = true;
           if (res == PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT || res == PROJECT_NAMESPACE_ID::EN_ERR_TIMEOUT) {
@@ -2872,7 +2739,7 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
         }
 
         // 类型不匹配视为找不到
-        if (!self->check_cache(db_table->order_detail_unstable_blob_data().order_ticket_data_mutable().meta())) {
+        if (!self->check_cache(db_table->order_detail_unstable().order_ticket_data_mutable().meta())) {
           self->clear_data(object_state::kNotFound);
 
           // 重置定时器和价格索引
@@ -2882,18 +2749,19 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
         }
 
         bool from_readable = self->is_readable();
-        res = self->load(child_ctx, db_table->order_detail_stable_blob_data(),
-                         db_table->order_detail_unstable_blob_data());
+        res = self->load(child_ctx, db_table->order_detail_stable(), db_table->order_detail_unstable());
         if (res < 0) {
           RPC_RETURN_CODE(res);
         }
 
         if (self->is_auction_order() && self->auction_confirmation_key_ == 0) {
-          int32_t alloc_res =
-              RPC_AWAIT_CODE_RESULT(rpc::trade_common_api::alloc_ticket_id(child_ctx, self->auction_confirmation_key_));
-          if (alloc_res != 0) {
-            FCTXLOGINFO(child_ctx, "{} alloc_ticket_id failed, result: {}({})", *self, db_record_version, alloc_res,
-                        protobuf_mini_dumper_get_error_msg(alloc_res));
+          self->auction_confirmation_key_ = RPC_AWAIT_TYPE_RESULT(rpc::db::uuid::generate_global_unique_id(
+              child_ctx, PROJECT_NAMESPACE_ID::EN_GLOBAL_UUID_MAT_TRADE_ORDER, 0, 0));
+          if (self->auction_confirmation_key_ < 0) {
+            FCTXLOGINFO(child_ctx, "{} alloc_ticket_id failed, result: {}({})", *self, db_record_version,
+                        self->auction_confirmation_key_,
+                        protobuf_mini_dumper_get_error_msg(static_cast<int32_t>(self->auction_confirmation_key_)));
+            self->auction_confirmation_key_ = 0;
           }
         }
 
@@ -2977,382 +2845,7 @@ void order_ticket::clear_data(object_state target_state) {
   delay_delay_ticket_state_ = atfw::trade::EN_TRADE_ORDER_TICKET_STATE_UNKNOWN;
 }
 
-void order_ticket::write_oss_label_tags(std::string* output) {
-  if (nullptr == output) {
-    return;
-  }
-
-  if (label_.tags_size() <= 0) {
-    output->clear();
-    return;
-  }
-
-  char* buffer_start = reinterpret_cast<char*>(tls_buffers_get_buffer(tls_buffers_type_t::EN_TBT_DEFAULT));
-  size_t buffer_length = tls_buffers_get_length(tls_buffers_type_t::EN_TBT_DEFAULT);
-  char* origin_start = buffer_start;
-  if (nullptr == buffer_start || 0 == buffer_length) {
-    output->clear();
-    return;
-  }
-  bool is_first = true;
-
-  // 先dump 传奇词条
-  for (int i = 0; i < label_.tags_size(); ++i) {
-    auto& tag_data = label_.tags(i);
-
-    // Key
-    {
-      atfwatfw::util::string::format_to_n_result<char*> res;
-      if (is_first) {
-        res = atfw::util::log::format_to_n(buffer_start, buffer_length, "{}:", static_cast<int32_t>(tag_data.type()));
-      } else {
-        res = atfw::util::log::format_to_n(buffer_start, buffer_length, ";{}:", static_cast<int32_t>(tag_data.type()));
-      }
-      if (res.size <= 0 || res.size >= buffer_length) {
-        break;
-      }
-
-      is_first = false;
-      buffer_start += res.size;
-      buffer_length -= res.size;
-    }
-
-    bool is_value_first = true;
-    for (auto& tag_value : tag_data.values()) {
-      atfwatfw::util::string::format_to_n_result<char*> res;
-      if (is_value_first) {
-        res = atfw::util::log::format_to_n(buffer_start, buffer_length, "{}", tag_value);
-      } else {
-        res = atfw::util::log::format_to_n(buffer_start, buffer_length, ",{}", tag_value);
-      }
-
-      if (res.size <= 0 || res.size >= buffer_length) {
-        break;
-      }
-
-      is_value_first = false;
-      buffer_start += res.size;
-      buffer_length -= res.size;
-    }
-  }
-
-  if (buffer_start > origin_start) {
-    output->assign(origin_start, static_cast<size_t>(buffer_start - origin_start));
-  } else {
-    output->clear();
-  }
-}
-
-void order_ticket::write_oss_label_attributes(std::string* output) {
-  if (nullptr == output) {
-    return;
-  }
-
-  if (label_.attributes_size() <= 0) {
-    output->clear();
-    return;
-  }
-
-  char* buffer_start = reinterpret_cast<char*>(tls_buffers_get_buffer(tls_buffers_type_t::EN_TBT_DEFAULT));
-  size_t buffer_length = tls_buffers_get_length(tls_buffers_type_t::EN_TBT_DEFAULT);
-  char* origin_start = buffer_start;
-  if (nullptr == buffer_start || 0 == buffer_length) {
-    output->clear();
-    return;
-  }
-  bool is_first = true;
-
-  // 先dump 传奇词条
-  for (int i = 0; i < label_.attributes_size(); ++i) {
-    auto& attribute_data = label_.attributes(i);
-
-    // Key
-    {
-      atfwatfw::util::string::format_to_n_result<char*> res;
-      if (is_first) {
-        res = atfw::util::log::format_to_n(buffer_start, buffer_length, "{},{}",
-                                           static_cast<int32_t>(attribute_data.type()), attribute_data.values());
-      } else {
-        res = atfw::util::log::format_to_n(buffer_start, buffer_length, ";{},{}",
-                                           static_cast<int32_t>(attribute_data.type()), attribute_data.values());
-      }
-      if (res.size <= 0 || res.size >= buffer_length) {
-        break;
-      }
-
-      is_first = false;
-      buffer_start += res.size;
-      buffer_length -= res.size;
-    }
-  }
-
-  if (buffer_start > origin_start) {
-    output->assign(origin_start, static_cast<size_t>(buffer_start - origin_start));
-  } else {
-    output->clear();
-  }
-}
-
-void order_ticket::write_oss_publish_order(rpc::context& ctx) {
-  rpc::context::message_holder<tdr2pb::oss::TradeOrderPublishOrder> osslog{ctx};
-  telemetry_oss_player_information base_info;
-  char openid_str[64] = {0};
-
-  atfw::util::string::int2str(openid_str, sizeof(openid_str) - 1, publisher_.user_id());
-  base_info.openid = openid_str;
-  base_info.zone_id = publisher_.zone_id();
-
-  auto market_cfg = excel::get_ExcelTradeMarket_by_id(meta_.trade_product_key().trade_market_id());
-  if (market_cfg) {
-    osslog->set_pricepoolid(market_cfg->calculate_pool_id());
-  }
-
-  osslog->set_areaid(get_area_code());
-  osslog->set_marketid(get_trade_market_id());
-  osslog->set_productid(get_product_key().trade_product_id());
-  osslog->set_ordertype(get_order_type());
-  osslog->set_tradeorderticketid(get_order_ticket_id());
-  osslog->set_slotid(get_slot_id());
-  osslog->set_itemtypeid(item_.basic().type_id());
-  osslog->set_itemcount(item_.basic().count());
-  osslog->set_itemguid(item_.basic().guid());
-  osslog->set_itemoriginguid(item_.create_info().origin_guid());
-
-  osslog->set_labelmajorindextype(static_cast<int32_t>(label_.major_index_type()));
-  osslog->set_labelminorindextype(static_cast<int32_t>(label_.minor_index_type()));
-  write_oss_label_tags(osslog->mutable_labeltagdata());
-  write_oss_label_attributes(osslog->mutable_labelattributedata());
-  PROJECT_NAMESPACE_ID::battle::affix::write_oss_affix(osslog->mutable_affixdata(), item_.data().affix_data());
-
-  if (is_auction_order()) {
-    auto& order_data = meta_.auction_order();
-
-    osslog->set_totalprice(order_data.auction_order_meta().origin_price());
-    if (item_.basic().count() > 0) {
-      osslog->set_unitprice(osslog->totalprice() / item_.basic().count());
-    } else {
-      osslog->set_unitprice(osslog->totalprice());
-    }
-  } else if (is_purchase_order()) {
-    auto& order_data = meta_.purchase_order();
-
-    osslog->set_totalprice(order_data.left_price());
-    osslog->set_unitprice(order_data.current_unit_price());
-
-    if (order_data.is_fixed()) {
-      osslog->set_fixedprice(1);
-    }
-  } else if (is_sales_order()) {
-    auto& order_data = meta_.sales_order();
-
-    osslog->set_totalprice(order_data.unit_price());
-    osslog->set_unitprice(order_data.unit_price() * order_data.origin_item_count());
-  }
-
-  telemetry::oss::send_tradeorderpublishorder(ctx, base_info, std::move(*osslog));
-}
-
-void order_ticket::write_oss_close_order(rpc::context& ctx) {
-  rpc::context::message_holder<tdr2pb::oss::TradeOrderCloseOrder> osslog{ctx};
-  telemetry_oss_player_information base_info;
-  char openid_str[64] = {0};
-
-  atfw::util::string::int2str(openid_str, sizeof(openid_str) - 1, publisher_.user_id());
-  base_info.openid = openid_str;
-  base_info.zone_id = publisher_.zone_id();
-
-  auto market_cfg = excel::get_ExcelTradeMarket_by_id(meta_.trade_product_key().trade_market_id());
-  if (market_cfg) {
-    osslog->set_pricepoolid(market_cfg->calculate_pool_id());
-  }
-
-  osslog->set_areaid(get_area_code());
-  osslog->set_marketid(get_trade_market_id());
-  osslog->set_productid(get_product_key().trade_product_id());
-  osslog->set_ordertype(get_order_type());
-  osslog->set_tradeorderticketid(get_order_ticket_id());
-  osslog->set_slotid(get_slot_id());
-  osslog->set_itemtypeid(item_.basic().type_id());
-  osslog->set_itemguid(item_.basic().guid());
-  osslog->set_itemoriginguid(item_.create_info().origin_guid());
-  osslog->set_closereason(static_cast<int32_t>(get_state()));
-
-  if (is_auction_order()) {
-    auto& order_data = meta_.auction_order();
-
-    osslog->set_originitemcount(item_.basic().count());
-    osslog->set_origintotalprice(order_data.auction_order_meta().origin_price());
-    if (item_.basic().count() > 0) {
-      osslog->set_originunitprice(osslog->origintotalprice() / item_.basic().count());
-    } else {
-      osslog->set_originunitprice(osslog->origintotalprice());
-    }
-    if (get_state() == atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION ||
-        delay_delay_ticket_state_ == atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION) {
-      osslog->set_leftitemcount(0);
-      osslog->set_lefttotalprice(0);
-      osslog->set_leftunitprice(0);
-    } else {
-      osslog->set_leftitemcount(osslog->originitemcount());
-      osslog->set_lefttotalprice(osslog->origintotalprice());
-      osslog->set_leftunitprice(osslog->originunitprice());
-    }
-  } else if (is_purchase_order()) {
-    auto& order_data = meta_.purchase_order();
-
-    osslog->set_originitemcount(order_data.origin_item_count());
-    osslog->set_origintotalprice(item_.basic().count());
-    if (order_data.origin_item_count() > 0) {
-      osslog->set_originunitprice(item_.basic().count() / order_data.origin_item_count());
-    } else {
-      osslog->set_originunitprice(item_.basic().count());
-    }
-    osslog->set_leftitemcount(order_data.left_item_count());
-    osslog->set_lefttotalprice(order_data.left_price());
-    if (order_data.origin_item_count() > 0) {
-      osslog->set_leftunitprice(order_data.left_price() / order_data.origin_item_count());
-    } else {
-      osslog->set_leftunitprice(order_data.left_price());
-    }
-
-    if (order_data.is_fixed()) {
-      osslog->set_fixedprice(1);
-    }
-
-    // 订购单应该用成交单里的数据
-    if (!checked_confirmation_.empty()) {
-      osslog->set_itemtypeid(checked_confirmation_.begin()->second.item_data().basic().type_id());
-      osslog->set_itemguid(checked_confirmation_.begin()->second.item_data().basic().guid());
-    } else {
-      osslog->set_itemtypeid(0);
-      osslog->set_itemguid(0);
-    }
-  } else if (is_sales_order()) {
-    auto& order_data = meta_.sales_order();
-
-    osslog->set_originitemcount(order_data.origin_item_count());
-    osslog->set_origintotalprice(order_data.unit_price() * order_data.origin_item_count());
-    osslog->set_originunitprice(order_data.unit_price());
-    osslog->set_leftitemcount(order_data.left_item_count());
-    osslog->set_lefttotalprice(order_data.unit_price() * order_data.left_item_count());
-    osslog->set_leftunitprice(order_data.unit_price());
-  }
-
-  telemetry::oss::send_tradeordercloseorder(ctx, base_info, std::move(*osslog));
-}
-
-void order_ticket::write_oss_new_confirmation(rpc::context& ctx, const atfw::trade::DTradeConfirmation& confirmation,
-                                              int64_t trace_confirmation_key, int64_t current_role_guid,
-                                              uint32_t other_zone_id, uint64_t other_openid, int64_t other_role_guid) {
-  rpc::context::message_holder<tdr2pb::oss::TradeOrderNewConfirmation> osslog{ctx};
-  telemetry_oss_player_information base_info;
-  char openid_str[64] = {0};
-
-  atfw::util::string::int2str(openid_str, sizeof(openid_str) - 1, publisher_.user_id());
-  base_info.openid = openid_str;
-  base_info.zone_id = publisher_.zone_id();
-
-  auto market_cfg = excel::get_ExcelTradeMarket_by_id(meta_.trade_product_key().trade_market_id());
-  if (market_cfg) {
-    osslog->set_pricepoolid(market_cfg->calculate_pool_id());
-  }
-
-  osslog->set_areaid(get_area_code());
-  osslog->set_marketid(get_trade_market_id());
-  osslog->set_productid(get_product_key().trade_product_id());
-  osslog->set_ordertype(get_order_type());
-  osslog->set_tradeorderticketid(get_order_ticket_id());
-  osslog->set_slotid(get_slot_id());
-  osslog->set_itemtypeid(confirmation.item_data().basic().type_id());
-  osslog->set_itemcount(confirmation.item_data().basic().count());
-  osslog->set_itemguid(confirmation.item_data().basic().guid());
-  osslog->set_itemoriginguid(confirmation.item_data().create_info().origin_guid());
-
-  osslog->set_labelmajorindextype(static_cast<int32_t>(label_.major_index_type()));
-  osslog->set_labelminorindextype(static_cast<int32_t>(label_.minor_index_type()));
-  write_oss_label_tags(osslog->mutable_labeltagdata());
-  write_oss_label_attributes(osslog->mutable_labelattributedata());
-  PROJECT_NAMESPACE_ID::battle::affix::write_oss_affix(osslog->mutable_affixdata(),
-                                                       confirmation.item_data().data().affix_data());
-
-  // supercwang 为了保证OSS上ConfirmationKey相同，此处使用trace_confirmation_key（原为confirmation_key）
-  osslog->set_confirmationkey(trace_confirmation_key);
-  osslog->set_unitprice(confirmation.unit_price());
-  osslog->set_totalprice(confirmation.total_price());
-  osslog->set_finalprice(confirmation.final_price());
-  osslog->set_tradeconfirmationtype(confirmation.confirmation_type());
-  // 新增数据
-  osslog->set_roleguid(current_role_guid);
-  osslog->set_otherzoneid(other_zone_id);
-  osslog->set_otheropenid(other_openid);
-  osslog->set_otherroleguid(other_role_guid);
-  osslog->set_rarity(label_rarity_);
-  osslog->set_publishtime(meta_.ticket_publish_timestamp().seconds());
-  // 获取sp
-  auto& key = get_product_key();
-  auto sp_info = global_order_manager::me()->get_current_product_sp_info_by_product_key(key);
-  if (!sp_info) {
-    FCTXLOGERROR(ctx, "get_current_product_sp_info_by_product_key failed by product_key:{}:{}:{}", key.area_code(),
-                 key.trade_market_id(), key.trade_product_id());
-    osslog->set_sp(0);
-  } else {
-    osslog->set_sp(sp_info->total_sp_info().standard_price());
-  }
-
-  // FCTXLOGDEBUG(ctx, "send_tradeordernewconfirmation {}", osslog->ShortDebugString());
-
-  telemetry::oss::send_tradeordernewconfirmation(ctx, base_info, std::move(*osslog));
-}
-
-void order_ticket::write_oss_auction_bid(rpc::context& ctx, const atfw::trade::DTradeBidOrderMeta& bid,
-                                         std::pair<int32_t, int32_t> deal_price_change,
-                                         std::pair<int32_t, int32_t> bid_price_change, bool take_position) {
-  rpc::context::message_holder<tdr2pb::oss::TradeOrderAuctionBid> osslog{ctx};
-  telemetry_oss_player_information base_info;
-  char openid_str[64] = {0};
-
-  atfw::util::string::int2str(openid_str, sizeof(openid_str) - 1, bid.user_key().user_id());
-  base_info.openid = openid_str;
-  base_info.zone_id = bid.user_key().zone_id();
-
-  auto market_cfg = excel::get_ExcelTradeMarket_by_id(meta_.trade_product_key().trade_market_id());
-  if (market_cfg) {
-    osslog->set_pricepoolid(market_cfg->calculate_pool_id());
-  }
-
-  osslog->set_areaid(get_area_code());
-  osslog->set_marketid(get_trade_market_id());
-  osslog->set_productid(get_product_key().trade_product_id());
-  osslog->set_tradeorderticketid(get_order_ticket_id());
-  osslog->set_slotid(get_slot_id());
-  osslog->set_itemtypeid(item_.basic().type_id());
-  osslog->set_itemcount(item_.basic().count());
-  osslog->set_itemguid(item_.basic().guid());
-  osslog->set_itemoriginguid(item_.create_info().origin_guid());
-
-  auto& order_data = meta_.auction_order();
-
-  osslog->set_originprice(order_data.auction_order_meta().origin_price());
-  if (item_.basic().count() > 0) {
-    osslog->set_unitprice(osslog->originprice() / item_.basic().count());
-  } else {
-    osslog->set_unitprice(osslog->originprice());
-  }
-
-  osslog->set_beforedealprice(deal_price_change.first);
-  osslog->set_afterdealprice(deal_price_change.second);
-  osslog->set_beforebidprice(bid_price_change.first);
-  osslog->set_afterbidprice(bid_price_change.second);
-  if (take_position) {
-    osslog->set_takeposition(1);
-  }
-  osslog->set_publisherzoneid(publisher_.zone_id());
-  osslog->set_publisheruserid(publisher_.user_id());
-
-  telemetry::oss::send_tradeorderauctionbid(ctx, base_info, std::move(*osslog));
-}
-
-atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_ticket_key>
+atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_transaction_data>
 order_ticket::mutable_transaction_participator_data(const std::string& transaction_uuid,
                                                     const google::protobuf::Any& data) {
   auto iter_trans = transaction_participator_data_cache_.find(transaction_uuid);
@@ -3360,8 +2853,8 @@ order_ticket::mutable_transaction_participator_data(const std::string& transacti
     return iter_trans->second;
   }
 
-  atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_ticket_key> ret =
-      atfw::memory::object_allocator::make_strong_rc<atfw::trade::trade_order_ticket_key>();
+  atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_transaction_data> ret =
+      atfw::memory::object_allocator::make_strong_rc<atfw::trade::trade_order_transaction_data>();
   if (!ret) {
     return ret;
   }
@@ -3396,7 +2889,7 @@ void order_ticket::remove_transaction_data(rpc::context& ctx, const std::string&
 }
 
 rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
-                                                    const atfw::trade::trade_order_ticket_key& transaction_data) {
+                                                    const atfw::trade::trade_order_transaction_data& transaction_data) {
   if (!is_purchase_order() && !is_sales_order()) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_INVAILD_DATA);
   }
@@ -3409,10 +2902,10 @@ rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
   do {
     if (is_sales_order()) {
       // 出售单判定商品余量
-      int32_t total_item_count = 0;
+      int64_t total_item_count = 0;
       for (int i = 0; i < transaction_data.event_data_size(); ++i) {
-        auto& event_data = transaction_data.event_data(i);
-        if (event_data.event_case() != PROJECT_NAMESPACE_ID::trade_order_transaction_event_log::kConfirmation) {
+        const auto& event_data = transaction_data.event_data(i);
+        if (event_data.event_case() != atfw::trade::trade_order_transaction_event_log::kConfirmation) {
           ret = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_CONFIRMATION;
           break;
         }
@@ -3422,20 +2915,20 @@ rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
           break;
         }
 
-        auto& confirmation = event_data.confirmation();
+        const auto& confirmation = event_data.confirmation();
         if (confirmation.confirmation_key() <= 0 ||
             confirmation.confirmation_type() == atfw::trade::EN_TRADE_CONFIRMATION_TYPE_UNKNOWN) {
           ret = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_CONFIRMATION;
           break;
         }
 
-        if (confirmation.sales_item_data().basic().type_id() != item_.basic().type_id() ||
-            confirmation.sales_item_data().basic().count() <= 0) {
+        if (confirmation.sales_item_data().item_basic().type_id() != item_.item_basic().type_id() ||
+            confirmation.sales_item_data().item_basic().count() <= 0) {
           ret = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_CONFIRMATION;
           break;
         }
 
-        total_item_count += confirmation.sales_item_data().basic().count();
+        total_item_count += confirmation.sales_item_data().item_basic().count();
         FWLOGDEBUG("sales order {} left_item_count:{} match_total_count:{}", meta_.trade_order_ticket_id(),
                    meta_.sales_order().left_item_count(), total_item_count);
       }
@@ -3453,10 +2946,10 @@ rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
       }
     } else if (is_purchase_order()) {
       // 订购单判定消耗余量
-      int32_t total_item_count = 0;
+      int64_t total_item_count = 0;
       for (int i = 0; i < transaction_data.event_data_size(); ++i) {
-        auto& event_data = transaction_data.event_data(i);
-        if (event_data.event_case() != PROJECT_NAMESPACE_ID::trade_order_transaction_event_log::kConfirmation) {
+        const auto& event_data = transaction_data.event_data(i);
+        if (event_data.event_case() != atfw::trade::trade_order_transaction_event_log::kConfirmation) {
           ret = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_CONFIRMATION;
           break;
         }
@@ -3466,20 +2959,20 @@ rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
           break;
         }
 
-        auto& confirmation = event_data.confirmation();
+        const auto& confirmation = event_data.confirmation();
         if (confirmation.confirmation_key() <= 0 ||
             confirmation.confirmation_type() == atfw::trade::EN_TRADE_CONFIRMATION_TYPE_UNKNOWN) {
           ret = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_CONFIRMATION;
           break;
         }
 
-        if (confirmation.purchase_item_data().basic().type_id() != item_.basic().type_id() ||
-            confirmation.purchase_item_data().basic().count() <= 0) {
+        if (confirmation.purchase_item_data().item_basic().type_id() != item_.item_basic().type_id() ||
+            confirmation.purchase_item_data().item_basic().count() <= 0) {
           ret = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_CONFIRMATION;
           break;
         }
 
-        total_item_count += confirmation.purchase_item_data().basic().count();
+        total_item_count += confirmation.purchase_item_data().item_basic().count();
         FWLOGDEBUG("pruchase order {} left_price:{} match_total_count:{}", meta_.trade_order_ticket_id(),
                    meta_.purchase_order().left_price(), total_item_count);
       }
@@ -3507,8 +3000,8 @@ rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
   RPC_RETURN_CODE(ret);
 }
 
-rpc::result_code_type order_ticket::do_transcation_event(rpc::context& ctx,
-                                                         const atfw::trade::trade_order_ticket_key& transaction_data) {
+rpc::result_code_type order_ticket::do_transcation_event(
+    rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data) {
   if (!is_purchase_order() && !is_sales_order()) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_INVAILD_DATA);
   }
@@ -3520,25 +3013,25 @@ rpc::result_code_type order_ticket::do_transcation_event(rpc::context& ctx,
     if (is_sales_order()) {
       // 出售单判定商品余量
       for (int i = 0; i < transaction_data.event_data_size(); ++i) {
-        auto& event_data = transaction_data.event_data(i);
-        if (event_data.event_case() != PROJECT_NAMESPACE_ID::trade_order_transaction_event_log::kConfirmation) {
+        const auto& event_data = transaction_data.event_data(i);
+        if (event_data.event_case() != atfw::trade::trade_order_transaction_event_log::kConfirmation) {
           continue;
         }
 
-        auto& confirmation = event_data.confirmation();
+        const auto& confirmation = event_data.confirmation();
         if (confirmation.confirmation_key() <= 0 ||
             confirmation.confirmation_type() == atfw::trade::EN_TRADE_CONFIRMATION_TYPE_UNKNOWN) {
           continue;
         }
 
-        if (confirmation.sales_item_data().basic().type_id() != item_.basic().type_id() ||
-            confirmation.sales_item_data().basic().count() <= 0) {
+        if (confirmation.sales_item_data().item_basic().type_id() != item_.item_basic().type_id() ||
+            confirmation.sales_item_data().item_basic().count() <= 0) {
           continue;
         }
 
-        int32_t sales_item_count = confirmation.sales_item_data().basic().count();
+        int64_t sales_item_count = confirmation.sales_item_data().item_basic().count();
         if (sales_item_count > meta_.sales_order().left_item_count()) {
-          FCTXLOGWARNING(ctx, "{} should sale item {}:{}, but left only {}", *this, item_.basic().type_id(),
+          FCTXLOGWARNING(ctx, "{} should sale item {}:{}, but left only {}", *this, item_.item_basic().type_id(),
                          sales_item_count, meta_.sales_order().left_item_count());
           sales_item_count = meta_.sales_order().left_item_count();
         }
@@ -3555,34 +3048,34 @@ rpc::result_code_type order_ticket::do_transcation_event(rpc::context& ctx,
     } else if (is_purchase_order()) {
       // 订购单判定消耗余量
       for (int i = 0; i < transaction_data.event_data_size(); ++i) {
-        auto& event_data = transaction_data.event_data(i);
-        if (event_data.event_case() != PROJECT_NAMESPACE_ID::trade_order_transaction_event_log::kConfirmation) {
+        const auto& event_data = transaction_data.event_data(i);
+        if (event_data.event_case() != atfw::trade::trade_order_transaction_event_log::kConfirmation) {
           continue;
         }
 
-        auto& confirmation = event_data.confirmation();
+        const auto& confirmation = event_data.confirmation();
         if (confirmation.confirmation_key() <= 0 ||
             confirmation.confirmation_type() == atfw::trade::EN_TRADE_CONFIRMATION_TYPE_UNKNOWN) {
           continue;
         }
 
-        if (confirmation.purchase_item_data().basic().type_id() != item_.basic().type_id() ||
-            confirmation.purchase_item_data().basic().count() <= 0) {
+        if (confirmation.purchase_item_data().item_basic().type_id() != item_.item_basic().type_id() ||
+            confirmation.purchase_item_data().item_basic().count() <= 0) {
           continue;
         }
 
-        int32_t purchase_item_count = confirmation.sales_item_data().basic().count();
+        int64_t purchase_item_count = confirmation.sales_item_data().item_basic().count();
         if (purchase_item_count > meta_.purchase_order().left_item_count()) {
-          FCTXLOGWARNING(ctx, "{} should purchase item {}:{}, but left only {}", *this, item_.basic().type_id(),
+          FCTXLOGWARNING(ctx, "{} should purchase item {}:{}, but left only {}", *this, item_.item_basic().type_id(),
                          purchase_item_count, meta_.purchase_order().left_item_count());
           purchase_item_count = meta_.purchase_order().left_item_count();
         }
 
-        int32_t left_price = meta_.purchase_order().left_price();
-        if (confirmation.purchase_item_data().basic().count() >= left_price) {
+        int64_t left_price = meta_.purchase_order().left_price();
+        if (confirmation.purchase_item_data().item_basic().count() >= left_price) {
           left_price = 0;
         } else {
-          left_price -= confirmation.purchase_item_data().basic().count();
+          left_price -= confirmation.purchase_item_data().item_basic().count();
         }
 
         make_unchecked_confirmation(ctx, confirmation, purchase_item_count);
@@ -3646,8 +3139,8 @@ const atfw::trade::DTradeAuctionMeta& order_ticket::get_auction_meta() const noe
 }
 
 namespace {
-static int32_t auction_price_cal(int32_t bid_price_percentage, int32_t price) {
-  int64_t ret = static_cast<int64_t>((static_cast<int64_t>(price) * (100 + bid_price_percentage)) / 10);
+static int64_t auction_price_cal(int32_t bid_price_percentage, int64_t price) {
+  int64_t ret = (price * (100 + bid_price_percentage)) / 10;
   int64_t left = ret % 10;
   ret = ret / 10;
   if (left >= 5) {
@@ -3666,7 +3159,7 @@ bool order_ticket::make_db_new_dirty(rpc::context& ctx) {
   }
 
   if (!db_save_interval_dirty_) {
-    db_save_next_inverval_time_ = atfw::util::time::time_utility::get_now();
+    db_save_next_inverval_time_ = std::chrono::system_clock::to_time_t(ctx.logical_now());
     db_save_interval_dirty_ = true;
     global_order_manager::me()->force_trigger_order_ticket_timer(ctx, shared_from_this());
     return true;
@@ -3710,7 +3203,7 @@ int32_t order_ticket::auction_bid(rpc::context& ctx, const atfw::trade::DTradeBi
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_SLOT_MOVED;
   }
 
-  if (atfw::util::time::time_utility::get_now() > get_expire_timepoint().first) {
+  if (std::chrono::system_clock::to_time_t(ctx.logical_now()) > get_expire_timepoint().first) {
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_ALREADY_FINISHED;
   }
 
@@ -3727,7 +3220,7 @@ int32_t order_ticket::auction_bid(rpc::context& ctx, const atfw::trade::DTradeBi
 
   auto market_row = excel::get_ExcelTradeMarket_by_id(meta_.trade_product_key().trade_market_id());
   if (market_row == nullptr) {
-    return tgf::EN_ERR_TRADE_MARKET_NOT_FOUND_IN_TBL;
+    return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MARKET_NOT_FOUND_IN_TABLE;
   }
   int32_t bid_price_percentage = market_row->bid_price_percentage();
 
@@ -3737,11 +3230,11 @@ int32_t order_ticket::auction_bid(rpc::context& ctx, const atfw::trade::DTradeBi
   bool need_subscribe = false;
   PROJECT_NAMESPACE_ID::DUserIDKey unsubscribe_key;
 
-  int32_t old_price = meta_.auction_order().bid_order_meta().price();
-  int32_t old_current_price = meta_.auction_order().auction_order_meta().current_price();
+  int64_t old_price = meta_.auction_order().bid_order_meta().price();
+  int64_t old_current_price = meta_.auction_order().auction_order_meta().current_price();
 
-  int32_t min_bid_price = 0;
-  int32_t fixed_price = meta_.auction_order().auction_order_meta().fixed_price();
+  int64_t min_bid_price = 0;
+  int64_t fixed_price = meta_.auction_order().auction_order_meta().fixed_price();
 
   if (old_price == 0) {
     // 没人出过价
@@ -3767,7 +3260,7 @@ int32_t order_ticket::auction_bid(rpc::context& ctx, const atfw::trade::DTradeBi
     ret = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_BID_FAILED;
 
     // 自己出价抬价
-    int32_t new_price = auction_price_cal(bid_price_percentage, bid_data.price());
+    int64_t new_price = auction_price_cal(bid_price_percentage, bid_data.price());
     new_price = new_price > old_price ? old_price : new_price;
 
     if (new_price > old_current_price) {
@@ -3813,7 +3306,7 @@ int32_t order_ticket::auction_bid(rpc::context& ctx, const atfw::trade::DTradeBi
     protobuf_copy_message(*meta_.mutable_auction_order()->mutable_bid_order_meta(), bid_data);
     protobuf_copy_message(other_client_profile_, bider_client_profile);
 
-    int32_t new_price = 0;
+    int64_t new_price = 0;
     // 分为两种情况
     if (fixed_price != 0 && bid_data.price() >= fixed_price) {
       // 存在一口价且高于一口价
@@ -3896,9 +3389,7 @@ int32_t order_ticket::auction_bid(rpc::context& ctx, const atfw::trade::DTradeBi
     confirm_trading(ctx);
   }
 
-  // OSS Log
-  write_oss_auction_bid(ctx, bid_data, {old_current_price, meta_.auction_order().auction_order_meta().current_price()},
-                        {old_price, meta_.auction_order().bid_order_meta().price()}, need_subscribe);
+  // TODO(any): OSSLOG
   return ret;
 }
 
@@ -3947,7 +3438,7 @@ int32_t order_ticket::send_standalone_wal_message(rpc::context& ctx, uint64_t se
     return PROJECT_NAMESPACE_ID::EN_SUCCESS;
   }
 
-  int32_t ret = rpc::game::trade_order_ticket_event_sync(ctx, server_id, *notify_msg);
+  int32_t ret = rpc::lobby::trade_order_ticket_event_sync(ctx, server_id, *notify_msg);
   if (0 != ret) {
     FCTXLOGERROR(ctx, "{} send send_standalone_wal_message to server {:#x} failed, res: {}({})", *this, server_id, ret,
                  protobuf_mini_dumper_get_error_msg(ret));
@@ -4032,7 +3523,7 @@ int32_t order_ticket::fetch_lock(rpc::context& ctx, const atfw::trade::trade_ord
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_LOCK_TIMEOUT;
   }
 
-  if (!fetch_lockable(fetch_lock_data.lock_by_server_id(), fetch_lock_data.lock_by_server_name(),
+  if (!fetch_lockable(ctx, fetch_lock_data.lock_by_server_id(), fetch_lock_data.lock_by_server_name(),
                       fetch_lock_data.lock_type())) {
     if (global_order_manager::me()->is_open_pressure_test()) {
       FWLOGWARNING("order {} is_purchase {} fetch locked by {} {} {}.failed to new fetch lock {} {} {}",

@@ -465,8 +465,7 @@ message table_mail_global_index {
 
 // ======================== 交易行表 ========================
 
-// Original table 1031.
-message TABLE_TRADE_PRODUCT_HISTOGRAM {
+message table_trade_product_histogram {
   // clang-format off
   option (atframework.database_table) = {
     index: {
@@ -474,23 +473,22 @@ message TABLE_TRADE_PRODUCT_HISTOGRAM {
       key_fields: "deployment_environment"
       key_fields: "area_code"
       key_fields: "trade_market_id"
-      key_fields: "order_type"
       key_fields: "trade_product_id"
-      kl: {}
+      kl: {
+        max_list_length: 84
+      }
     }
   };
   // clang-format on
   string deployment_environment = 101;
   int32 area_code = 102;
   int32 trade_market_id = 103;
-  int32 order_type = 104;
-  int32 trade_product_id = 105;
-  int64 timestamp = 106;
+  int32 trade_product_id = 104;
+  int64 timestamp = 105;
 
   atframework.trade.table_trade_product_metric_blob_data product_metric = 108;
 }
 
-// Original table 1032.
 message table_trade_slot_histogram {
   // clang-format off
   option (atframework.database_table) = {
@@ -499,7 +497,9 @@ message table_trade_slot_histogram {
       key_fields: "deployment_environment"
       key_fields: "area_code"
       key_fields: "slot_id"
-      kl: {}
+      kl: {
+        max_list_length: 84
+      }
     }
   };
   // clang-format on
@@ -521,6 +521,10 @@ message table_trade_order_ticket_detail {
       key_fields: "trade_order_tick_id"
       kv: {
         enable_cas: true
+        partly_save: {
+          name: "mutable_data"
+          fields: "order_detail_unstable"
+        }
       }
     }
   };
@@ -543,7 +547,10 @@ message table_trade_order_ticket_slot {
       key_fields: "area_code"
       key_fields: "order_type"
       key_fields: "slot_id"
-      kl: {}
+      km: {
+        enable_cas: true
+        map_keys: "slice_index"
+      }
     }
   };
   // clang-format on
@@ -556,7 +563,6 @@ message table_trade_order_ticket_slot {
   atframework.trade.table_trade_order_ticket_slot_blob_data order_meta = 107;
 }
 
-// Original table 1044.
 message table_trade_matchmaking_recycle {
   // clang-format off
   option (atframework.database_table) = {
@@ -578,4 +584,28 @@ message table_trade_matchmaking_recycle {
   int32 product_id = 104;
 
   atframework.trade.table_trade_matchmaking_product_recycle_blob_data product_recycle = 106;
+}
+
+message table_trade_product_price_pool {
+  // clang-format off
+  option (atframework.database_table) = {
+    index: {
+      name: "table_trade_product_price_pool"
+      key_fields: "deployment_environment"
+      key_fields: "area_code"
+      key_fields: "pool_id"
+      key_fields: "product_id"
+      kl: {
+        max_list_length: 84
+      }
+    }
+  };
+  // clang-format on
+  string deployment_environment = 101;
+  int32 area_code = 102;
+  int32 pool_id = 103;
+  int32 product_id = 104;
+  int64 timestamp = 105;
+
+  atframework.trade.table_trade_product_calculate_pool_blob_data product_metric_blob_data = 106;
 }
