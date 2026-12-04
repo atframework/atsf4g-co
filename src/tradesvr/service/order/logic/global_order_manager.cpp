@@ -5,9 +5,9 @@
 
 #include <opentelemetry/semconv/incubating/rpc_attributes.h>
 
-//clang-format off
+// clang-format off
 #include <config/compiler/protobuf_prefix.h>
-//clang-format on
+// clang-format on
 
 #include <google/protobuf/duration.pb.h>
 #include <protocol/common/svr.trade.common.pb.h>
@@ -18,9 +18,9 @@
 #include <protocol/pbdesc/com.struct.trade.pb.h>
 #include <protocol/pbdesc/svr.const.err.pb.h>
 
-//clang-format off
+// clang-format off
 #include <config/compiler/protobuf_suffix.h>
-//clang-format on
+// clang-format on
 
 #include <atframe/modules/etcd_module.h>
 
@@ -65,9 +65,16 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <limits>
+#include <list>
+#include <map>
 #include <memory>
+#include <string>
+#include <tuple>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "data/order_utility.h"
@@ -80,6 +87,14 @@
 #  define PROJECT_TRADE_DEBUG_TRACE_ORDER 1
 #else
 #  define PROJECT_TRADE_DEBUG_TRACE_ORDER 0
+#endif
+
+#ifdef max
+#  undef max
+#endif
+
+#ifdef min
+#  undef min
 #endif
 
 namespace {
@@ -146,31 +161,32 @@ struct global_order_manager::slot_data_order_type_db_slice_set {
 
 #define DEBUG_SP_CACHE_INFO(price_key, info_map)                                                                     \
   do {                                                                                                               \
-    FWLOGDEBUG("DEBUG--price_key:{}:{}:{} info in cache---", price_key.area_code(), price_key.price_pool_id(),       \
-               price_key.trade_product_id());                                                                        \
-    for (auto& pair : info_map) {                                                                                    \
+    FWLOGDEBUG("DEBUG--price_key:{}:{}:{} info in cache---", (price_key).area_code(), (price_key).price_pool_id(),   \
+               (price_key).trade_product_id());                                                                      \
+    for (auto& pair : (info_map)) {                                                                                  \
       FWLOGDEBUG("cycle_idx:{} standard_price:{}", static_cast<int32_t>(pair.first), pair.second->standard_price()); \
     }                                                                                                                \
   } while (false);
 
-#define SUM_OF_LOCAL_DEAL_STAT(out_stat, in_stat)                                                               \
-  do {                                                                                                          \
-    out_stat.set_total_price(out_stat.total_price() + in_stat.total_price());                                   \
-    out_stat.set_total_count(out_stat.total_count() + in_stat.total_count());                                   \
-    if (in_stat.max_price() > out_stat.max_price()) {                                                           \
-      out_stat.set_max_price(in_stat.max_price());                                                              \
-    }                                                                                                           \
-    if (in_stat.min_price() > 0 && (0 == out_stat.min_price() || in_stat.min_price() < out_stat.min_price())) { \
-      out_stat.set_min_price(in_stat.min_price());                                                              \
-    }                                                                                                           \
+#define SUM_OF_LOCAL_DEAL_STAT(out_stat, in_stat)                                          \
+  do {                                                                                     \
+    (out_stat).set_total_price((out_stat).total_price() + (in_stat).total_price());        \
+    (out_stat).set_total_count((out_stat).total_count() + (in_stat).total_count());        \
+    if ((in_stat).max_price() > (out_stat).max_price()) {                                  \
+      (out_stat).set_max_price((in_stat).max_price());                                     \
+    }                                                                                      \
+    if ((in_stat).min_price() > 0 &&                                                       \
+        (0 == (out_stat).min_price() || (in_stat).min_price() < (out_stat).min_price())) { \
+      (out_stat).set_min_price((in_stat).min_price());                                     \
+    }                                                                                      \
   } while (false);
 
-#define SUM_OF_LOCAL_DEAL_RATE_STAT(out_stat, in_stat)                          \
-  do {                                                                          \
-    out_stat.set_deal_count(out_stat.deal_count() + in_stat.deal_count());      \
-    if (in_stat.max_premium_price_rate() > out_stat.max_premium_price_rate()) { \
-      out_stat.set_max_premium_price_rate(in_stat.max_premium_price_rate());    \
-    }                                                                           \
+#define SUM_OF_LOCAL_DEAL_RATE_STAT(out_stat, in_stat)                              \
+  do {                                                                              \
+    (out_stat).set_deal_count((out_stat).deal_count() + (in_stat).deal_count());    \
+    if ((in_stat).max_premium_price_rate() > (out_stat).max_premium_price_rate()) { \
+      (out_stat).set_max_premium_price_rate((in_stat).max_premium_price_rate());    \
+    }                                                                               \
   } while (false);
 
 global_order_manager::global_order_manager()
@@ -247,7 +263,8 @@ int global_order_manager::tick() {
   rpc::telemetry::tracer tick_tracer;
   rpc::telemetry::trace_attribute_pair_type tracer_attributes[] = {
       {opentelemetry::semconv::rpc::kRpcSystemName, "internal"},
-      {opentelemetry::semconv::rpc::kRpcMethod, "global_order_manager/tick"}};
+      {opentelemetry::semconv::rpc::kRpcMethod, "global_order_manager/tick"},
+  };
   if (has_event) {
     rpc::telemetry::trace_start_option trace_start_option;
     trace_start_option.dispatcher = nullptr;
@@ -264,7 +281,7 @@ int global_order_manager::tick() {
   timers_.tick(timer_point);
 
   // 多个模块共享时间片配置
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
   std::chrono::system_clock::duration cpu_time_per_tick =
       protobuf_to_chrono_duration<std::chrono::system_clock::duration>(order_server_cfg.cpu_time_per_tick());
   if (cpu_time_per_tick < std::chrono::milliseconds{4}) {
@@ -290,6 +307,9 @@ int global_order_manager::tick() {
   // Slot Leak checking
   if (last_leak_checking_slot_index_ < atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE && !is_task_system_busy) {
     ret += tick_slot_leak_checking(ctx, frame_area_slots, now, tick_start, io_events_per_tick, cpu_time_per_tick);
+  }
+  if (!is_task_system_busy && !onsale_leak_check_areas_.empty()) {
+    tick_slot_onsale_leak_checking(std::max<uint32_t>(500, order_server_cfg.global_index_leak_checking_round_count()));
   }
 
   // Global index leak checking
@@ -328,7 +348,7 @@ int global_order_manager::tick() {
       if (!market.second) {
         continue;
       }
-      pending_timer_actions_.push_back([market_id = market.second->id()](rpc::context& child_ctx) {
+      pending_timer_actions_.emplace_back([market_id = market.second->id()](rpc::context& child_ctx) {
         auto result = rpc::async_invoke(
             child_ctx, "global_order_manager.refresh_global_top_sale_and_top_premium_product_info",
             [market_id](rpc::context& load_ctx) -> rpc::result_code_type {
@@ -356,7 +376,7 @@ int global_order_manager::tick() {
 }
 
 int global_order_manager::init() {
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
 
   next_global_index_leak_check_timepoint_ = std::chrono::system_clock::from_time_t(0);
   slot_distribute_version_ =
@@ -448,7 +468,7 @@ int global_order_manager::reload() {
       tradesvr_order_get_service_cfg().metrics_order_ticket_time_histogram_bucket_count();
   last_push_bucket_index_ = 0;
 
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
   io_events_per_tick_current_ = order_server_cfg.io_events_per_tick_max();
   if (io_events_per_tick_current_ <= 0) {
     io_events_per_tick_current_ = 256;
@@ -461,7 +481,7 @@ int global_order_manager::reload() {
 
   std::chrono::system_clock::duration global_index_leak_check_interval =
       std::chrono::duration_cast<std::chrono::system_clock::duration>(
-          std::chrono::seconds{order_server_cfg.global_index_leak_check_interval().seconds()} +
+          std::chrono::seconds(order_server_cfg.global_index_leak_check_interval().seconds()) +
           std::chrono::nanoseconds{order_server_cfg.global_index_leak_check_interval().nanos()});
   if (global_index_leak_check_interval < std::chrono::minutes{1}) {
     global_index_leak_check_interval =
@@ -478,7 +498,7 @@ int global_order_manager::reload() {
   for (const auto& price_key : pending_db_load_price_key_) {
     current_pending_db_load_price_key.insert(price_key);
   }
-  for (auto& pool_pair : calculate_pool_map) {
+  for (const auto& pool_pair : calculate_pool_map) {
     int32_t calculate_pool_id = std::get<0>(pool_pair.first);
     const auto* sharing_market_product_map =
         excel::get_trade_product_sharing_makert_by_calculate_pool_id(calculate_pool_id);
@@ -486,7 +506,7 @@ int global_order_manager::reload() {
       continue;
     }
 
-    for (auto& sharing_product_pair : *sharing_market_product_map) {
+    for (const auto& sharing_product_pair : *sharing_market_product_map) {
       int32_t product_id = sharing_product_pair.first;
       atfw::trade::DTradeStandardPriceKey price_key;
       price_key.set_area_code(area_code);
@@ -497,7 +517,7 @@ int global_order_manager::reload() {
           finished_db_load_price_key_.find(price_key) == finished_db_load_price_key_.end() &&
           failed_db_load_price_key_.find(price_key) == failed_db_load_price_key_.end()) {
         pending_db_load_price_key_.insert(price_key);
-        pending_timer_actions_.push_back([price_key](rpc::context& child_ctx) {
+        pending_timer_actions_.emplace_back([price_key](rpc::context& child_ctx) {
           global_order_manager::me()->async_load_trade_market_calculate_pool_standard_price_db(child_ctx, price_key);
         });
       }
@@ -578,7 +598,7 @@ void global_order_manager::ready() {
 
   int32_t area_code = 0;
   const auto& calculate_pool_map = excel::get_ExcelTradeMarket_all_of_calculate_pool_id();
-  for (auto& pool_pair : calculate_pool_map) {
+  for (const auto& pool_pair : calculate_pool_map) {
     int32_t calculate_pool_id = std::get<0>(pool_pair.first);
 
     // 加载结算池商品表
@@ -653,7 +673,8 @@ void global_order_manager::refresh_order_index(rpc::context& parent_ctx) {
 
   rpc::telemetry::trace_attribute_pair_type tracer_attributes[] = {
       {opentelemetry::semconv::rpc::kRpcSystemName, "internal"},
-      {opentelemetry::semconv::rpc::kRpcMethod, "global_order_manager/refresh_order_index"}};
+      {opentelemetry::semconv::rpc::kRpcMethod, "global_order_manager/refresh_order_index"},
+  };
 
   rpc::context ctx{parent_ctx, rpc::telemetry::trace_inherit_options{rpc::context::parent_mode::kParent, false}};
   rpc::telemetry::trace_start_option start_option;
@@ -674,7 +695,7 @@ void global_order_manager::refresh_order_index(rpc::context& parent_ctx) {
     slot_data_set_type* slot_data = nullptr;
     mutable_slot_data(ctx, order_ticket_pair.second->get_area_code(), order_ticket_pair.second->get_slot_id(), false,
                       slot_lifetime, slot_data);
-    if (!slot_lifetime || !slot_data) {
+    if (!slot_lifetime || (slot_data == nullptr)) {
       continue;
     }
 
@@ -776,7 +797,7 @@ rpc::result_code_type global_order_manager::mutable_readable_order_ticket(
 
   obj_ptr->refresh_feature_limit(ctx);
 
-  output = obj_ptr;
+  output = std::move(obj_ptr);
   RPC_RETURN_CODE(ret);
 }
 
@@ -856,12 +877,12 @@ rpc::result_code_type global_order_manager::mutable_writeable_order_ticket(
 
   obj_ptr->refresh_feature_limit(ctx);
 
-  output = obj_ptr;
+  output = std::move(obj_ptr);
   RPC_RETURN_CODE(ret);
 }
 
 int32_t global_order_manager::async_mutable_writeable_order_ticket(
-    rpc::context& ctx, atfw::util::memory::strong_rc_ptr<order_ticket> order_ticket_ptr) {
+    rpc::context& ctx, const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
   if (!order_ticket_ptr) {
     return PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
   }
@@ -895,7 +916,7 @@ int32_t global_order_manager::async_mutable_writeable_order_ticket(
 }
 
 int32_t global_order_manager::async_save_order_ticket(
-    rpc::context& ctx, atfw::util::memory::strong_rc_ptr<order_ticket> order_ticket_ptr) {
+    rpc::context& ctx, const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
   if (!order_ticket_ptr) {
     return PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
   }
@@ -1067,9 +1088,9 @@ void global_order_manager::fetch_sales_order(rpc::context& ctx, const atfw::trad
   }
 
   int32_t order_type = static_cast<int32_t>(atfw::trade::DTradeOrderTicketMeta::kSalesOrder);
-  auto price_unit = &req.price_id_bound_info();
+  const auto* price_unit = &req.price_id_bound_info();
 
-  for (auto& slot_id : req.slot_ids()) {
+  for (const auto& slot_id : req.slot_ids()) {
     if (slot_id <= 0) {
       rsp.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_AREA_CODE);
       continue;
@@ -1081,7 +1102,7 @@ void global_order_manager::fetch_sales_order(rpc::context& ctx, const atfw::trad
     atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
     slot_data_set_type* slot_data = nullptr;
     mutable_slot_data(ctx, req.product_key().area_code(), slot_id, true, slot_group, slot_data);
-    if (!slot_group || !slot_data) {
+    if (!slot_group || (slot_data == nullptr)) {
       continue;
     }
 
@@ -1145,7 +1166,7 @@ void global_order_manager::fetch_purchase_order(rpc::context& ctx,
 
   std::vector<const atfw::trade::SSTradeOrderPriceIdBoundUnit*> prices;
   prices.reserve(static_cast<size_t>(req.price_id_bound_infos_size()));
-  for (auto& price_unit : req.price_id_bound_infos()) {
+  for (const auto& price_unit : req.price_id_bound_infos()) {
     prices.push_back(&price_unit);
   }
   // 从后向前搜，增加匹配命中率
@@ -1156,7 +1177,7 @@ void global_order_manager::fetch_purchase_order(rpc::context& ctx,
 
   int32_t order_type = static_cast<int32_t>(atfw::trade::DTradeOrderTicketMeta::kPurchaseOrder);
 
-  for (auto& slot_id : req.slot_ids()) {
+  for (const auto& slot_id : req.slot_ids()) {
     if (slot_id <= 0) {
       rsp.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_AREA_CODE);
       continue;
@@ -1168,7 +1189,7 @@ void global_order_manager::fetch_purchase_order(rpc::context& ctx,
     atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
     slot_data_set_type* slot_data = nullptr;
     mutable_slot_data(ctx, req.product_key().area_code(), slot_id, true, slot_group, slot_data);
-    if (!slot_group || !slot_data) {
+    if (!slot_group || (slot_data == nullptr)) {
       continue;
     }
 
@@ -1252,12 +1273,12 @@ int32_t global_order_manager::fetch_lock(rpc::context& ctx, const atfw::trade::S
   int64_t lock_failed_counter = 0;
   int64_t lock_success_counter = 0;
 
-  for (auto& lock_product : req.try_lock()) {
+  for (const auto& lock_product : req.try_lock()) {
     if (!is_valid_area_code(lock_product.product_key().area_code())) {
       invalid_area_codes.insert(lock_product.product_key().area_code());
       continue;
     }
-    auto result_product = rsp.add_locked();
+    auto* result_product = rsp.add_locked();
     if (nullptr == result_product) {
       FCTXLOGERROR(ctx, "malloc product {}:{}:{} failed", lock_product.product_key().area_code(),
                    lock_product.product_key().trade_market_id(), lock_product.product_key().trade_product_id());
@@ -1266,9 +1287,9 @@ int32_t global_order_manager::fetch_lock(rpc::context& ctx, const atfw::trade::S
     protobuf_copy_message(*result_product->mutable_product_key(), lock_product.product_key());
     result_product->set_order_type(lock_product.order_type());
 
-    auto type_index_ptr =
+    auto* type_index_ptr =
         get_global_type_index_set(global_index_, lock_product.product_key().area_code(), lock_product.order_type());
-    if (!type_index_ptr) {
+    if (type_index_ptr == nullptr) {
       FWLOGDEBUG("area_code {}, order_type {} type_index_ptr not found", lock_product.product_key().area_code(),
                  lock_product.order_type());
       continue;
@@ -1291,7 +1312,7 @@ int32_t global_order_manager::fetch_lock(rpc::context& ctx, const atfw::trade::S
 
     std::vector<const atfw::trade::SSTradeOrderPriceIdBoundUnit*> prices;
     prices.reserve(static_cast<size_t>(lock_product.lock_unit_size()));
-    for (auto& price_unit : lock_product.lock_unit()) {
+    for (const auto& price_unit : lock_product.lock_unit()) {
       prices.push_back(&price_unit);
     }
 
@@ -1305,7 +1326,7 @@ int32_t global_order_manager::fetch_lock(rpc::context& ctx, const atfw::trade::S
     }
 
     for (auto& lock_bound : prices) {
-      auto result_unit = result_product->add_lock_unit();
+      auto* result_unit = result_product->add_lock_unit();
       auto area_code = lock_product.product_key().area_code();
       auto market_id = lock_product.product_key().trade_market_id();
       auto product_id = lock_product.product_key().trade_product_id();
@@ -1378,7 +1399,7 @@ int32_t global_order_manager::fetch_lock(rpc::context& ctx, const atfw::trade::S
     }
   }
 
-  for (auto& invalid_area_code : invalid_area_codes) {
+  for (const auto& invalid_area_code : invalid_area_codes) {
     rsp.add_invalid_area_codes(invalid_area_code);
   }
 
@@ -1405,12 +1426,12 @@ int32_t global_order_manager::fetch_unlock(rpc::context& ctx, const atfw::trade:
   int64_t unlock_failed_counter = 0;
   int64_t unlock_success_counter = 0;
 
-  for (auto& lock_product : req.unlock()) {
+  for (const auto& lock_product : req.unlock()) {
     if (!is_valid_area_code(lock_product.product_key().area_code())) {
       invalid_area_codes.insert(lock_product.product_key().area_code());
       continue;
     }
-    auto result_product = rsp.add_unlocked();
+    auto* result_product = rsp.add_unlocked();
     if (nullptr == result_product) {
       FCTXLOGERROR(ctx, "malloc product {}:{}:{} failed", lock_product.product_key().area_code(),
                    lock_product.product_key().trade_market_id(), lock_product.product_key().trade_product_id());
@@ -1418,7 +1439,7 @@ int32_t global_order_manager::fetch_unlock(rpc::context& ctx, const atfw::trade:
     }
     protobuf_copy_message(*result_product->mutable_product_key(), lock_product.product_key());
 
-    for (auto& order_ticket_id : lock_product.trade_order_ticket_id()) {
+    for (const auto& order_ticket_id : lock_product.trade_order_ticket_id()) {
       auto iter_order_ticket = global_index_.id_index.find(order_ticket_id);
       if (iter_order_ticket == global_index_.id_index.end()) {
         continue;
@@ -1439,7 +1460,7 @@ int32_t global_order_manager::fetch_unlock(rpc::context& ctx, const atfw::trade:
     }
   }
 
-  for (auto& invalid_area_code : invalid_area_codes) {
+  for (const auto& invalid_area_code : invalid_area_codes) {
     rsp.add_invalid_area_codes(invalid_area_code);
   }
 
@@ -1601,8 +1622,8 @@ int32_t global_order_manager::recommend(rpc::context& ctx, const atfw::trade::DT
   }
 
   // 推荐分推荐（Batch）
-  for (auto& batch_query : query.batch_rule()) {
-    auto batch_result = output.add_batch_result();
+  for (const auto& batch_query : query.batch_rule()) {
+    auto* batch_result = output.add_batch_result();
     if (nullptr == batch_result) {
       FCTXLOGERROR(ctx, "malloc DTradeRecommendOrderTicketBasicResult for {} failed", batch_query.ShortDebugString());
       continue;
@@ -1679,7 +1700,7 @@ int32_t global_order_manager::recommend(rpc::context& ctx, const atfw::trade::DT
 }
 
 void global_order_manager::force_trigger_order_ticket_timer(
-    rpc::context& ctx, atfw::util::memory::strong_rc_ptr<order_ticket> order_ticket_ptr) {
+    rpc::context& ctx, const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
   if (!order_ticket_ptr) {
     return;
   }
@@ -1732,7 +1753,7 @@ global_order_manager::mutable_product_time_histogram(
 }
 
 void global_order_manager::update_metrics_product_time_histogram_data(
-    atfw::util::memory::strong_rc_ptr<order_ticket> order_ticket_ptr) {
+    const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
   if (!order_ticket_ptr) {
     return;
   }
@@ -1857,7 +1878,7 @@ void global_order_manager::save_order_price_stat_brief(
 
   // 商品单个价格信息（最低价等）
   do {
-    if (!order_single_price_stat_ptr) {
+    if (order_single_price_stat_ptr == nullptr) {
       break;
     }
     // 填充product_single_price_info的价格信息
@@ -1877,15 +1898,15 @@ void global_order_manager::save_order_price_stat_brief(
 
 void global_order_manager::fetch_product_by_index(rpc::context& ctx, const atfw::trade::SSTradeOrderProductLoadReq& req,
                                                   atfw::trade::SSTradeOrderProductLoadRsp& rsp) {
-  for (auto& order_key : req.product_order_key()) {
-    auto& key = order_key.product_key();
+  for (const auto& order_key : req.product_order_key()) {
+    const auto& key = order_key.product_key();
     int32_t slot_id = order_key.order_slot_id();
     int32_t ret = 0;
     do {
       atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
       slot_data_set_type* slot_data = nullptr;
       mutable_slot_data(ctx, key.area_code(), slot_id, false, slot_group, slot_data);
-      if (!slot_group || !slot_data) {
+      if (!slot_group || (slot_data == nullptr)) {
         FWLOGDEBUG("Not found slot data by slot_id:{}", slot_id);
         ret = PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
         break;
@@ -1974,14 +1995,15 @@ void global_order_manager::fetch_product_by_index(rpc::context& ctx, const atfw:
         break;
       }
 
-      auto mute_order_info = rsp.add_product_detail();
+      auto* mute_order_info = rsp.add_product_detail();
       // 裁剪同步到client的统计数据（非相关不同步）
       save_product_stat_info(*slot_data, {order_key.order_type(), order_key.need_price_pool(), key}, *mute_order_info,
                              order_key.cycle_id());
-
     } while (false);
 
-    if (ret != 0) rsp.set_result_code(ret);
+    if (ret != 0) {
+      rsp.set_result_code(ret);
+    }
   }
 }
 
@@ -2245,7 +2267,9 @@ bool global_order_manager::is_slot_local_auction_slot_running(const slot_data_se
 
 bool global_order_manager::slot_data_set_type::contains_ticket(const order_ticket::ptr_type& ticket) const {
   auto active = slot_order_ticket_id_index.find(ticket->get_order_ticket_id());
-  if (active != slot_order_ticket_id_index.end()) return active->second == ticket;
+  if (active != slot_order_ticket_id_index.end()) {
+    return active->second == ticket;
+  }
   auto recycled = slot_order_ticket_recycle_id_index.find(ticket->get_order_ticket_id());
   return recycled != slot_order_ticket_recycle_id_index.end() && recycled->second.second == ticket;
 }
@@ -2399,7 +2423,6 @@ bool global_order_manager::remove_from_slot(slot_data_set_type& slot_data, int64
     if (iter_type->second.id_index.empty() && iter_type->second.product_index.empty()) {
       slot_data.slot_order_ticket_type_id_index.erase(iter_type);
     }
-
   } while (false);
 
   order_ticket::manager_accessor::set_stored_slot_product_key(*order_ticket_ptr, atfw::trade::DTradeMarketProductKey());
@@ -2474,48 +2497,24 @@ global_order_manager::next_slot_load_db_timepoint(slot_data_set_type& slot_data,
   }
 
   return_type tick_timepoint{false, "", std::chrono::system_clock::from_time_t(0)};
-  // 场景二，Slot迁入，写保护时间
-  if (local_server_id == slot_data.purchase_db_data.service_instance_id) {
-    // 写保护时间
-    if (slot_data.purchase_db_data.writable_timepoint > now) {
-      if (!std::get<0>(tick_timepoint) || slot_data.purchase_db_data.writable_timepoint < std::get<2>(tick_timepoint)) {
-        tick_timepoint =
-            return_type{true, "purchase slot move in and load", slot_data.purchase_db_data.writable_timepoint};
-      }
-    } else if (!is_slot_local_purchase_slot_running(slot_data)) {
-      // 写保护结束
-      if (!std::get<0>(tick_timepoint) || now < std::get<2>(tick_timepoint)) {
-        tick_timepoint = return_type{true, "purchase slot move in and load", now};
-      }
+  // 迁入时，读库必须同时等到写保护和加载退避结束。
+  auto consider_load = [&](const slot_data_order_type_db_data& data, bool running, gsl::string_view reason) {
+    if (data.service_instance_id != local_server_id || running) {
+      return;
     }
-  }
-  if (local_server_id == slot_data.sales_db_data.service_instance_id) {
-    // 写保护时间
-    if (slot_data.sales_db_data.writable_timepoint > now) {
-      if (!std::get<0>(tick_timepoint) || slot_data.sales_db_data.writable_timepoint < std::get<2>(tick_timepoint)) {
-        tick_timepoint = return_type{true, "sales slot move in and load", slot_data.sales_db_data.writable_timepoint};
-      }
-    } else if (!is_slot_local_sales_slot_running(slot_data)) {
-      // 写保护结束
-      if (!std::get<0>(tick_timepoint) || now < std::get<2>(tick_timepoint)) {
-        tick_timepoint = return_type{true, "sales slot move in and load", now};
-      }
+    auto next = std::max(now, data.writable_timepoint);
+    if (data.db_data_version == 0) {
+      next = std::max(next, slot_data.next_load_retry_timepoint);
     }
-  }
-  if (local_server_id == slot_data.auction_db_data.service_instance_id) {
-    // 写保护时间
-    if (slot_data.auction_db_data.writable_timepoint > now) {
-      if (!std::get<0>(tick_timepoint) || slot_data.auction_db_data.writable_timepoint < std::get<2>(tick_timepoint)) {
-        tick_timepoint =
-            return_type{true, "auction slot move in and load", slot_data.auction_db_data.writable_timepoint};
-      }
-    } else if (!is_slot_local_auction_slot_running(slot_data)) {
-      // 写保护结束
-      if (!std::get<0>(tick_timepoint) || now < std::get<2>(tick_timepoint)) {
-        tick_timepoint = return_type{true, "auction slot move in and load", now};
-      }
+    if (!std::get<0>(tick_timepoint) || next < std::get<2>(tick_timepoint)) {
+      tick_timepoint = return_type{true, reason, next};
     }
-  }
+  };
+  consider_load(slot_data.purchase_db_data, is_slot_local_purchase_slot_running(slot_data),
+                "purchase slot move in and load");
+  consider_load(slot_data.sales_db_data, is_slot_local_sales_slot_running(slot_data), "sales slot move in and load");
+  consider_load(slot_data.auction_db_data, is_slot_local_auction_slot_running(slot_data),
+                "auction slot move in and load");
 
   return tick_timepoint;
 }
@@ -2664,10 +2663,10 @@ void global_order_manager::process_slot_timer_prepare(
 
   // Writable protect
   if (slot_data.service_slot_version != slot_distribute_version_) {
-    auto& order_server_cfg = tradesvr_order_get_service_cfg();
+    const auto& order_server_cfg = tradesvr_order_get_service_cfg();
     std::chrono::system_clock::duration slot_move_in_writable_protect =
         std::chrono::duration_cast<std::chrono::system_clock::duration>(
-            std::chrono::seconds{order_server_cfg.slot_move_in_writable_protect().seconds()} +
+            std::chrono::seconds(order_server_cfg.slot_move_in_writable_protect().seconds()) +
             std::chrono::nanoseconds{order_server_cfg.slot_move_in_writable_protect().nanos()});
     if (slot_move_in_writable_protect < std::chrono::seconds{1}) {
       slot_move_in_writable_protect =
@@ -2837,12 +2836,10 @@ void global_order_manager::process_slot_timer_post(
   bool is_auction_writable = is_slot_local_auction_slot_writable(slot_data);
 
   // 激活延迟生效的委托单
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
   size_t io_events_per_tick = io_events_per_tick_current_;
   bool is_task_system_busy = task_manager::me()->is_busy() || task_manager::me()->is_busy_warn();
-  size_t stats_slot_io_rpc_counter = stats_slot_io_rpc_counter_;
-
-  stats_slot_io_rpc_counter = stats_slot_io_rpc_counter_;
+  const size_t stats_slot_io_rpc_counter = stats_slot_io_rpc_counter_;
 
   // 强制触发timer，迁出时所有涉及到的订单都需要强制执行一次定时器以降低定时器间隔
   while (!slot_data.slot_order_ticket_force_process_timer.empty() &&
@@ -3004,8 +3001,8 @@ void global_order_manager::process_slot_timer_post(
   } while (false);
 
   // GC
-  uint64_t quick_gc_count;
-  time_t quick_gc_timeout_offset;
+  uint64_t quick_gc_count = 0;
+  time_t quick_gc_timeout_offset = 0;
   if (closing_) {
     quick_gc_count = 0;
     quick_gc_timeout_offset = tradesvr_order_get_service_cfg().order_ticket_recycle_cleanup_timeout().seconds() -
@@ -3049,10 +3046,10 @@ void global_order_manager::process_slot_timer_checking(
     slot_data_set_type& slot_data) {
   auto now = ctx.logical_now();
   if (slot_data.next_leak_check_timepoint < now) {
-    auto& order_server_cfg = tradesvr_order_get_service_cfg();
+    const auto& order_server_cfg = tradesvr_order_get_service_cfg();
     std::chrono::system_clock::duration slot_leak_check_interval =
         std::chrono::duration_cast<std::chrono::system_clock::duration>(
-            std::chrono::seconds{order_server_cfg.slot_leak_check_interval().seconds()} +
+            std::chrono::seconds(order_server_cfg.slot_leak_check_interval().seconds()) +
             std::chrono::nanoseconds{order_server_cfg.slot_leak_check_interval().nanos()});
     if (slot_leak_check_interval < std::chrono::minutes{1}) {
       slot_leak_check_interval =
@@ -3179,7 +3176,7 @@ rpc::result_code_type global_order_manager::process_slot_load_product(
       db_table->set_trade_product_id(key.trade_product_id());
       db_table->set_timestamp(cur_cycle_ts);
       auto* mute_blob = db_table->mutable_product_metric();
-      protobuf_copy_message(*(mute_blob->mutable_product_key()), key);
+      protobuf_copy_message(*mute_blob->mutable_product_key(), key);
 
       mute_blob->mutable_statistics_of_cycle()->mutable_timestamp()->set_seconds(cur_cycle_ts);
       mute_blob->mutable_statistics_of_cycle()->set_version(1);
@@ -3239,7 +3236,7 @@ rpc::result_code_type global_order_manager::load_trade_market_calculate_pool_sta
     }
     const auto& blob_data = (*record.message)->product_metric_blob_data();
     update_calculate_pool_price_info(blob_data.price_key(), blob_data.product_standard_price_summary(), false);
-    auto& standard_price_info = blob_data.product_standard_price_summary().total_standard_price();
+    const auto& standard_price_info = blob_data.product_standard_price_summary().total_standard_price();
     FWLOGDEBUG("---load from db by price_key:{}:{}:{} cycle_idx:{} standard_price:{}", price_key.area_code(),
                price_key.price_pool_id(), price_key.trade_product_id(), standard_price_info.timestamp().seconds(),
                standard_price_info.standard_price());
@@ -3254,14 +3251,15 @@ int32_t global_order_manager::load_trade_market_calculate_pool_standard_price_db
   FWLOGINFO("load_trade_market_calculate_pool_standard_price_db_by_pool_id by area_code:{} calculate_pool_id:{}",
             area_code, calculate_pool_id);
 
-  auto sharing_market_product_map = excel::get_trade_product_sharing_makert_by_calculate_pool_id(calculate_pool_id);
-  if (!sharing_market_product_map) {
+  const auto* sharing_market_product_map =
+      excel::get_trade_product_sharing_makert_by_calculate_pool_id(calculate_pool_id);
+  if (sharing_market_product_map == nullptr) {
     FWLOGERROR("excel::get_trade_product_sharing_makert_by_calculate_pool_id failed by calculate_pool_id:{}",
                calculate_pool_id);
     return PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
   }
 
-  for (auto& sharing_product_pair : *sharing_market_product_map) {
+  for (const auto& sharing_product_pair : *sharing_market_product_map) {
     int32_t product_id = sharing_product_pair.first;
     atfw::trade::DTradeStandardPriceKey price_key;
     price_key.set_area_code(area_code);
@@ -3270,7 +3268,7 @@ int32_t global_order_manager::load_trade_market_calculate_pool_standard_price_db
     if (!pending_db_load_price_key_.insert(price_key).second) {
       continue;
     }
-    pending_timer_actions_.push_back([price_key](rpc::context& child_ctx) {
+    pending_timer_actions_.emplace_back([price_key](rpc::context& child_ctx) {
       global_order_manager::me()->async_load_trade_market_calculate_pool_standard_price_db(child_ctx, price_key);
     });
   }
@@ -3311,7 +3309,7 @@ void global_order_manager::append_finished_db_load_price_key_set(const atfw::tra
 void global_order_manager::db_load_failed_product_calculate_pool() {
   for (const auto& price_key : failed_db_load_price_key_) {
     pending_db_load_price_key_.insert(price_key);
-    pending_timer_actions_.push_back([price_key](rpc::context& child_ctx) {
+    pending_timer_actions_.emplace_back([price_key](rpc::context& child_ctx) {
       global_order_manager::me()->async_load_trade_market_calculate_pool_standard_price_db(child_ctx, price_key);
     });
   }
@@ -3319,7 +3317,7 @@ void global_order_manager::db_load_failed_product_calculate_pool() {
 }
 
 void global_order_manager::process_slot_load(rpc::context& ctx,
-                                             atfw::util::memory::strong_rc_ptr<slot_data_group_type> lifetime,
+                                             const atfw::util::memory::strong_rc_ptr<slot_data_group_type>& lifetime,
                                              slot_data_set_type& slot_data, bool load_purchase, bool load_sales,
                                              bool load_auction) {
   FWLOGINFO("slot {}:{}({}) start to load. purchase: {}, sales: {}, auction: {}", slot_data.area_code,
@@ -3340,7 +3338,7 @@ void global_order_manager::process_slot_load(rpc::context& ctx,
         rpc::result_code_type::value_type ret = 0;
 
         {
-          auto reset_task = gsl::finally([&]() {
+          auto reset_task = gsl::finally([&] {
             if (task_type_trait::get_task_id(slot_ptr->io_task) == child_ctx.get_task_context().task_id) {
               task_type_trait::reset_task(slot_ptr->io_task);
             }
@@ -3378,7 +3376,7 @@ void global_order_manager::process_slot_load(rpc::context& ctx,
           // 如果需要保存则重置一下下次保存时间
           if (slot_ptr->purchase_db_data.db_data_version != 0 || slot_ptr->sales_db_data.db_data_version != 0 ||
               slot_ptr->auction_db_data.db_data_version != 0) {
-            auto& order_server_cfg = tradesvr_order_get_service_cfg();
+            const auto& order_server_cfg = tradesvr_order_get_service_cfg();
 
             if (global_order_manager::me()->closing_) {
               slot_ptr->next_save_timepoint =
@@ -3409,7 +3407,7 @@ void global_order_manager::process_slot_load(rpc::context& ctx,
                protobuf_mini_dumper_get_error_msg(*invoke_result.get_error()));
 
     // 启动失败则等一会儿再重试
-    auto& order_server_cfg = tradesvr_order_get_service_cfg();
+    const auto& order_server_cfg = tradesvr_order_get_service_cfg();
 
     if (load_purchase) {
       slot_data.purchase_db_data.writable_timepoint =
@@ -3459,9 +3457,9 @@ rpc::result_code_type global_order_manager::process_slot_load_by_type_internal(r
                                                                                slot_data_set_type& slot_data,
                                                                                int32_t order_type) {
   // 多种类型订单，统一在一个函数内处理，逻辑相同，仅Type不同
-  gsl::string_view order_type_log_str;
-  slot_data_order_type_db_data* db_data_ptr = nullptr;
-  std::tie(order_type_log_str, db_data_ptr) = get_slot_order_type_db_data(slot_data, order_type);
+  const auto order_type_data = get_slot_order_type_db_data(slot_data, order_type);
+  const auto order_type_log_str = order_type_data.first;
+  auto* db_data_ptr = order_type_data.second;
   if (nullptr == db_data_ptr) {
     FWLOGERROR("slot {}:{} wrong order_type {}", slot_data.area_code, slot_data.slot_id, order_type);
     RPC_RETURN_CODE(0);
@@ -3514,7 +3512,6 @@ rpc::result_code_type global_order_manager::process_slot_load_by_type_internal(r
     } else if ((res == 0 && records.empty()) || res == PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND ||
                res == PROJECT_NAMESPACE_ID::err::EN_DB_RECORD_NOT_FOUND) {
       if (map_key.slice_index != 0) {
-        slot_data.db_operation_continue_error_count = 0;
         res = 0;
         break;
       }
@@ -3546,10 +3543,10 @@ rpc::result_code_type global_order_manager::process_slot_load_by_type_internal(r
                  res, protobuf_mini_dumper_get_error_msg(res));
 
       // 启动失败则等一会儿再重试
-      auto& order_server_cfg = tradesvr_order_get_service_cfg();
+      const auto& order_server_cfg = tradesvr_order_get_service_cfg();
       std::chrono::system_clock::duration slot_move_in_writable_protect_retry =
           std::chrono::duration_cast<std::chrono::system_clock::duration>(
-              std::chrono::seconds{order_server_cfg.slot_move_in_writable_protect_retry().seconds()} +
+              std::chrono::seconds(order_server_cfg.slot_move_in_writable_protect_retry().seconds()) +
               std::chrono::nanoseconds{order_server_cfg.slot_move_in_writable_protect_retry().nanos()});
       if (slot_move_in_writable_protect_retry < std::chrono::seconds{1}) {
         slot_move_in_writable_protect_retry =
@@ -3582,8 +3579,6 @@ rpc::result_code_type global_order_manager::process_slot_load_by_type_internal(r
                 db_data_ptr->db_dirty_version);
 
       loading->data_slice.emplace_back(*db_table);
-
-      slot_data.db_operation_continue_error_count = 0;
 
       // 没读取完移出了则放弃后续读取
       if (db_data_ptr->service_instance_id != logic_config::me()->get_local_server_id()) {
@@ -3637,7 +3632,7 @@ rpc::result_code_type global_order_manager::process_slot_load_by_type_internal(r
       }
     }
 
-    for (auto& stat_data : blob_data.product_statistics_process()) {
+    for (const auto& stat_data : blob_data.product_statistics_process()) {
       // stat info
       auto& stat_info = slot_data.local_slot_product_price_stat_index[stat_data.product_key()];
       protobuf_copy_message(stat_info, stat_data.statistics_of_cycle());
@@ -3652,7 +3647,7 @@ rpc::result_code_type global_order_manager::process_slot_load_by_type_internal(r
             stat_data.statistics_of_cycle().order_price(), *stat_info.mutable_order_price());
       }
       // 确保即使slot迁移 version总保持最新 防止version回退
-      stat_info.set_version(std::max(stat_info.version(), atfw::util::time::time_utility::get_sys_now() * 1000000 +
+      stat_info.set_version(std::max(stat_info.version(), (atfw::util::time::time_utility::get_sys_now() * 1000000) +
                                                               atfw::util::time::time_utility::get_now_usec()));
     }
   }
@@ -3677,6 +3672,7 @@ rpc::result_code_type global_order_manager::process_slot_load_by_type_internal(r
     slot_data.slot_order_ticket_force_process_timer.remove_if(
         [&slot_data](const order_ticket::ptr_type& ticket) { return !ticket || !slot_data.contains_ticket(ticket); });
   }
+  slot_data.db_operation_continue_error_count = 0;
   db_data_ptr->db_data_version = db_data_ptr->current_loading_data_version;
   ++db_data_ptr->db_dirty_version;
   db_data_ptr->db_saved_version = db_data_ptr->db_dirty_version;
@@ -3698,13 +3694,13 @@ rpc::result_code_type global_order_manager::process_slot_load_by_type_internal(r
 }
 
 void global_order_manager::reset_slot_load_retry_timeout(slot_data_set_type& slot_data) {
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
   std::chrono::system_clock::duration slot_load_db_retry_interval_unit =
       random_duration(order_server_cfg.slot_load_db_retry_interval_unit(),
                       order_server_cfg.slot_load_db_retry_interval_random(), std::chrono::seconds{1});
   std::chrono::system_clock::duration slot_load_db_retry_interval_max =
       std::chrono::duration_cast<std::chrono::system_clock::duration>(
-          std::chrono::seconds{order_server_cfg.slot_load_db_retry_interval_max().seconds()} +
+          std::chrono::seconds(order_server_cfg.slot_load_db_retry_interval_max().seconds()) +
           std::chrono::nanoseconds{order_server_cfg.slot_load_db_retry_interval_max().nanos()});
   if (slot_load_db_retry_interval_max < std::chrono::seconds{1}) {
     slot_load_db_retry_interval_max =
@@ -3729,7 +3725,7 @@ void global_order_manager::reset_slot_move_out_save_timepoint(slot_data_set_type
     return;
   }
 
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
 
   if (closing_mode) {
     auto cleanup_delay =
@@ -3762,14 +3758,14 @@ namespace {
 static void process_slot_save_append_db_table(
     std::list<PROJECT_NAMESPACE_ID::table_trade_order_ticket_slot>& data_slice, int32_t area_code, int32_t slot_id,
     int32_t order_type, int32_t slice_index, bool more_slice,
-    PROJECT_NAMESPACE_ID::table_trade_order_ticket_slot&& db_table) {
+    PROJECT_NAMESPACE_ID::table_trade_order_ticket_slot& db_table) {
   db_table.set_deployment_environment(static_cast<std::string>(logic_config::me()->get_deployment_environment_name()));
   db_table.set_area_code(area_code);
   db_table.set_order_type(order_type);
   db_table.set_slot_id(slot_id);
   db_table.set_slice_index(slice_index);
 
-  auto blob_data = db_table.mutable_order_meta();
+  auto* blob_data = db_table.mutable_order_meta();
   if (nullptr != blob_data) {
     blob_data->set_more_meta_slice(more_slice);
   }
@@ -3791,9 +3787,9 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
                                                                                slot_data_set_type& slot_data,
                                                                                int32_t order_type) {
   // 多种类型订单，统一在一个函数内处理，逻辑相同，仅Type不同
-  gsl::string_view order_type_log_str;
-  slot_data_order_type_db_data* db_data_ptr = nullptr;
-  std::tie(order_type_log_str, db_data_ptr) = get_slot_order_type_db_data(slot_data, order_type);
+  const auto order_type_data = get_slot_order_type_db_data(slot_data, order_type);
+  const auto order_type_log_str = order_type_data.first;
+  auto* db_data_ptr = order_type_data.second;
   if (nullptr == db_data_ptr) {
     FWLOGERROR("slot {}:{} wrong order_type {}", slot_data.area_code, slot_data.slot_id, order_type);
     RPC_RETURN_CODE(0);
@@ -3817,7 +3813,7 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
     // 第一个分片用于存储商品统计数据
     int32_t current_slice_index = 0;
     {
-      auto blob_data = db_table.mutable_order_meta();
+      auto* blob_data = db_table.mutable_order_meta();
       // stat info
       int ret = process_slot_save_product_sale_stat(ctx, slot_data, *blob_data->mutable_product_statistics_process());
       if (ret < 0) {
@@ -3844,7 +3840,7 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
       }
 
       if (dumped_set != nullptr) {
-        for (auto& order_ticket_inst : *dumped_set) {
+        for (const auto& order_ticket_inst : *dumped_set) {
           if (!order_ticket_inst.second) {
             continue;
           }
@@ -3853,11 +3849,10 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
             continue;
           }
 
-          auto blob_data = db_table.mutable_order_meta();
+          auto* blob_data = db_table.mutable_order_meta();
           if (blob_data->meta_size() >= order_ticket_max_count_per_slot) {
             process_slot_save_append_db_table(db_data_ptr->current_saving_slot_slices->data_slice, slot_data.area_code,
-                                              slot_data.slot_id, order_type, current_slice_index, true,
-                                              std::move(db_table));
+                                              slot_data.slot_id, order_type, current_slice_index, true, db_table);
 
             ++current_slice_index;
             blob_data = db_table.mutable_order_meta();
@@ -3878,11 +3873,10 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
           continue;
         }
 
-        auto blob_data = db_table.mutable_order_meta();
+        auto* blob_data = db_table.mutable_order_meta();
         if (blob_data->meta_size() >= order_ticket_max_count_per_slot) {
           process_slot_save_append_db_table(db_data_ptr->current_saving_slot_slices->data_slice, slot_data.area_code,
-                                            slot_data.slot_id, order_type, current_slice_index, true,
-                                            std::move(db_table));
+                                            slot_data.slot_id, order_type, current_slice_index, true, db_table);
           ++current_slice_index;
           blob_data = db_table.mutable_order_meta();
         }
@@ -3894,7 +3888,7 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
 
     if (current_slice_index == 0 || db_table.order_meta().meta_size() > 0) {
       process_slot_save_append_db_table(db_data_ptr->current_saving_slot_slices->data_slice, slot_data.area_code,
-                                        slot_data.slot_id, order_type, current_slice_index, false, std::move(db_table));
+                                        slot_data.slot_id, order_type, current_slice_index, false, db_table);
     }
   }
 
@@ -3907,7 +3901,7 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
       slot_data.manager->global_metrics_increase_io_counter();
     }
     uint64_t version = db_data_ptr->db_data_version;
-    auto meta_size = slice->order_meta().meta_szie();
+    auto meta_size = slice->order_meta().meta_size();
     auto res =
         RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_slot::replace_by_map_key(ctx, {&slice, 1}, version));
     if (saving != db_data_ptr->current_saving_slot_slices) {
@@ -3928,7 +3922,7 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
 
     FWLOGINFO("slot {}:{}({}) save slice {} of {} to db success, order count: {}, version: {}, dirty version: {}",
               slot_data.area_code, slot_data.slot_id, reinterpret_cast<const void*>(&slot_data), slice->slice_index(),
-              order_type_log_str, meta_size, db_data_ptr->current_saving_dirty_version);
+              order_type_log_str, meta_size, version, db_data_ptr->current_saving_dirty_version);
   }
 
   slot_data.db_operation_continue_error_count = 0;
@@ -3953,8 +3947,8 @@ rpc::result_code_type::value_type global_order_manager::process_slot_save_produc
     rpc::context&, slot_data_set_type& slot_data,
     ::google::protobuf::RepeatedPtrField<atfw::trade::table_trade_product_metric_blob_data>& out_list) {
   for (auto& pair : slot_data.local_slot_product_price_stat_index) {
-    auto mute_product_stat = out_list.Add();
-    auto mute_stat_detail = mute_product_stat->mutable_statistics_of_cycle();
+    auto* mute_product_stat = out_list.Add();
+    auto* mute_stat_detail = mute_product_stat->mutable_statistics_of_cycle();
 
     protobuf_copy_message(*mute_product_stat->mutable_product_key(), pair.first);
     protobuf_copy_message(*mute_stat_detail, pair.second);
@@ -3967,19 +3961,25 @@ rpc::result_code_type::value_type global_order_manager::process_slot_save_produc
   return 0;
 }
 
+// The caller's slot group stays owned through the returned coroutine.
 rpc::result_code_type global_order_manager::process_slot_save_purchase(
+    // NOLINTNEXTLINE(performance-unnecessary-value-param)
     rpc::context& ctx, atfw::util::memory::strong_rc_ptr<slot_data_group_type>, slot_data_set_type& slot_data) {
   return global_order_manager::me()->process_slot_save_internal(ctx, slot_data,
                                                                 atfw::trade::DTradeOrderTicketMeta::kPurchaseOrder);
 }
 
+// The caller's slot group stays owned through the returned coroutine.
 rpc::result_code_type global_order_manager::process_slot_save_sales(
+    // NOLINTNEXTLINE(performance-unnecessary-value-param)
     rpc::context& ctx, atfw::util::memory::strong_rc_ptr<slot_data_group_type>, slot_data_set_type& slot_data) {
   return global_order_manager::me()->process_slot_save_internal(ctx, slot_data,
                                                                 atfw::trade::DTradeOrderTicketMeta::kSalesOrder);
 }
 
+// The caller's slot group stays owned through the returned coroutine.
 rpc::result_code_type global_order_manager::process_slot_save_auction(
+    // NOLINTNEXTLINE(performance-unnecessary-value-param)
     rpc::context& ctx, atfw::util::memory::strong_rc_ptr<slot_data_group_type>, slot_data_set_type& slot_data) {
   return global_order_manager::me()->process_slot_save_internal(ctx, slot_data,
                                                                 atfw::trade::DTradeOrderTicketMeta::kAuctionOrder);
@@ -4001,14 +4001,14 @@ void global_order_manager::on_slot_meta_order_type_loaded(rpc::context& /*ctx*/,
                                                           int32_t order_type) {
   uint64_t local_server_id = logic_config::me()->get_local_server_id();
   //! FIXME(owent): 临时触发更新商品缓存，后面要改成index服务来心跳确认
-  for (auto& market_group_cfg : excel::get_ExcelTradeCommodity_all_of_market_id()) {
+  for (const auto& market_group_cfg : excel::get_ExcelTradeCommodity_all_of_market_id()) {
     if (market_group_cfg.second->empty()) {
       continue;
     }
 
     bool market_order_type_checked = false;
 
-    for (auto& commodify_cfg : *market_group_cfg.second) {
+    for (const auto& commodify_cfg : *market_group_cfg.second) {
       if (!commodify_cfg) {
         continue;
       }
@@ -4145,7 +4145,7 @@ void global_order_manager::on_slot_order_type_move_out(rpc::context& ctx, slot_d
   if (slot_data.move_out_save_timepoint <= now) {
     reset_slot_move_out_save_timepoint(slot_data, closing_);
 
-    auto& order_server_cfg = tradesvr_order_get_service_cfg();
+    const auto& order_server_cfg = tradesvr_order_get_service_cfg();
     if (closing_) {
       if (slot_data.next_save_retry_timepoint >=
           now + protobuf_to_system_clock(order_server_cfg.slot_save_db_stop_retry_interval_base()) +
@@ -4161,9 +4161,7 @@ void global_order_manager::on_slot_order_type_move_out(rpc::context& ctx, slot_d
 
 void global_order_manager::process_slot_order_type_move_out(rpc::context& /*ctx*/, slot_data_set_type& slot_data,
                                                             int32_t order_type) {
-  gsl::string_view order_type_log_str;
-  slot_data_order_type_db_data* db_data_ptr = nullptr;
-  std::tie(order_type_log_str, db_data_ptr) = get_slot_order_type_db_data(slot_data, order_type);
+  auto* db_data_ptr = get_slot_order_type_db_data(slot_data, order_type).second;
   if (nullptr == db_data_ptr) {
     FWLOGERROR("slot {}:{} wrong order_type {}", slot_data.area_code, slot_data.slot_id, order_type);
     return;
@@ -4190,7 +4188,6 @@ void global_order_manager::process_slot_order_type_move_out(rpc::context& /*ctx*
       process_slot_data_cleanup(slot_data);
     }
   }
-  return;
 }
 
 void global_order_manager::process_slot_data_cleanup(slot_data_set_type& slot_data) {
@@ -4298,7 +4295,7 @@ void global_order_manager::process_slot_order_type_db_data_cleanup(slot_data_ord
 }
 
 void global_order_manager::reset_slot_save_retry_timeout(slot_data_set_type& slot_data, bool closing_mode) {
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
 
   if (closing_mode) {
     slot_data.next_save_retry_timepoint =
@@ -4314,7 +4311,7 @@ void global_order_manager::reset_slot_save_retry_timeout(slot_data_set_type& slo
 
   std::chrono::system_clock::duration slot_save_db_retry_interval_max =
       std::chrono::duration_cast<std::chrono::system_clock::duration>(
-          std::chrono::seconds{order_server_cfg.slot_save_db_retry_interval_max().seconds()} +
+          std::chrono::seconds(order_server_cfg.slot_save_db_retry_interval_max().seconds()) +
           std::chrono::nanoseconds{order_server_cfg.slot_save_db_retry_interval_max().nanos()});
   if (slot_save_db_retry_interval_max < std::chrono::seconds{1}) {
     slot_save_db_retry_interval_max =
@@ -4333,14 +4330,14 @@ void global_order_manager::reset_slot_save_retry_timeout(slot_data_set_type& slo
 }
 
 void global_order_manager::process_slot_save(rpc::context& ctx,
-                                             atfw::util::memory::strong_rc_ptr<slot_data_group_type> lifetime,
+                                             const atfw::util::memory::strong_rc_ptr<slot_data_group_type>& lifetime,
                                              slot_data_set_type& slot_data, bool save_purchase, bool save_sales,
                                              bool save_auction) {
   FWLOGINFO("slot {}:{}({}) start to save. purchase: {}, sales: {}, auction: {}", slot_data.area_code,
             slot_data.slot_id, reinterpret_cast<const void*>(&slot_data), save_purchase ? "yes" : "no",
             save_sales ? "yes" : "no", save_auction ? "yes" : "no");
 
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
 
   auto task_timeout = protobuf_to_system_clock(order_server_cfg.slot_io_task_timeout());
   if (task_timeout < std::chrono::seconds{1}) {
@@ -4354,7 +4351,7 @@ void global_order_manager::process_slot_save(rpc::context& ctx,
         rpc::result_code_type::value_type ret = 0;
 
         {
-          auto reset_task = gsl::finally([&]() {
+          auto reset_task = gsl::finally([&] {
             if (task_type_trait::get_task_id(slot_ptr->io_task) == child_ctx.get_task_context().task_id) {
               task_type_trait::reset_task(slot_ptr->io_task);
             }
@@ -4473,7 +4470,7 @@ gsl::string_view global_order_manager::mark_order_ticket_slot_order_type_dirty(
   if (res >= 0 && nullptr == slot_data) {
     return "can not mutable slot data";
   }
-  if (!slot_group || !slot_data) {
+  if (!slot_group || (slot_data == nullptr)) {
     return "can not mutable slot group";
   }
   if (res < 0) {
@@ -4526,9 +4523,7 @@ gsl::string_view global_order_manager::mark_order_ticket_slot_order_type_dirty(
 }
 
 bool global_order_manager::has_slot_order_type_ticket(slot_data_set_type& slot_data, int32_t order_type) noexcept {
-  gsl::string_view order_type_log_str;
-  slot_data_order_type_db_data* db_data_ptr = nullptr;
-  std::tie(order_type_log_str, db_data_ptr) = get_slot_order_type_db_data(slot_data, order_type);
+  const auto* db_data_ptr = get_slot_order_type_db_data(slot_data, order_type).second;
   if (nullptr == db_data_ptr) {
     FWLOGERROR("slot {}:{} wrong order_type {}", slot_data.area_code, slot_data.slot_id, order_type);
     return false;
@@ -4547,9 +4542,7 @@ bool global_order_manager::is_slot_order_type_dirty(slot_data_order_type_db_data
 }
 
 void global_order_manager::mark_slot_order_type_dirty(slot_data_set_type& slot_data, int32_t order_type) noexcept {
-  gsl::string_view order_type_log_str;
-  slot_data_order_type_db_data* db_data_ptr = nullptr;
-  std::tie(order_type_log_str, db_data_ptr) = get_slot_order_type_db_data(slot_data, order_type);
+  auto* db_data_ptr = get_slot_order_type_db_data(slot_data, order_type).second;
   if (nullptr == db_data_ptr) {
     FWLOGERROR("slot {}:{} wrong order_type {}", slot_data.area_code, slot_data.slot_id, order_type);
     return;
@@ -4571,7 +4564,7 @@ void global_order_manager::mark_slot_order_type_dirty(slot_data_order_type_db_da
 }
 
 bool global_order_manager::is_slot_order_type_empty(slot_data_set_type& slot_data, int32_t order_type) {
-  auto order_type_int = static_cast<int32_t>(order_type);
+  auto order_type_int = order_type;
   if (slot_data.slot_order_ticket_type_id_index.find(order_type_int) ==
       slot_data.slot_order_ticket_type_id_index.end()) {
     return true;
@@ -4619,18 +4612,18 @@ void global_order_manager::process_slot_leak_checking(
     time_t now_sec = std::chrono::system_clock::to_time_t(now);
     time_t time_tolerate = logic_config::me()->get_const_settings().time_tolerate();
 
-    auto& order_server_cfg = tradesvr_order_get_service_cfg();
+    const auto& order_server_cfg = tradesvr_order_get_service_cfg();
     std::chrono::system_clock::duration create_protect_interval =
         std::chrono::duration_cast<std::chrono::system_clock::duration>(
-            std::chrono::seconds{order_server_cfg.slot_move_in_writable_protect().seconds()} +
+            std::chrono::seconds(order_server_cfg.slot_move_in_writable_protect().seconds()) +
             std::chrono::nanoseconds{order_server_cfg.slot_move_in_writable_protect().nanos()});
 
     create_protect_interval += std::chrono::duration_cast<std::chrono::system_clock::duration>(
-        std::chrono::seconds{order_server_cfg.slot_load_db_retry_interval_unit().seconds()} +
+        std::chrono::seconds(order_server_cfg.slot_load_db_retry_interval_unit().seconds()) +
         std::chrono::nanoseconds{order_server_cfg.slot_load_db_retry_interval_unit().nanos()});
 
     create_protect_interval += std::chrono::duration_cast<std::chrono::system_clock::duration>(
-        std::chrono::seconds{order_server_cfg.slot_load_db_retry_interval_random().seconds()} +
+        std::chrono::seconds(order_server_cfg.slot_load_db_retry_interval_random().seconds()) +
         std::chrono::nanoseconds{order_server_cfg.slot_load_db_retry_interval_random().nanos()});
 
     create_protect_interval +=
@@ -4658,7 +4651,7 @@ void global_order_manager::process_slot_leak_checking(
         setup_order_ticket_timer_and_price_index(ctx, leak_order_ticket, false);
       } else {
         process_recycle_order_ticket(ctx, leak_order_ticket);
-      };
+      }
     }
   }
 
@@ -4666,10 +4659,10 @@ void global_order_manager::process_slot_leak_checking(
   {
     size_t type_id_count = 0;
     for (auto& type_id_index : slot_data.slot_order_ticket_type_id_index) {
-      size_t current_id_count = static_cast<size_t>(type_id_index.second.id_index.size());
+      size_t current_id_count = type_id_index.second.id_index.size();
       size_t current_type_product_count = 0;
       for (auto& type_product_index : type_id_index.second.product_index) {
-        current_type_product_count += static_cast<size_t>(type_product_index.second.size());
+        current_type_product_count += type_product_index.second.size();
       }
 
       if (current_id_count != current_type_product_count) {
@@ -4700,7 +4693,7 @@ void global_order_manager::process_slot_leak_checking(
         for (auto& product_pair : type_id_index.second.product_index) {
           for (auto& order_ticket_pair : product_pair.second) {
             if (type_id_index.second.id_index.find(order_ticket_pair.first) == type_id_index.second.id_index.end()) {
-              invalid_product_keys.push_back({product_pair.first, order_ticket_pair.first});
+              invalid_product_keys.emplace_back(product_pair.first, order_ticket_pair.first);
             }
           }
         }
@@ -4727,26 +4720,26 @@ void global_order_manager::process_slot_leak_checking(
           }
         }
 
-        current_id_count = static_cast<size_t>(type_id_index.second.id_index.size());
+        current_id_count = type_id_index.second.id_index.size();
       }
 
       type_id_count += current_id_count;
     }
 
-    if (type_id_count != static_cast<size_t>(slot_data.slot_order_ticket_id_index.size())) {
+    if (type_id_count != slot_data.slot_order_ticket_id_index.size()) {
       FWLOGWARNING("trade {} mismatch leak, we will try to remove invalid index", "sum(type id)");
       std::vector<std::pair<int32_t, int64_t>> invalid_ids;
       std::vector<std::pair<int32_t, std::pair<atfw::trade::DTradeMarketProductKey, int64_t>>> invalid_product_keys;
       for (auto& type_id_index : slot_data.slot_order_ticket_type_id_index) {
         for (auto& order_ticket_pair : type_id_index.second.id_index) {
           if (!order_ticket_pair.second) {
-            invalid_ids.push_back({type_id_index.first, order_ticket_pair.first});
+            invalid_ids.emplace_back(type_id_index.first, order_ticket_pair.first);
             continue;
           }
 
           if (slot_data.slot_order_ticket_id_index.end() ==
               slot_data.slot_order_ticket_id_index.find(order_ticket_pair.first)) {
-            invalid_ids.push_back({type_id_index.first, order_ticket_pair.first});
+            invalid_ids.emplace_back(type_id_index.first, order_ticket_pair.first);
             invalid_product_keys.push_back(
                 {type_id_index.first, {order_ticket_pair.second->get_product_key(), order_ticket_pair.first}});
           }
@@ -4791,8 +4784,11 @@ void global_order_manager::process_slot_leak_checking(
   // 检查Move out缓存泄露,
   {
     auto local_server_id = logic_config::me()->get_local_server_id();
-    slot_data_order_type_db_data* order_type_db_data[] = {&slot_data.purchase_db_data, &slot_data.sales_db_data,
-                                                          &slot_data.auction_db_data};
+    slot_data_order_type_db_data* order_type_db_data[] = {
+        &slot_data.purchase_db_data,
+        &slot_data.sales_db_data,
+        &slot_data.auction_db_data,
+    };
     for (auto& db_data_ptr : order_type_db_data) {
       bool clear_move_out = false;
       // 正在迁出是允许临时Move out缓存的
@@ -4808,7 +4804,7 @@ void global_order_manager::process_slot_leak_checking(
         clear_loading = (local_server_id != db_data_ptr->service_instance_id || db_data_ptr->db_data_version > 0) &&
                         !!db_data_ptr->current_loading_slot_slices;
         clear_saving = local_server_id != db_data_ptr->service_instance_id && db_data_ptr->db_data_version <= 0 &&
-                       !!db_data_ptr->current_saving_dirty_version;
+                       !(db_data_ptr->current_saving_dirty_version == 0u);
       }
 
       if (clear_loading || clear_saving || clear_move_out) {
@@ -4850,8 +4846,7 @@ void global_order_manager::process_slot_data_set_leak_checking(rpc::context& ctx
     if (!group_data) {
       continue;
     }
-    for (int i = 0; i < atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE; i++) {
-      const auto& slot_set = group_data->slots[i];
+    for (const auto& slot_set : group_data->slots) {
       process_slot_data_set_leak_checking_internal(ctx, slot_set);
     }
   }
@@ -4899,10 +4894,10 @@ void global_order_manager::tick_slot_distribute(atfw::util::time::time_utility::
       slot_distribute_version_, slot_distribute_etcd_next_revision_action_sequence_);
 
   // 如果保护时间内发生GC，也要延后。否则会误判泄露
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
   std::chrono::system_clock::duration slot_move_in_writable_protect =
       std::chrono::duration_cast<std::chrono::system_clock::duration>(
-          std::chrono::seconds{order_server_cfg.slot_move_in_writable_protect().seconds()} +
+          std::chrono::seconds(order_server_cfg.slot_move_in_writable_protect().seconds()) +
           std::chrono::nanoseconds{order_server_cfg.slot_move_in_writable_protect().nanos()});
   if (slot_move_in_writable_protect < std::chrono::seconds{1}) {
     slot_move_in_writable_protect =
@@ -4985,7 +4980,7 @@ int global_order_manager::tick_pending_timer_action(rpc::context& ctx, atfw::uti
     }
 
     ++triggered_event_count;
-    if ((triggered_event_count & 7) == 0) {
+    if ((triggered_event_count & 7U) == 0) {
       atfw::util::time::time_utility::update();
       now = ctx.logical_now();
       if ((now - tick_start) > cpu_time_per_tick) {
@@ -5003,7 +4998,7 @@ int global_order_manager::tick_slot_leak_collect(rpc::context& ctx,
   int ret = 0;
 
   FWLOGINFO("{}", "start slot leak checking");
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
 
   std::chrono::system_clock::duration slot_leak_check_interval =
       protobuf_to_chrono_duration<std::chrono::system_clock::duration>(order_server_cfg.slot_leak_check_interval());
@@ -5036,8 +5031,8 @@ int global_order_manager::tick_slot_leak_collect(rpc::context& ctx,
       need_remove = true;
 
       // 如果有未保存的数据不能删除,兼容GM改时间
-      for (int32_t i = 0; i < atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE; ++i) {
-        if (!is_slot_removable(area_slot.second->slots[i])) {
+      for (auto& slot : area_slot.second->slots) {
+        if (!is_slot_removable(slot)) {
           if (need_remove) {
             need_remove = false;
           }
@@ -5049,9 +5044,9 @@ int global_order_manager::tick_slot_leak_collect(rpc::context& ctx,
       }
     }
 
-    for (int32_t i = 0; i < atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE; ++i) {
+    for (auto& slot : area_slot.second->slots) {
       if (need_remove) {
-        auto timer_inst = area_slot.second->slots[i].timer_handle.lock();
+        auto timer_inst = slot.timer_handle.lock();
         if (timer_inst) {
           slot_timer_type::remove_timer(*timer_inst);
         }
@@ -5060,7 +5055,7 @@ int global_order_manager::tick_slot_leak_collect(rpc::context& ctx,
   }
 
   // gc area
-  for (auto& area_code : expired_area_codes) {
+  for (const auto& area_code : expired_area_codes) {
     area_slots_.erase(area_code);
     ++ret;
   }
@@ -5071,6 +5066,8 @@ int global_order_manager::tick_slot_leak_collect(rpc::context& ctx,
       mutable_slot_group(ctx, area_code, true);
     }
   }
+
+  start_slot_onsale_leak_checking();
 
   return ret;
 }
@@ -5106,7 +5103,7 @@ int global_order_manager::tick_slot_leak_checking(rpc::context& ctx,
     }
 
     ++triggered_event_count;
-    if ((triggered_event_count & 7) == 0) {
+    if ((triggered_event_count & 7U) == 0) {
       atfw::util::time::time_utility::update();
       now = ctx.logical_now();
     }
@@ -5121,6 +5118,84 @@ int global_order_manager::tick_slot_leak_checking(rpc::context& ctx,
   return ret;
 }
 
+void global_order_manager::start_slot_onsale_leak_checking() {
+  if (onsale_leak_check_areas_.empty()) {
+    for (const auto& area : area_slots_) {
+      onsale_leak_check_areas_.push_back(area.first);
+    }
+  }
+}
+
+void global_order_manager::tick_slot_onsale_leak_checking(size_t budget) {
+  while (budget > 0 && !onsale_leak_check_areas_.empty()) {
+    auto area = area_slots_.find(onsale_leak_check_areas_.back());
+    if (area != area_slots_.end() && area->second) {
+      auto& slot = area->second->slots[onsale_leak_check_slot_];
+      if (!repair_slot_onsale_tickets(slot, budget)) {
+        return;
+      }
+      ++onsale_leak_check_slot_;
+      if (onsale_leak_check_slot_ < atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE) {
+        continue;
+      }
+    } else {
+      --budget;
+    }
+    onsale_leak_check_slot_ = 0;
+    onsale_leak_check_has_product_ = false;
+    onsale_leak_check_ticket_ = std::numeric_limits<int64_t>::min();
+    onsale_leak_check_areas_.pop_back();
+  }
+}
+
+bool global_order_manager::repair_slot_onsale_tickets(slot_data_set_type& slot, size_t& budget) {
+  auto& products = slot.local_slot_product_onsale_ticket_index;
+  auto product = onsale_leak_check_has_product_ ? products.lower_bound(onsale_leak_check_product_) : products.begin();
+  const auto equal = atfw::trade_api::product_key_equal_type{};
+  if (product == products.end()) {
+    --budget;
+  } else if (!equal(onsale_leak_check_product_, product->first)) {
+    onsale_leak_check_ticket_ = std::numeric_limits<int64_t>::min();
+  }
+  for (; product != products.end() && budget > 0; ++product) {
+    const auto& key = product->first;
+    auto& stats = product->second.onsale;
+    auto lookup = [this, &key](int64_t price) { return lookup_onsale_price_range(key.trade_market_id(), price); };
+    auto get_quote = [&slot, &key, &equal](int64_t ticket_id) -> std::pair<int64_t, int64_t> {
+      auto active = slot.slot_order_ticket_id_index.find(ticket_id);
+      if (active == slot.slot_order_ticket_id_index.end()) {
+        return {0, 0};
+      }
+      const auto* ticket = active->second.get();
+      if (ticket == nullptr || !ticket->is_trading() || !ticket->is_writeable() ||
+          !equal(ticket->get_product_key(), key)) {
+        return {0, 0};
+      }
+      return ticket->get_onsale_price();
+    };
+    bool changed = false;
+    const auto count = stats.ticket_count();
+    if (count == 0) {
+      --budget;
+    }
+    const bool done = stats.repair_tickets(onsale_leak_check_ticket_, budget, lookup, get_quote, changed);
+    if (changed) {
+      const auto removed = static_cast<int64_t>(count - stats.ticket_count());
+      metrics_data_.onsale_order_ticket_id_cache_counter.fetch_sub(removed, std::memory_order_release);
+      mark_onsale_stat_dirty(slot, key);
+    }
+    if (!done) {
+      break;
+    }
+    onsale_leak_check_ticket_ = std::numeric_limits<int64_t>::min();
+  }
+  onsale_leak_check_has_product_ = product != products.end();
+  if (onsale_leak_check_has_product_) {
+    protobuf_copy_message(onsale_leak_check_product_, product->first);
+  }
+  return !onsale_leak_check_has_product_;
+}
+
 void global_order_manager::tick_global_index_leak_checking(rpc::context& ctx) {
   if (!global_index_leak_checking_handle_) {
     global_index_leak_checking_handle_ =
@@ -5131,7 +5206,7 @@ void global_order_manager::tick_global_index_leak_checking(rpc::context& ctx) {
     return;
   }
 
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
   if (atfw::util::time::time_utility::sys_now() > next_global_index_leak_check_timepoint_) {
     std::chrono::system_clock::duration global_index_leak_check_interval =
         protobuf_to_chrono_duration<std::chrono::system_clock::duration>(
@@ -5194,7 +5269,7 @@ int global_order_manager::tick_continue_process_slot_checking(rpc::context& ctx,
       }
 
       ++triggered_event_count;
-      if ((triggered_event_count & 7) == 0) {
+      if ((triggered_event_count & 7U) == 0) {
         atfw::util::time::time_utility::update();
         now = ctx.logical_now();
       }
@@ -5208,7 +5283,7 @@ int global_order_manager::tick_continue_process_slot_checking(rpc::context& ctx,
   } else {
     // 如果处于关闭过程中，为了防止slot meta保存饥饿，这里每秒重置一次扫描，触发强制保存
     if (closing_) {
-      if ((last_process_slot_reset_time_ >> 2) != (atfw::util::time::time_utility::get_sys_now() >> 2)) {
+      if ((last_process_slot_reset_time_ / 4) != (atfw::util::time::time_utility::get_sys_now() / 4)) {
         last_process_slot_only_writable_ = true;
         last_process_slot_reset_time_ = atfw::util::time::time_utility::get_sys_now();
       }
@@ -5515,7 +5590,7 @@ void global_order_manager::schedule_slot_timer(atfw::util::memory::strong_rc_ptr
   slot_data.nearest_timer_tick = 0;
 
   slot_data_set_type* slot_data_ptr = &slot_data;
-  pending_timer_actions_.push_back([lifetime = std::move(lifetime), slot_data_ptr](rpc::context& child_ctx) {
+  pending_timer_actions_.emplace_back([lifetime = std::move(lifetime), slot_data_ptr](rpc::context& child_ctx) {
     slot_data_ptr->has_pending_timer_action = false;
 
     global_order_manager::me()->process_slot_timer(child_ctx, lifetime, *slot_data_ptr);
@@ -5526,9 +5601,11 @@ bool global_order_manager::could_be_writable(const atfw::util::memory::strong_rc
                                              slot_data_set_type& slot_data) {
   if (order_ticket_ptr->is_purchase_order()) {
     return could_slot_local_purchase_slot_writable(slot_data);
-  } else if (order_ticket_ptr->is_sales_order()) {
+  }
+  if (order_ticket_ptr->is_sales_order()) {
     return could_slot_local_sales_slot_writable(slot_data);
-  } else if (order_ticket_ptr->is_auction_order()) {
+  }
+  if (order_ticket_ptr->is_auction_order()) {
     return could_slot_local_auction_slot_writable(slot_data);
   }
 
@@ -5549,7 +5626,7 @@ bool global_order_manager::could_be_writable(rpc::context& ctx,
   slot_data_set_type* slot_data = nullptr;
   mutable_slot_data(ctx, order_ticket_ptr->get_area_code(), order_ticket_ptr->get_slot_id(), false, slot_group,
                     slot_data);
-  if (!slot_group || !slot_data) {
+  if (!slot_group || (slot_data == nullptr)) {
     return false;
   }
 
@@ -5571,7 +5648,7 @@ void global_order_manager::setup_order_ticket_timer_and_price_index(
   slot_data_set_type* slot_data = nullptr;
   mutable_slot_data(ctx, order_ticket_ptr->get_area_code(), order_ticket_ptr->get_slot_id(), refresh_visit_time,
                     slot_group, slot_data);
-  if (!slot_group || !slot_data || !slot_data->contains_ticket(order_ticket_ptr)) {
+  if (!slot_group || (slot_data == nullptr) || !slot_data->contains_ticket(order_ticket_ptr)) {
     return;
   }
 
@@ -5775,7 +5852,8 @@ void global_order_manager::setup_order_ticket_timer_and_price_index(
                  timer_type_name, timeout.first, old_timeout.first);
 #endif
       return;
-    } else if (old_timeout.first > 0 && old_timeout.first > timeout.first) {
+    }
+    if (old_timeout.first > 0 && old_timeout.first > timeout.first) {
 #ifdef PROJECT_TRADE_DEBUG_TRACE_ORDER
       FWLOGINFO("{} insert timer({}) timeout {}, replace old timeout: {}", *order_ticket_ptr, timer_type_name,
                 timeout.first, old_timeout.first);
@@ -5941,7 +6019,6 @@ void global_order_manager::update_order_ticket_slot_price_index(
         break;
       }
       product_price_info.set_min_price(new_min_price);
-
     } while (false);
   }
   order_ticket::manager_accessor::set_stored_slot_price_index(*order_ticket_ptr, current_price_index);
@@ -5976,7 +6053,7 @@ void global_order_manager::update_order_ticket_global_price_index(
   if (previous_current_price_index.is_valid()) {
     // The synchronous remove/add pair moves the price index of an order that is still on sale.
     const auto* previous_repricing = repricing_sales_ticket_;
-    auto restore = gsl::finally([this, previous_repricing]() { repricing_sales_ticket_ = previous_repricing; });
+    auto restore = gsl::finally([this, previous_repricing] { repricing_sales_ticket_ = previous_repricing; });
     repricing_sales_ticket_ = is_trading && order_ticket_ptr->is_sales_order() ? order_ticket_ptr.get() : nullptr;
     internal_algorithm_for_order_ticket_price::remove_global_current_price_index(
         ctx, *this, previous_current_price_index, order_ticket_ptr);
@@ -5999,7 +6076,7 @@ void global_order_manager::update_order_ticket_global_price_index(
 
   // standard_price on sale metrics
   if (order_ticket_ptr->is_trading() && order_ticket_ptr->is_sales_order()) {
-    auto& key = order_ticket_ptr->get_product_key();
+    const auto& key = order_ticket_ptr->get_product_key();
     mutable_standard_price_count_metrics_data(key.area_code(), key.trade_market_id(), key.trade_product_id(),
                                               check_product_is_in_sale_main_slot(key, slot_data));
   }
@@ -6008,9 +6085,13 @@ void global_order_manager::update_order_ticket_global_price_index(
 const global_order_manager::order_ticket_price_map_type* global_order_manager::find_onsale_price_index(
     int32_t area_code, int32_t market_id, int32_t product_id) {
   auto* sales = get_global_type_index_set(global_index_, area_code, atfw::trade::DTradeOrderTicketMeta::kSalesOrder);
-  if (sales == nullptr) return nullptr;
+  if (sales == nullptr) {
+    return nullptr;
+  }
   auto mode = sales->price_mode_price_index.find(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT);
-  if (mode == sales->price_mode_price_index.end()) return nullptr;
+  if (mode == sales->price_mode_price_index.end()) {
+    return nullptr;
+  }
   atfw::trade::DTradeMarketProductKey key;
   key.set_area_code(area_code);
   key.set_trade_market_id(market_id);
@@ -6068,7 +6149,7 @@ global_order_manager::global_type_index_data_type* global_order_manager::mutable
 
   auto& area_ptr = data_set.area_index[area_code];
   if (!area_ptr) {
-    area_ptr.reset(new global_market_index_map_type());
+    area_ptr = std::make_unique<global_market_index_map_type>();
   }
   if (!area_ptr) {
     return nullptr;
@@ -6106,7 +6187,7 @@ global_order_manager::global_market_index_data_type* global_order_manager::mutab
     global_type_index_data_type& data_set, int32_t trade_market_id) {
   auto& market_ptr = data_set.market_index[trade_market_id];
   if (!market_ptr) {
-    market_ptr.reset(new global_market_index_data_type());
+    market_ptr = std::make_unique<global_market_index_data_type>();
   }
 
   return market_ptr.get();
@@ -6114,7 +6195,7 @@ global_order_manager::global_market_index_data_type* global_order_manager::mutab
 
 global_order_manager::global_market_index_data_type* global_order_manager::get_global_market_index_set(
     global_area_index_data_type& data_set, int32_t area_code, int32_t order_type, int32_t trade_market_id) {
-  auto type_ptr = get_global_type_index_set(data_set, area_code, order_type);
+  auto* type_ptr = get_global_type_index_set(data_set, area_code, order_type);
   if (nullptr == type_ptr) {
     return nullptr;
   }
@@ -6124,7 +6205,7 @@ global_order_manager::global_market_index_data_type* global_order_manager::get_g
 
 global_order_manager::global_market_index_data_type* global_order_manager::mutable_global_market_index_set(
     global_area_index_data_type& data_set, int32_t area_code, int32_t order_type, int32_t trade_market_id) {
-  auto type_ptr = mutable_global_type_index_set(data_set, area_code, order_type);
+  auto* type_ptr = mutable_global_type_index_set(data_set, area_code, order_type);
   if (nullptr == type_ptr) {
     return nullptr;
   }
@@ -6206,7 +6287,9 @@ void global_order_manager::maybe_gc_global_index(int32_t area_code, int32_t orde
   }
 }
 
+// Keep ownership while changing the slot indexes.
 void global_order_manager::process_recycle_order_ticket(
+    // NOLINTNEXTLINE(performance-unnecessary-value-param)
     rpc::context& ctx, atfw::util::memory::strong_rc_ptr<order_ticket> order_ticket_ptr, bool force_remove) {
   if (!order_ticket_ptr) {
     return;
@@ -6224,14 +6307,16 @@ void global_order_manager::process_recycle_order_ticket(
   slot_data_set_type* slot_data = nullptr;
   mutable_slot_data(ctx, order_ticket_ptr->get_area_code(), order_ticket_ptr->get_slot_id(), false, slot_group,
                     slot_data);
-  if (!slot_group || !slot_data) {
+  if (!slot_group || (slot_data == nullptr)) {
     FWLOGERROR("slot {}:{} process_recycle_order_ticket order id {} !slot_group || !slot_data. return",
                order_ticket_ptr->get_area_code(), order_ticket_ptr->get_slot_id(),
                order_ticket_ptr->get_order_ticket_id());
     return;
   }
 
-  if (!slot_data->contains_ticket(order_ticket_ptr)) return;
+  if (!slot_data->contains_ticket(order_ticket_ptr)) {
+    return;
+  }
 
   // FWLOGDEBUG("{} process_recycle_order_ticket order id force_remove {}", *order_ticket_ptr, force_remove);
 
@@ -6318,7 +6403,9 @@ void global_order_manager::process_recycle_order_ticket(
                                                                                                   order_ticket_ptr);
 }
 
+// Keep ownership while changing the slot indexes.
 void global_order_manager::process_restore_order_ticket(
+    // NOLINTNEXTLINE(performance-unnecessary-value-param)
     rpc::context& ctx, atfw::util::memory::strong_rc_ptr<order_ticket> order_ticket_ptr) {
   if (!order_ticket_ptr) {
     return;
@@ -6340,7 +6427,7 @@ void global_order_manager::process_restore_order_ticket(
   slot_data_set_type* slot_data = nullptr;
   mutable_slot_data(ctx, order_ticket_ptr->get_area_code(), order_ticket_ptr->get_slot_id(), false, slot_group,
                     slot_data);
-  if (!slot_group || !slot_data) {
+  if (!slot_group || (slot_data == nullptr)) {
     return;
   }
 
@@ -6360,7 +6447,7 @@ void global_order_manager::fetch_area_slots_with_cache(std::unique_ptr<area_slot
     return;
   }
 
-  out.reset(new area_slots_index_type(area_slots_));
+  out = std::make_unique<area_slots_index_type>(area_slots_);
 }
 
 namespace {
@@ -6516,7 +6603,7 @@ void global_order_manager::fetch_lock_foreach_forward(
   int64_t unlockable_skip_counter = 0;
 
   for (; order_iter != data_source.end(); ++order_iter) {
-    if (!(order_iter->second)) {
+    if (!order_iter->second) {
       continue;
     }
 
@@ -6622,9 +6709,9 @@ void global_order_manager::fetch_lock_foreach_backward(
     if (!order_iter->second) {
       if (order_iter == data_source.begin()) {
         break;
-      } else {
-        --order_iter;
       }
+        --order_iter;
+
       continue;
     }
 
@@ -6632,9 +6719,9 @@ void global_order_manager::fetch_lock_foreach_backward(
     if (check_transaction_lock && !order_iter->second->lockable(ctx)) {
       if (order_iter == data_source.begin()) {
         break;
-      } else {
-        --order_iter;
       }
+        --order_iter;
+
       continue;
     }
 
@@ -6651,9 +6738,8 @@ void global_order_manager::fetch_lock_foreach_backward(
     if (order_iter->second->is_finished() || now >= order_iter->second->get_expire_timepoint().first) {
       if (order_iter == data_source.begin()) {
         break;
-      } else {
-        --order_iter;
       }
+        --order_iter;
 
       ++finish_skip_counter;
       continue;
@@ -6667,9 +6753,9 @@ void global_order_manager::fetch_lock_foreach_backward(
 
       if (order_iter == data_source.begin()) {
         break;
-      } else {
-        --order_iter;
       }
+        --order_iter;
+
       ++unlockable_skip_counter;
       continue;
     }
@@ -6678,10 +6764,9 @@ void global_order_manager::fetch_lock_foreach_backward(
       if (selected_order_ids->end() != selected_order_ids->find(order_iter->second->get_order_ticket_id())) {
         if (order_iter == data_source.begin()) {
           break;
-        } else {
+        }
           --order_iter;
           continue;
-        }
       }
       selected_order_ids->insert(order_iter->second->get_order_ticket_id());
     }
@@ -6692,9 +6777,8 @@ void global_order_manager::fetch_lock_foreach_backward(
 
     if (order_iter == data_source.begin()) {
       break;
-    } else {
-      --order_iter;
     }
+      --order_iter;
   }
 
   if (finish_skip_counter > 0) {
@@ -6711,7 +6795,7 @@ void global_order_manager::fetch_lock_foreach_backward(
 void global_order_manager::trade_slot_transfer_notify(
     rpc::context& ctx,
     const ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeOrderSlotTransferSync>& transfer_data) {
-  for (auto& data : transfer_data) {
+  for (const auto& data : transfer_data) {
     FWLOGDEBUG(
         "slot {}:{} order_type {} etcd_revision {} slot_distribute_etcd_current_revision_ {}, "
         "slot_distribute_etcd_next_revision_ {}",
@@ -6734,7 +6818,7 @@ void global_order_manager::trade_slot_transfer_notify(
           atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
           slot_data_set_type* slot_data = nullptr;
           mutable_slot_data(ctx, data.area_code(), data.slot_id(), false, slot_group, slot_data);
-          if (!slot_group || !slot_data) {
+          if (!slot_group || (slot_data == nullptr)) {
             continue;
           }
           slot_data->purchase_db_data.writable_timepoint = std::chrono::system_clock::from_time_t(0);
@@ -6751,7 +6835,7 @@ void global_order_manager::trade_slot_transfer_notify(
           atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
           slot_data_set_type* slot_data = nullptr;
           mutable_slot_data(ctx, data.area_code(), data.slot_id(), false, slot_group, slot_data);
-          if (!slot_group || !slot_data) {
+          if (!slot_group || (slot_data == nullptr)) {
             continue;
           }
           slot_data->sales_db_data.writable_timepoint = std::chrono::system_clock::from_time_t(0);
@@ -6768,7 +6852,7 @@ void global_order_manager::trade_slot_transfer_notify(
           atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
           slot_data_set_type* slot_data = nullptr;
           mutable_slot_data(ctx, data.area_code(), data.slot_id(), false, slot_group, slot_data);
-          if (!slot_group || !slot_data) {
+          if (!slot_group || (slot_data == nullptr)) {
             continue;
           }
           slot_data->auction_db_data.writable_timepoint = std::chrono::system_clock::from_time_t(0);
@@ -6784,6 +6868,8 @@ void global_order_manager::trade_slot_transfer_notify(
   }
 }
 
+// Each observer owns its guard and collection logic.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void global_order_manager::setup_metrics() {
   // 一秒内IO数
   rpc::telemetry::opentelemetry_utility::add_global_metics_observable_int64(
@@ -7075,11 +7161,12 @@ void global_order_manager::setup_metrics() {
               continue;
             }
 
-            for (auto& slot_dist : order_type_data.second->slot_distribution) {
+            for (const auto& slot_dist : order_type_data.second->slot_distribution) {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_order_slot_id", slot_dist}};
+                  {"trade_order_slot_id", slot_dist},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result, 1, lifetime, internal_attributes);
@@ -7114,7 +7201,8 @@ void global_order_manager::setup_metrics() {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_market_id", market_data.first}};
+                  {"trade_market_id", market_data.first},
+              };
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result, static_cast<int64_t>(market_data.second->order_ticket_count.load(std::memory_order_acquire)),
                   lifetime, internal_attributes);
@@ -7149,7 +7237,8 @@ void global_order_manager::setup_metrics() {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_market_id", market_data.first}};
+                  {"trade_market_id", market_data.first},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result, static_cast<int64_t>(market_data.second->index_view_count.load(std::memory_order_acquire)),
@@ -7185,7 +7274,8 @@ void global_order_manager::setup_metrics() {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_market_id", market_data.first}};
+                  {"trade_market_id", market_data.first},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result,
@@ -7223,7 +7313,8 @@ void global_order_manager::setup_metrics() {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_market_id", market_data.first}};
+                  {"trade_market_id", market_data.first},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result,
@@ -7262,7 +7353,8 @@ void global_order_manager::setup_metrics() {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_market_id", market_data.first}};
+                  {"trade_market_id", market_data.first},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result,
@@ -7302,7 +7394,8 @@ void global_order_manager::setup_metrics() {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_market_id", market_data.first}};
+                  {"trade_market_id", market_data.first},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result,
@@ -7342,7 +7435,8 @@ void global_order_manager::setup_metrics() {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_market_id", market_data.first}};
+                  {"trade_market_id", market_data.first},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result,
@@ -7382,7 +7476,8 @@ void global_order_manager::setup_metrics() {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_market_id", market_data.first}};
+                  {"trade_market_id", market_data.first},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result,
@@ -7422,7 +7517,8 @@ void global_order_manager::setup_metrics() {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_market_id", market_data.first}};
+                  {"trade_market_id", market_data.first},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result,
@@ -7462,7 +7558,8 @@ void global_order_manager::setup_metrics() {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_market_id", market_data.first}};
+                  {"trade_market_id", market_data.first},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result,
@@ -7502,7 +7599,8 @@ void global_order_manager::setup_metrics() {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_market_id", market_data.first}};
+                  {"trade_market_id", market_data.first},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result,
@@ -7542,7 +7640,8 @@ void global_order_manager::setup_metrics() {
               rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                   {"trade_area_code", area_data.first},
                   {"trade_order_type", order_type_data.first},
-                  {"trade_market_id", market_data.first}};
+                  {"trade_market_id", market_data.first},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result,
@@ -7588,7 +7687,8 @@ void global_order_manager::setup_metrics() {
                   {"trade_area_code", area_data.first},
                   {"trade_market_id", market_data.first},
                   {"trade_product_id", product_data.first},
-                  {"rarity", product_data.second->rarity}};
+                  {"rarity", product_data.second->rarity},
+              };
 
               rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                   result, static_cast<int64_t>(product_data.second->standard_price.load(std::memory_order_acquire)),
@@ -7629,7 +7729,8 @@ void global_order_manager::setup_metrics() {
                   {"trade_area_code", area_data.first},
                   {"trade_market_id", market_data.first},
                   {"trade_product_id", product_data.first},
-                  {"rarity", product_data.second->rarity}};
+                  {"rarity", product_data.second->rarity},
+              };
 
               const auto* prices = global_order_manager::me()->find_onsale_price_index(
                   area_data.first, market_data.first, product_data.first);
@@ -7671,13 +7772,16 @@ void global_order_manager::setup_metrics() {
               auto& manager = *global_order_manager::me();
               const auto* prices =
                   manager.find_onsale_price_index(area_data.first, market_data.first, product_data.first);
-              if (prices == nullptr) continue;
+              if (prices == nullptr) {
+                continue;
+              }
               manager.foreach_onsale_price_range(
                   market_data.first, *prices, [&](order_onsale_price_statistics::resolved_range range, int64_t count) {
                     rpc::telemetry::trace_attribute_pair_type internal_attributes[] = {
                         {"trade_area_code", area_data.first},     {"trade_market_id", market_data.first},
                         {"trade_product_id", product_data.first}, {"rarity", product_data.second->rarity},
-                        {"trade_product_price_min", range.low},   {"trade_product_price_max", range.high}};
+                        {"trade_product_price_min", range.low},   {"trade_product_price_max", range.high},
+                    };
 
                     rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                         result, count, lifetime, internal_attributes);
@@ -7729,7 +7833,8 @@ void global_order_manager::setup_metrics() {
                     {"trade_order_type", order_type_data.first},
                     {"trade_market_id", market_data.first},
                     {"trade_product_id", product_data.first},
-                    {"rarity", product_data.second->rarity}};
+                    {"rarity", product_data.second->rarity},
+                };
 
                 rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                     result, static_cast<int64_t>(product_data.second->expired_count.load(std::memory_order_acquire)),
@@ -7798,7 +7903,8 @@ void global_order_manager::setup_metrics() {
                       {"trade_market_id", market_data.first},
                       {"trade_product_id", product_data.first},
                       {"trade_confirmation_time_bucket", histogram_data.second->bucket_info},
-                      {"rarity", product_data.second->rarity}};
+                      {"rarity", product_data.second->rarity},
+                  };
 
                   rpc::telemetry::opentelemetry_utility::global_metics_observe_record_extend_attrubutes(
                       result, static_cast<int64_t>(histogram_data.second->count->load(std::memory_order_acquire)),
@@ -7844,12 +7950,13 @@ int32_t global_order_manager::get_product_standard_price_calculate_duration_ts_b
     return kProductStandardPriceCalculateFallbackDuration;
   }
 
-  if (product_standard_price_config->update_interval().seconds() <= 0) {
-    FWLOGERROR("excel::get_ExcelTradeStandardPrice_by_id not set by calculate_pool_id:{}", calculate_pool_id);
+  const auto interval = product_standard_price_config->update_interval().seconds();
+  if (interval <= 0 || interval > std::numeric_limits<int32_t>::max()) {
+    FWLOGERROR("Invalid standard price interval {} for calculate_pool_id:{}", interval, calculate_pool_id);
     return kProductStandardPriceCalculateFallbackDuration;
   }
 
-  return static_cast<int32_t>(product_standard_price_config->update_interval().seconds());
+  return static_cast<int32_t>(interval);
 }
 
 global_order_manager::product_standard_price_cycle_type
@@ -7859,7 +7966,7 @@ global_order_manager::get_current_product_standard_price_calculate_cycle_ts_by_c
       tradesvr_order_get_service_cfg().global_sp_calculate_cycle_start_time_point());
   auto now = atfw::util::time::time_utility::get_now();
   auto interval = get_product_standard_price_calculate_duration_ts_by_calculate_pool_id(calculate_pool_id);
-  return now > start ? start + ((now - start) / interval) * interval : start;
+  return now > start ? start + (((now - start) / interval) * interval) : start;
 }
 
 global_order_manager::product_standard_price_cycle_type
@@ -7907,10 +8014,14 @@ global_order_manager::get_mutable_current_product_standard_price_info_by_price_k
 
   do {
     auto it_find = global_calculate_pool_standard_price_history_.find(price_key);
-    if (it_find == global_calculate_pool_standard_price_history_.end()) break;
+    if (it_find == global_calculate_pool_standard_price_history_.end()) {
+      break;
+    }
 
     auto& standard_price_info_map = it_find->second;
-    if (standard_price_info_map.empty()) break;
+    if (standard_price_info_map.empty()) {
+      break;
+    }
 
     standard_price_summary_ptr = standard_price_info_map.rbegin()->second;
   } while (false);
@@ -7954,7 +8065,7 @@ bool global_order_manager::init_trade_product_standard_price_info_summary(
     product_standard_price_cycle_type cycle_idx) {
   FWLOGDEBUG("init_trade_product_standard_price_info_summary by price_key:{}:{}:{} standard_price:{} cycle_idx:{}",
              price_key.area_code(), price_key.price_pool_id(), price_key.trade_product_id(), standard_price, cycle_idx);
-  auto sharing_market_vec = excel::get_trade_product_sharing_market_by_calculate_pool_id_and_product_id(
+  const auto* sharing_market_vec = excel::get_trade_product_sharing_market_by_calculate_pool_id_and_product_id(
       price_key.price_pool_id(), price_key.trade_product_id());
   if (nullptr == sharing_market_vec) {
     FWLOGERROR(
@@ -7965,7 +8076,7 @@ bool global_order_manager::init_trade_product_standard_price_info_summary(
     return false;
   }
 
-  auto mute_total_standard_price_info = out_standard_price_summary.mutable_total_standard_price();
+  auto* mute_total_standard_price_info = out_standard_price_summary.mutable_total_standard_price();
   mute_total_standard_price_info->set_standard_price(standard_price);
   mute_total_standard_price_info->mutable_timestamp()->set_seconds(cycle_idx);
   out_standard_price_summary.set_version(1);
@@ -8055,13 +8166,13 @@ int32_t global_order_manager::set_product_standard_price(
 
 int32_t global_order_manager::set_product_standard_price(
     rpc::context& ctx, const atfw::trade::SSTradeOrderProductStandardPriceSync& sync) {
-  for (auto& one_product_standard_price : sync.product_standard_price_list()) {
-    auto& key = one_product_standard_price.product_key();
+  for (const auto& one_product_standard_price : sync.product_standard_price_list()) {
+    const auto& key = one_product_standard_price.product_key();
     int32_t slot_id = one_product_standard_price.slot_id();
     atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
     slot_data_set_type* slot_data = nullptr;
     mutable_slot_data(ctx, key.area_code(), slot_id, false, slot_group, slot_data);
-    if (!slot_group || !slot_data) {
+    if (!slot_group || (slot_data == nullptr)) {
       continue;
     }
 
@@ -8077,9 +8188,11 @@ int32_t global_order_manager::set_product_standard_price(
 
 void global_order_manager::make_product_stat_sync_dirty(slot_data_set_type& slot_data,
                                                         const distribution_order_idx& order_idx) {
-  auto& key = order_idx.key;
+  const auto& key = order_idx.key;
   auto market_cfg = excel::get_ExcelTradeMarket_by_id(key.trade_market_id());
-  if (!market_cfg) return;
+  if (!market_cfg) {
+    return;
+  }
 
   const bool is_order_type_supported =
       (market_cfg->market_type() == PROJECT_NAMESPACE_ID::config::EN_TRADE_MARKET_TYPE_HOMOGENEOUS &&
@@ -8107,7 +8220,9 @@ void global_order_manager::make_product_stat_sync_dirty(slot_data_set_type& slot
                                        order_idx.order_type == order_idx_v.order_type;
                               });
 
-  if (it_find != pending_key_vector.end()) return;
+  if (it_find != pending_key_vector.end()) {
+    return;
+  }
   pending_key_vector.emplace_back(order_idx);
 }
 
@@ -8115,13 +8230,13 @@ void global_order_manager::save_product_stat_info(slot_data_set_type& slot_data,
                                                   const distribution_order_idx& order_idx,
                                                   atfw::trade::trade_product_distribution_order_detail& out_stat,
                                                   int64_t cycle_id /*= 0*/) {
-  auto& key = order_idx.key;
+  const auto& key = order_idx.key;
   out_stat.set_order_type(order_idx.order_type);
   protobuf_copy_message(*out_stat.mutable_product_key(), key);
   // 取之前要先判断是否存在，不存在(version=0)需要重置version
   auto& local_stat_data = slot_data.local_slot_product_price_stat_index[key];
   if (local_stat_data.version() == 0) {
-    local_stat_data.set_version(atfw::util::time::time_utility::get_sys_now() * 1000000 +
+    local_stat_data.set_version((atfw::util::time::time_utility::get_sys_now() * 1000000) +
                                 atfw::util::time::time_utility::get_now_usec());
     mark_slot_order_type_dirty(slot_data, order_idx.order_type);
   }
@@ -8222,7 +8337,7 @@ void global_order_manager::update_product_deal_info(rpc::context& ctx, int32_t a
                                                     const order_ticket::ptr_type& order_ticket_ptr, int64_t total_price,
                                                     int64_t total_count, int64_t unit_price,
                                                     int32_t premium_rate /*= 0*/) {
-  auto& key = order_ticket_ptr->get_product_key();
+  const auto& key = order_ticket_ptr->get_product_key();
   auto current_cycle_ts = get_current_product_standard_price_calculate_cycle_ts(key);
   if (current_cycle_ts < 0) {
     FWLOGERROR("get_current_product_standard_price_calculate_cycle_ts failed by product:{}:{}:{}", key.area_code(),
@@ -8240,7 +8355,7 @@ void global_order_manager::update_product_deal_info(rpc::context& ctx, int32_t a
   slot_data_set_type* slot_data = nullptr;
   mutable_slot_data(ctx, area_id, slot_id, false, slot_group, slot_data);
 
-  if (!slot_group || !slot_data) {
+  if (!slot_group || (slot_data == nullptr)) {
     return;
   }
 
@@ -8251,10 +8366,19 @@ void global_order_manager::update_product_deal_info(rpc::context& ctx, int32_t a
   }
   auto& product_stats_info = slot_data->local_slot_product_price_stat_index[key];
   auto& local_summary_info = *product_stats_info.mutable_local_deal_summary();
-  auto local_stat_info = local_summary_info.mutable_local_deal();
+  auto* local_stat_info = local_summary_info.mutable_local_deal();
 
-  local_stat_info->set_total_price(local_stat_info->total_price() + static_cast<uint64_t>(total_price));
-  local_stat_info->set_total_count(local_stat_info->total_count() + static_cast<uint64_t>(total_count));
+  const auto sum = [](int64_t current, int64_t delta) {
+    if (delta > 0 && current > std::numeric_limits<int64_t>::max() - delta) {
+      return std::numeric_limits<int64_t>::max();
+    }
+    if (delta < 0 && current < std::numeric_limits<int64_t>::min() - delta) {
+      return std::numeric_limits<int64_t>::min();
+    }
+    return current + delta;
+  };
+  local_stat_info->set_total_price(sum(local_stat_info->total_price(), total_price));
+  local_stat_info->set_total_count(sum(local_stat_info->total_count(), total_count));
   if (unit_price > local_stat_info->max_price()) {
     local_stat_info->set_max_price(unit_price);
   }
@@ -8269,7 +8393,7 @@ void global_order_manager::update_product_deal_info(rpc::context& ctx, int32_t a
 
   increase_local_slot_stat_version(*slot_data, key);
   // 成交单数
-  auto sales_stats_info = local_summary_info.mutable_deal_statistics();
+  auto* sales_stats_info = local_summary_info.mutable_deal_statistics();
   sales_stats_info->set_deal_count(sales_stats_info->deal_count() + 1);
   // 最大溢价比例 (同质化交易 不存在溢价比例)
   if (premium_rate > sales_stats_info->max_premium_price_rate()) {
@@ -8279,8 +8403,6 @@ void global_order_manager::update_product_deal_info(rpc::context& ctx, int32_t a
   mark_slot_order_type_dirty(*slot_data, order_ticket_ptr->get_order_type());
   make_product_stat_sync_dirty(*slot_data, {order_ticket_ptr->get_order_type(), false, key});
   // TODO(any): OSSLOG
-
-  return;
 }
 
 bool global_order_manager::check_slot_readyable_by_order_type(slot_data_set_type& slot_data, int32_t order_type) {
@@ -8315,7 +8437,7 @@ bool global_order_manager::check_slot_readyable_by_order_type(slot_data_set_type
 int32_t global_order_manager::get_product_stat_info(rpc::context& ctx,
                                                     const atfw::trade::SSTradeOrderGetProductStatisticsReq& req,
                                                     atfw::trade::SSTradeOrderGetProductStatisticsRsp& rsp) {
-  auto& key = req.product_key();
+  const auto& key = req.product_key();
   int32_t slot_id = req.slot_id(), order_type = req.order_type();
   bool need_clear_cache = req.need_clear_cache();
 
@@ -8341,7 +8463,7 @@ int32_t global_order_manager::get_product_stat_info(rpc::context& ctx,
     atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
     slot_data_set_type* slot_data = nullptr;
     mutable_slot_data(ctx, key.area_code(), slot_id, false, slot_group, slot_data);
-    if (!slot_group || !slot_data) {
+    if (!slot_group || (slot_data == nullptr)) {
       ret = PROJECT_NAMESPACE_ID::err::EN_SYS_PARAM;
       break;
     }
@@ -8373,7 +8495,9 @@ int32_t global_order_manager::get_product_stat_info(rpc::context& ctx,
     mark_slot_order_type_dirty(*slot_data, order_type);
   } while (false);
 
-  if (ret != 0) rsp.set_error_code(ret);
+  if (ret != 0) {
+    rsp.set_error_code(ret);
+  }
 
   return ret;
 }
@@ -8385,7 +8509,7 @@ void global_order_manager::update_calculate_pool_price_info(
   FWLOGDEBUG("update_calculate_pool_price_info by price_key:{}:{}:{} standard_price_summary:{}", price_key.area_code(),
              price_key.price_pool_id(), price_key.trade_product_id(), standard_price_summary.Utf8DebugString().c_str());
 
-  auto& standard_price_info = standard_price_summary.total_standard_price();
+  const auto& standard_price_info = standard_price_summary.total_standard_price();
   auto& standard_price_info_map = global_calculate_pool_standard_price_history_[price_key];
   auto it_find = standard_price_info_map.find(standard_price_info.timestamp().seconds());
   if (it_find == standard_price_info_map.end()) {
@@ -8411,19 +8535,24 @@ void global_order_manager::update_calculate_pool_price_info(
 void global_order_manager::check_and_eliminate_trade_pool_standard_price_info(
     const atfw::trade::DTradeStandardPriceKey& price_key) {
   auto it_find = global_calculate_pool_standard_price_history_.find(price_key);
-  if (it_find == global_calculate_pool_standard_price_history_.end()) return;
+  if (it_find == global_calculate_pool_standard_price_history_.end()) {
+    return;
+  }
 
   auto& standard_price_info_map = it_find->second;
   // 只最多缓存最近10条sp info记录 防止缓存信息膨胀
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
   while (true) {
     if (standard_price_info_map.size() <=
-        static_cast<size_t>(order_server_cfg.max_slot_cache_product_sp_info_records()))
+        static_cast<size_t>(order_server_cfg.max_slot_cache_product_sp_info_records())) {
       break;
+    }
 
-    if (standard_price_info_map.empty()) break;
+    if (standard_price_info_map.empty()) {
+      break;
+    }
 
-    auto& standard_price_info = standard_price_info_map.begin()->second->total_standard_price();
+    const auto& standard_price_info = standard_price_info_map.begin()->second->total_standard_price();
     FWLOGINFO("eliminate price_key:{}:{}:{} by cycle_idx:{} standard_price:{}", price_key.area_code(),
               price_key.price_pool_id(), price_key.trade_product_id(),
               static_cast<int32_t>(standard_price_info_map.begin()->first), standard_price_info.standard_price());
@@ -8438,71 +8567,39 @@ void global_order_manager::construction_trade_pool_standard_price_info(
     return;
   }
 
-  auto& all_standard_price_info_map = it_find->second;
-  // 删除重复sp 至少叠加3次以上才删除重复值
-  if (all_standard_price_info_map.size() <= 3) return;
-  // <dest_cycle_id, src_cycle_id>
-  std::map<product_standard_price_cycle_type, product_standard_price_cycle_type> need_construct_standard_price_list;
-  std::pair<product_standard_price_cycle_type, int64_t> last_cycle_standard_price_info = {0, 0};
-
-  for (auto& pair : all_standard_price_info_map) {
-    auto standard_price_info_ptr = pair.second;
-    if (last_cycle_standard_price_info.first != 0 && last_cycle_standard_price_info.second != 0) {
-      auto duration_ts =
-          get_product_standard_price_calculate_duration_ts_by_calculate_pool_id(price_key.price_pool_id());
-      product_standard_price_cycle_type counter = 1;
-      while (pair.first - counter * duration_ts > last_cycle_standard_price_info.first) {
-        if (standard_price_info_ptr->total_standard_price().standard_price() != last_cycle_standard_price_info.second) {
-          FWLOGWARNING(
-              "Verify standard_price not matched by price_key:{}:{}:{} begin_cycle_standard_price_pair:{}:{} "
-              "end_cycle_standard_price_pair:{}:{}",
-              price_key.area_code(), price_key.price_pool_id(), price_key.trade_product_id(),
-              last_cycle_standard_price_info.first, last_cycle_standard_price_info.second, pair.first,
-              standard_price_info_ptr->total_standard_price().standard_price());
-        }
-
-        need_construct_standard_price_list.insert(
-            std::make_pair(pair.first - counter * duration_ts, last_cycle_standard_price_info.first));
-        ++counter;
+  auto& history = it_find->second;
+  const size_t limit = tradesvr_order_get_service_cfg().max_slot_cache_product_sp_info_records();
+  // 沿用至少四条历史记录才补全的规则，从最新记录向前只计算能保留的周期。
+  if (history.size() > 3 && limit > 1) {
+    const auto interval =
+        get_product_standard_price_calculate_duration_ts_by_calculate_pool_id(price_key.price_pool_id());
+    auto current = std::prev(history.end());
+    for (size_t retained = 1; retained < limit && current != history.begin(); ++retained) {
+      auto previous = std::prev(current);
+      if (previous->first == 0 || !previous->second || previous->second->total_standard_price().standard_price() == 0 ||
+          current->first < std::numeric_limits<product_standard_price_cycle_type>::min() + interval ||
+          current->first - interval <= previous->first) {
+        current = previous;
+        continue;
       }
+
+      const auto cycle = current->first - interval;
+      if (current->second && current->second->total_standard_price().standard_price() !=
+                                 previous->second->total_standard_price().standard_price()) {
+        FWLOGWARNING("Different standard prices across history gap for {}:{}:{} between {} and {}",
+                     price_key.area_code(), price_key.price_pool_id(), price_key.trade_product_id(), previous->first,
+                     current->first);
+      }
+      auto summary =
+          atfw::memory::object_allocator::make_strong_rc<atfw::trade::trade_product_standard_price_summary>();
+      if (!summary) {
+        FWLOGERROR("make_strong_rc failed");
+        break;
+      }
+      protobuf_copy_message(*summary, *previous->second);
+      summary->mutable_total_standard_price()->mutable_timestamp()->set_seconds(cycle);
+      current = history.emplace_hint(current, cycle, std::move(summary));
     }
-
-    last_cycle_standard_price_info =
-        std::make_pair(pair.first, standard_price_info_ptr->total_standard_price().standard_price());
-  }
-
-  // 补全
-  for (auto& pair : need_construct_standard_price_list) {
-    auto src_it_find = all_standard_price_info_map.find(pair.second);
-    if (src_it_find == all_standard_price_info_map.end()) {
-      FWLOGERROR("Not exist standard_price_summary_info by cycle_id:{}", pair.second);
-      continue;
-    }
-
-    auto src_standard_price_summary_ptr = src_it_find->second;
-    if (!src_standard_price_summary_ptr) continue;
-
-    auto standard_price_ptr =
-        atfw::memory::object_allocator::make_strong_rc<atfw::trade::trade_product_standard_price_summary>();
-    if (!standard_price_ptr) {
-      FWLOGERROR("make_strong_rc failed");
-      continue;
-    }
-
-    protobuf_copy_message(*standard_price_ptr, *src_standard_price_summary_ptr);
-    // 更新时间戳
-    auto dest_cycle_id = pair.first;
-    standard_price_ptr->mutable_total_standard_price()->mutable_timestamp()->set_seconds(dest_cycle_id);
-
-    auto ret = all_standard_price_info_map.insert(std::make_pair(dest_cycle_id, standard_price_ptr)).second;
-    if (!ret) {
-      FWLOGERROR("Insert failed by cycle:{} standard_price:{}", dest_cycle_id,
-                 standard_price_ptr->total_standard_price().standard_price());
-      continue;
-    }
-    FWLOGDEBUG("construction_trade_pool_standard_price_info by price_key:{}:{}:{} cycle_idx:{} standard_price:{}",
-               price_key.area_code(), price_key.price_pool_id(), price_key.trade_product_id(), dest_cycle_id,
-               standard_price_ptr->total_standard_price().standard_price());
   }
 
   check_and_eliminate_trade_pool_standard_price_info(price_key);
@@ -8519,7 +8616,9 @@ rpc::result_void_type global_order_manager::load_all_product_standard_price_by_s
 
   auto market_info_list_val = *market_info_list;
   for (const auto& market_info : market_info_list_val) {
-    if (!market_info) continue;
+    if (!market_info) {
+      continue;
+    }
 
     auto all_id_vector = excel::get_ExcelTradeCommodity_by_market_id(market_info->id());
     if (!all_id_vector) {
@@ -8529,7 +8628,9 @@ rpc::result_void_type global_order_manager::load_all_product_standard_price_by_s
 
     auto all_id_vector_val = *all_id_vector;
     for (auto& item : all_id_vector_val) {
-      if (!item) continue;
+      if (!item) {
+        continue;
+      }
       atfw::trade::DTradeMarketProductKey key;
       key.set_trade_market_id(item->market_id());
       key.set_trade_product_id(item->id());
@@ -8552,7 +8653,9 @@ rpc::result_void_type global_order_manager::load_all_product_standard_price_by_s
 
 bool global_order_manager::check_product_is_in_sale_slot(const atfw::trade::DTradeMarketProductKey& key,
                                                          slot_data_set_type& slot_data) const {
-  if (slot_data.area_code != key.area_code()) return false;
+  if (slot_data.area_code != key.area_code()) {
+    return false;
+  }
 
   size_t slot_count = atfw::trade_api::get_sales_slot_count(key);
   if (slot_count <= 0) {
@@ -8572,7 +8675,9 @@ bool global_order_manager::check_product_is_in_sale_slot(const atfw::trade::DTra
 
 bool global_order_manager::check_product_is_in_sale_main_slot(const atfw::trade::DTradeMarketProductKey& key,
                                                               slot_data_set_type& slot_data) const {
-  if (key.area_code() != slot_data.area_code) return false;
+  if (key.area_code() != slot_data.area_code) {
+    return false;
+  }
 
   size_t slot_count = atfw::trade_api::get_sales_slot_count(key);
   if (slot_count <= 0) {
@@ -8581,7 +8686,9 @@ bool global_order_manager::check_product_is_in_sale_main_slot(const atfw::trade:
     return false;
   }
 
-  if (!global_order_manager::me()->is_slot_local_sales_slot_running(slot_data)) return false;
+  if (!is_slot_local_sales_slot_running(slot_data)) {
+    return false;
+  }
 
   int32_t sale_main_slot_id = atfw::trade_api::get_sales_slot_id(key, 0);
   auto server_node = atfw::trade_api::get_server_node_of_sales_slot(key.area_code(), sale_main_slot_id);
@@ -8590,7 +8697,9 @@ bool global_order_manager::check_product_is_in_sale_main_slot(const atfw::trade:
     return false;
   }
 
-  if (server_node->get_discovery_info().id() != logic_config::me()->get_local_server_id()) return false;
+  if (server_node->get_discovery_info().id() != logic_config::me()->get_local_server_id()) {
+    return false;
+  }
 
   return atfw::trade_api::get_sales_slot_id(key, 0) == slot_data.slot_id;
 }
@@ -8604,16 +8713,20 @@ void global_order_manager::increase_local_slot_stat_version(slot_data_set_type& 
 int64_t global_order_manager::get_local_slot_stat_version(const slot_data_set_type& slot_data,
                                                           const atfw::trade::DTradeMarketProductKey& key) {
   auto it_find = slot_data.local_slot_product_price_stat_index.find(key);
-  if (it_find == slot_data.local_slot_product_price_stat_index.end()) return 0;
+  if (it_find == slot_data.local_slot_product_price_stat_index.end()) {
+    return 0;
+  }
 
-  auto& local_stat_info = it_find->second;
+  const auto& local_stat_info = it_find->second;
   return local_stat_info.version();
 }
 
 void global_order_manager::update_product_onsale_info(
     rpc::context& ctx, const order_ticket::ptr_type& order_ticket_ptr,
     EnProductOnSaleUpdateType type /*= EnProductOnSaleUpdateType::kAdd*/) {
-  if (type == EnProductOnSaleUpdateType::kDel && order_ticket_ptr.get() == repricing_sales_ticket_) return;
+  if (type == EnProductOnSaleUpdateType::kDel && order_ticket_ptr.get() == repricing_sales_ticket_) {
+    return;
+  }
 
   FWLOGDEBUG("update_product_onsale_info by product:{}:{}:{} type:{} order_ticket_id:{}",
              order_ticket_ptr->get_product_key().area_code(), order_ticket_ptr->get_product_key().trade_market_id(),
@@ -8623,7 +8736,7 @@ void global_order_manager::update_product_onsale_info(
   slot_data_set_type* slot_data = nullptr;
   mutable_slot_data(ctx, order_ticket_ptr->get_area_code(), order_ticket_ptr->get_slot_id(), false, slot_group,
                     slot_data);
-  if (!slot_group || !slot_data) {
+  if (!slot_group || (slot_data == nullptr)) {
     FWLOGERROR("mutable_slot_data failed by area_code:{} slot_id:{}", order_ticket_ptr->get_area_code(),
                order_ticket_ptr->get_slot_id());
     return;
@@ -8637,8 +8750,9 @@ void global_order_manager::update_product_onsale_info(
     if (quote.first <= 0 || quote.second <= 0) {
       return;
     }
-    product =
-        slot_data->local_slot_product_onsale_ticket_index.emplace(product_key, product_order_ticket_stat_st{}).first;
+    product = slot_data->local_slot_product_onsale_ticket_index
+                  .emplace(std::piecewise_construct, std::forward_as_tuple(product_key), std::tuple<>{})
+                  .first;
   }
 
   auto& stats = product->second.onsale;
@@ -8655,14 +8769,16 @@ void global_order_manager::update_product_onsale_info(
     global_metrics_decrease_product_onsale_ticket_counter();
   }
 
+  mark_onsale_stat_dirty(*slot_data, product_key);
+}
+
+void global_order_manager::mark_onsale_stat_dirty(slot_data_set_type& slot,
+                                                  const atfw::trade::DTradeMarketProductKey& key) {
   // 销售单移出索引时，订单类型可能已经清空。
   const auto order_type = atfw::trade::DTradeOrderTicketMeta::kSalesOrder;
-  increase_local_slot_stat_version(*slot_data, product_key);
-  make_product_stat_sync_dirty(*slot_data, {order_type, false, product_key});
-  mark_slot_order_type_dirty(*slot_data, order_type);
-  // TODO(any): OSSLOG
-
-  return;
+  increase_local_slot_stat_version(slot, key);
+  make_product_stat_sync_dirty(slot, {order_type, false, key});
+  mark_slot_order_type_dirty(slot, order_type);
 }
 
 void global_order_manager::update_order_single_price_info(rpc::context& ctx,
@@ -8678,13 +8794,13 @@ void global_order_manager::update_order_single_price_info(rpc::context& ctx,
   slot_data_set_type* slot_data = nullptr;
   mutable_slot_data(ctx, order_ticket_ptr->get_area_code(), order_ticket_ptr->get_slot_id(), false, slot_group,
                     slot_data);
-  if (!slot_group || !slot_data) {
+  if (!slot_group || (slot_data == nullptr)) {
     FWLOGERROR("mutable_slot_data failed by area_code:{} slot_id:{}", order_ticket_ptr->get_area_code(),
                order_ticket_ptr->get_slot_id());
     return;
   }
 
-  int32_t order_type = static_cast<int32_t>(order_ticket_ptr->get_order_type());
+  int32_t order_type = order_ticket_ptr->get_order_type();
   //   auto& product_price_info = slot_data->local_slot_product_onsale_ticket_index[order_ticket_ptr->get_product_key()]
   //                                  .product_single_price_info[price_mode];
   //   // 更新完上架后，更新特定价格统计（最低价等）
@@ -8764,9 +8880,9 @@ void global_order_manager::sum_of_product_local_deal_stat(
 
 int32_t global_order_manager::on_product_heartbeat(rpc::context& ctx,
                                                    const atfw::trade::SSTradeOrderProductHeartbeatSync& req) {
-  for (auto& heartbeat_key : req.product_hearteat()) {
-    auto& order_key = heartbeat_key.product_order_key();
-    auto& key = order_key.product_key();
+  for (const auto& heartbeat_key : req.product_hearteat()) {
+    const auto& order_key = heartbeat_key.product_order_key();
+    const auto& key = order_key.product_key();
 
     if (!atfw::trade_api::product_key_is_valid(key)) {
       continue;
@@ -8775,23 +8891,35 @@ int32_t global_order_manager::on_product_heartbeat(rpc::context& ctx,
     atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
     slot_data_set_type* slot_data = nullptr;
     mutable_slot_data(ctx, key.area_code(), order_key.order_slot_id(), false, slot_group, slot_data);
-    if (!slot_group || !slot_data) continue;
+    if (!slot_group || (slot_data == nullptr)) {
+      continue;
+    }
 
     if (order_key.order_type() == atfw::trade::DTradeOrderTicketMeta::kSalesOrder) {
-      if (!is_slot_local_sales_slot_running(*slot_data)) continue;
+      if (!is_slot_local_sales_slot_running(*slot_data)) {
+        continue;
+      }
     } else if (order_key.order_type() == atfw::trade::DTradeOrderTicketMeta::kPurchaseOrder) {
-      if (!is_slot_local_purchase_slot_running(*slot_data)) continue;
+      if (!is_slot_local_purchase_slot_running(*slot_data)) {
+        continue;
+      }
     } else if (order_key.order_type() == atfw::trade::DTradeOrderTicketMeta::kAuctionOrder) {
-      if (!is_slot_local_auction_slot_running(*slot_data)) continue;
+      if (!is_slot_local_auction_slot_running(*slot_data)) {
+        continue;
+      }
     } else {
       continue;
     }
 
     auto cur_cycle_idx = get_current_product_standard_price_calculate_cycle_ts(key);
-    if (cur_cycle_idx < 0) continue;
+    if (cur_cycle_idx < 0) {
+      continue;
+    }
 
     auto it_find = slot_data->local_slot_product_price_stat_index.find(key);
-    if (it_find == slot_data->local_slot_product_price_stat_index.end()) continue;
+    if (it_find == slot_data->local_slot_product_price_stat_index.end()) {
+      continue;
+    }
 
     auto& local_stat_info = it_find->second;
     if (cur_cycle_idx > heartbeat_key.price_pool_cycle_id() ||
@@ -8830,7 +8958,7 @@ void global_order_manager::on_stat_product_auction_order_deal(rpc::context& ctx,
                                                               const atfw::trade::DTradeAuctionMeta& auction_ticket,
                                                               int64_t total_price, int64_t total_count,
                                                               int64_t unit_price) {
-  auto& key = order_ticket_ptr->get_product_key();
+  const auto& key = order_ticket_ptr->get_product_key();
   FWLOGDEBUG(
       "on_stat_product_auction_order_deal by slot_id:{} total_price:{} total_count:{} product:{}:{}:{} "
       "order_ticket_id:{}"
@@ -8882,7 +9010,7 @@ void global_order_manager::add_io_event_busy() noexcept {
   }
   io_events_protect_current_tick_ = last_process_slot_timepoint_;
 
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
   size_t io_events_per_tick_min = order_server_cfg.io_events_per_tick_min();
   if (io_events_per_tick_min <= 0) {
     io_events_per_tick_min = 2;
@@ -8912,7 +9040,7 @@ void global_order_manager::resume_io_event_busy() noexcept {
     return;
   }
 
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
   std::chrono::system_clock::duration resume_interval =
       protobuf_to_system_clock(order_server_cfg.io_events_protect_interval());
   if (resume_interval <= std::chrono::milliseconds{0}) {
@@ -9014,10 +9142,14 @@ int32_t global_order_manager::foreach_market_id_by_market_type(int32_t market_ty
   int32_t ret = 0;
   auto market_info_list_val = *market_info_list;
   for (const auto& market_info : market_info_list_val) {
-    if (!market_info) continue;
+    if (!market_info) {
+      continue;
+    }
 
     ret = cb(market_info->id());
-    if (ret < 0) break;
+    if (ret < 0) {
+      break;
+    }
   }
 
   return ret;
@@ -9031,17 +9163,17 @@ void global_order_manager::handle_pending_product_stat_info(rpc::context& ctx) {
   std::map<atfw::util::memory::strong_rc_ptr<atfw::atapp::etcd_discovery_node>,
            std::pair<int32_t, atfw::trade::SSTradeProductDistributionOrderSlotChangeSync>>
       sync_list;
-  auto& order_server_cfg = tradesvr_order_get_service_cfg();
+  const auto& order_server_cfg = tradesvr_order_get_service_cfg();
   int32_t limit_unit_counter = order_server_cfg.max_product_distribution_order_unit_limit();
 
   for (auto iter = global_pending_sync_product_stat_by_slot_.begin();
        iter != global_pending_sync_product_stat_by_slot_.end();) {
-    auto& slot_key = iter->first;
+    const auto& slot_key = iter->first;
     atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
     slot_data_set_type* slot_data_ptr = nullptr;
     mutable_slot_data(ctx, slot_key.first, slot_key.second, false, slot_group, slot_data_ptr);
 
-    if (!slot_group || !slot_data_ptr) {
+    if (!slot_group || (slot_data_ptr == nullptr)) {
       iter = global_pending_sync_product_stat_by_slot_.erase(iter);
       continue;
     }
@@ -9053,11 +9185,15 @@ void global_order_manager::handle_pending_product_stat_info(rpc::context& ctx) {
       auto& key = distribution_order.key;
       do {
         int32_t main_index_slot_id = atfw::trade_api::get_index_main_slot(key);
-        if (main_index_slot_id <= 0) break;
+        if (main_index_slot_id <= 0) {
+          break;
+        }
 
         auto index_server_node = atfw::trade_api::get_server_node_of_index_slot(
             key.area_code(), main_index_slot_id, logic_hpa_discovery_select_mode::kReady);
-        if (!index_server_node) break;
+        if (!index_server_node) {
+          break;
+        }
 
         auto& sync_pair = sync_list[index_server_node];
         auto& sync = sync_pair.second;
@@ -9131,8 +9267,7 @@ void global_order_manager::show_all_slot_status(bool log_ticket_id) {
     }
     auto area_code = area_slot.first;
     const auto& slot_data_group = *area_slot.second;
-    for (int32_t i = 0; i < atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE; ++i) {
-      auto& slot_data = slot_data_group.slots[i];
+    for (const auto& slot_data : slot_data_group.slots) {
       auto slot_id = slot_data.slot_id;
 
       // 当前周期的slot价格信息local_slot_product_price_stat_index
@@ -9297,7 +9432,7 @@ void global_order_manager::global_metrics_increase_order_ticket_destructor_count
 
 void global_order_manager::setup_hpa_policy() {
   logic_server_common_module* logic_module = logic_server_last_common_module();
-  if (!logic_module) {
+  if (logic_module == nullptr) {
     FWLOGERROR("[HPA]: fail to logic_server_last_common_module.return");
     return;
   }
@@ -9307,7 +9442,7 @@ void global_order_manager::setup_hpa_policy() {
     return;
   }
   hpa_controller->set_on_setup_custom_policy(
-      "product_sales_order", [](logic_hpa_controller&, std::shared_ptr<logic_hpa_policy> custom_policy) {
+      "product_sales_order", [](logic_hpa_controller&, const std::shared_ptr<logic_hpa_policy>& custom_policy) {
         custom_policy->add_observer_custom(
             logic_hpa_policy::custom_observer_register_type::kInt64,
             [](logic_hpa_policy&, logic_hpa_observer& observer) {
@@ -9324,7 +9459,8 @@ void global_order_manager::setup_hpa_policy() {
                       {"area_code", count_info.first.area_code()},
                       {"market_id", count_info.first.trade_market_id()},
                       {"product_id", count_info.first.trade_product_id()},
-                      {"slot_id", static_cast<int32_t>(slot_info.first) + 1}};
+                      {"slot_id", static_cast<int32_t>(slot_info.first) + 1},
+                  };
 
                   observer.observe(static_cast<int64_t>(count_info.second), attributes);
                 }
@@ -9335,7 +9471,7 @@ void global_order_manager::setup_hpa_policy() {
 
 std::string global_order_manager::cmd_show_order_lock_status(int32_t product_id, int32_t order_type) {
   rpc::context ctx{rpc::context::create_without_task()};
-  std::string info = "";
+  std::string info;
   if (order_type != 11 && order_type != 12) {
     return "Wrong order_type";
   }
@@ -9365,8 +9501,7 @@ std::string global_order_manager::cmd_show_order_lock_status(int32_t product_id,
   } else {
     info = "Purchase ";
   }
-  for (int i = 0; i < atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE; i++) {
-    auto& slot_data = lifetime->slots[i];
+  for (auto& slot_data : lifetime->slots) {
     if (order_type == 11) {
       if (!is_slot_local_sales_slot_running(slot_data)) {
         continue;
@@ -9495,6 +9630,7 @@ std::string global_order_manager::cmd_show_order_lock_status(int32_t product_id,
 }
 
 void global_order_manager::force_trigger_leak_checking() {
+  start_slot_onsale_leak_checking();
   rpc::context ctx{rpc::context::create_without_task()};
   if (global_index_leak_checking_handle_) {
     global_index_leak_checking_handle_->start_new_leak_checking();
@@ -9571,8 +9707,7 @@ std::string global_order_manager::show_non_ticket_memory_count_info() {
     if (!area_data.second) {
       continue;
     }
-    for (int32_t i = 0; i < atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE; i++) {
-      auto& slot_data = area_data.second->slots[i];
+    for (auto& slot_data : area_data.second->slots) {
       auto area_code = slot_data.area_code;
       auto slot_id = slot_data.slot_id;
 
@@ -9688,7 +9823,7 @@ std::string global_order_manager::show_non_ticket_memory_count_info() {
                                   global_index_.area_index.capacity());
 
   for (auto& data : global_index_.area_index) {
-    for (auto& inner : *data.second.get()) {
+    for (auto& inner : *data.second) {
       auto& type_data = inner.second;
       if (type_data.id_index.size() > 0 || type_data.id_index.capacity() > 0) {
         info += atfw::util::log::format("\t\ttype_data.id_index {} capacity {}\n", type_data.id_index.size(),
@@ -9703,7 +9838,7 @@ std::string global_order_manager::show_non_ticket_memory_count_info() {
         if (!market_data.second) {
           continue;
         }
-        auto& market_index_data = *market_data.second.get();
+        auto& market_index_data = *market_data.second;
         if (market_index_data.price_mode_price_index.find(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT) ==
             market_index_data.price_mode_price_index.end()) {
           continue;

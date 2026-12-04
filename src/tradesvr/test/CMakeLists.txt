@@ -8,7 +8,7 @@ if(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS)
     CATEGORY service
     SOURCES "${CMAKE_CURRENT_LIST_DIR}/trade_order_slot_recovery_test.cpp"
     LINK_LIBRARIES service::tradesvr-order::private
-    FEATURES DB
+    FEATURES DB SS
     LABELS fast
     TIMEOUT 60)
 

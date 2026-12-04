@@ -9,7 +9,7 @@
 
 #include "data/order_ticket.h"
 
-order_ticket_subscriber::order_ticket_subscriber() : owner_(NULL), server_inst_id_(0) {}
+order_ticket_subscriber::order_ticket_subscriber() : owner_(nullptr), server_inst_id_(0) {}
 
 order_ticket_subscriber::order_ticket_subscriber(order_ticket& owner, order_ticket_subscriber_ctor_helper_type&)
     : owner_(&owner), server_inst_id_(0) {}

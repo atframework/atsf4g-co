@@ -7,9 +7,9 @@
 #include <log/log_wrapper.h>
 #include <time/time_utility.h>
 
-//clang-format off
+// clang-format off
 #include <config/compiler/protobuf_prefix.h>
-//clang-format on
+// clang-format on
 
 #include <protocol/common/svr.trade.common.pb.h>
 #include <protocol/config/com.const.config.pb.h>
@@ -21,9 +21,9 @@
 #include <protocol/pbdesc/svr.local.table.pb.h>
 #include <protocol/pbdesc/trade_order_service.pb.h>
 
-//clang-format off
+// clang-format off
 #include <config/compiler/protobuf_suffix.h>
-//clang-format on
+// clang-format on
 
 #include <utility/protobuf_mini_dumper.h>
 #include <utility/random_engine.h>
@@ -37,7 +37,6 @@
 #include <rpc/rpc_common_types.h>
 #include <rpc/rpc_utils.h>
 #include <rpc/trade_order/tradeorderservice.atfw.gen.h>
-#include "rpc/async_jobs/async_jobs.h"
 
 #include <config/excel/config_easy_api.h>
 #include <config/excel/config_set_ExcelTradeCommodity.h>
@@ -54,7 +53,12 @@
 #include <chrono>
 #include <limits>
 #include <memory>
+#include <string>
+#include <unordered_map>
 #include <utility>
+#include <vector>
+
+#include "rpc/async_jobs/async_jobs.h"
 
 #include "data/order_ticket_subscriber.h"
 #include "data/order_utility.h"
@@ -102,22 +106,22 @@ void order_ticket::manager_accessor::set_stored_slot_timer(order_ticket& obj, st
 }
 
 void order_ticket::manager_accessor::set_stored_slot_price_index(
-    order_ticket& obj, atfw::trade_api::trade_order_ticket_price_index_key price_index) {
+    order_ticket& obj, const atfw::trade_api::trade_order_ticket_price_index_key& price_index) {
   obj.stored_slot_price_index_ = price_index;
 }
 
 void order_ticket::manager_accessor::set_stored_slot_fixed_price_index(
-    order_ticket& obj, atfw::trade_api::trade_order_ticket_price_index_key price_index) {
+    order_ticket& obj, const atfw::trade_api::trade_order_ticket_price_index_key& price_index) {
   obj.stored_slot_fixed_price_index_ = price_index;
 }
 
 void order_ticket::manager_accessor::set_stored_global_current_price_index(
-    order_ticket& obj, atfw::trade_api::trade_order_ticket_price_index_key price_index) {
+    order_ticket& obj, const atfw::trade_api::trade_order_ticket_price_index_key& price_index) {
   obj.stored_global_current_price_index_ = price_index;
 }
 
 void order_ticket::manager_accessor::set_stored_global_fixed_price_index(
-    order_ticket& obj, atfw::trade_api::trade_order_ticket_price_index_key price_index) {
+    order_ticket& obj, const atfw::trade_api::trade_order_ticket_price_index_key& price_index) {
   obj.stored_global_fixed_price_index_ = price_index;
 }
 
@@ -154,7 +158,7 @@ void order_ticket::manager_accessor::set_stored_global_recommend_view_index_key(
 }
 
 void order_ticket::manager_accessor::set_stored_global_recommend_score_index(
-    order_ticket& obj, atfw::trade_api::trade_order_ticket_recommend_score_index_key recommend_score_index) {
+    order_ticket& obj, const atfw::trade_api::trade_order_ticket_recommend_score_index_key& recommend_score_index) {
   obj.stored_global_recommend_score_index_ = recommend_score_index;
 }
 
@@ -162,8 +166,8 @@ void order_ticket::manager_accessor::set_stored_global_recommend_rarity_index(or
   obj.stored_global_recommend_rarity_index_ = rarity_index;
 }
 
-void order_ticket::manager_accessor::set_stored_global_recommend_new_index(order_ticket& obj,
-                                                                           recommend_publish_new_info new_index) {
+void order_ticket::manager_accessor::set_stored_global_recommend_new_index(
+    order_ticket& obj, const recommend_publish_new_info& new_index) {
   obj.stored_global_recommend_new_index_ = new_index;
 }
 
@@ -196,7 +200,6 @@ order_ticket::order_ticket(order_ticket_ctor_helper_type&, const atfw::trade::tr
       current_global_recommend_score_index_{get_invalid_recommend_score_index()},
       stored_global_recommend_score_index_{get_invalid_recommend_score_index()},
       stored_global_recommend_rarity_index_{-1},
-      stored_global_recommend_new_index_{},
       delay_delay_ticket_state_{atfw::trade::EN_TRADE_ORDER_TICKET_STATE_UNKNOWN},
       final_finish_timepoint_{atfw::util::time::time_utility::now()},
       memory_created_timepoint_{atfw::util::time::time_utility::now()} {
@@ -258,7 +261,6 @@ order_ticket::order_ticket(order_ticket_ctor_helper_type&, atfw::trade::DTradeOr
       current_global_recommend_score_index_{get_invalid_recommend_score_index()},
       stored_global_recommend_score_index_{get_invalid_recommend_score_index()},
       stored_global_recommend_rarity_index_{-1},
-      stored_global_recommend_new_index_{},
       delay_delay_ticket_state_{atfw::trade::EN_TRADE_ORDER_TICKET_STATE_UNKNOWN},
       final_finish_timepoint_{atfw::util::time::time_utility::now()},
       memory_created_timepoint_{atfw::util::time::time_utility::now()} {
@@ -433,7 +435,7 @@ int32_t order_ticket::load(rpc::context& ctx, const atfw::trade::DTradeOrderTick
     }
 
     if (recover_product_key) {
-      *meta_.mutable_trade_product_key() = product_key;
+      *meta_.mutable_trade_product_key() = std::move(product_key);
       if (slot_id != 0) {
         meta_.set_slot_id(slot_id);
       }
@@ -511,14 +513,14 @@ int32_t order_ticket::load(rpc::context& ctx,
 
   checked_confirmation_.clear();
   checked_confirmation_.reserve(static_cast<size_t>(mutable_db_data.order_ticket_data_mutable().confirmation_size()));
-  for (auto& confirmation : mutable_db_data.order_ticket_data_mutable().confirmation()) {
+  for (const auto& confirmation : mutable_db_data.order_ticket_data_mutable().confirmation()) {
     if (confirmation.first != 0) {
       protobuf_copy_message(checked_confirmation_[confirmation.first], confirmation.second);
     }
   }
   unchecked_confirmation_.clear();
   unchecked_confirmation_.reserve(static_cast<size_t>(mutable_db_data.unchecked_confirmation_size()));
-  for (auto& confirmation : mutable_db_data.unchecked_confirmation()) {
+  for (const auto& confirmation : mutable_db_data.unchecked_confirmation()) {
     if (confirmation.first != 0) {
       atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_confirmation> confirmation_ptr =
           atfw::memory::object_allocator::make_strong_rc<atfw::trade::trade_order_confirmation>();
@@ -561,7 +563,7 @@ int32_t order_ticket::load(rpc::context& ctx,
 
   std::vector<order_ticket_wal_publisher_type::log_pointer> storage;
   storage.reserve(static_cast<size_t>(mutable_db_data.event_logs_size()));
-  for (auto& log : mutable_db_data.event_logs()) {
+  for (const auto& log : mutable_db_data.event_logs()) {
     auto log_ptr = order_ticket_wal_publisher_log_operator::make_strong<order_ticket_wal_publisher_type::log_type>();
     if (!log_ptr) {
       break;
@@ -615,7 +617,7 @@ int32_t order_ticket::load(rpc::context& ctx,
 
   // 故障恢复优化
   int64_t reset_event_id_start =
-      atfw::util::time::time_utility::get_sys_now() * 1000 + atfw::util::time::time_utility::get_now_usec() / 1000;
+      (atfw::util::time::time_utility::get_sys_now() * 1000) + (atfw::util::time::time_utility::get_now_usec() / 1000);
   if (reset_event_id_start > event_id_alloc_) {
     event_id_alloc_ = reset_event_id_start;
 
@@ -635,7 +637,7 @@ int32_t order_ticket::load(rpc::context& ctx,
     expire_duration += std::chrono::seconds{60};
     auto now = ctx.logical_now();
 
-    for (auto& subscriber_data : mutable_db_data.subscriber()) {
+    for (const auto& subscriber_data : mutable_db_data.subscriber()) {
       auto last_heartbeat = protobuf_to_system_clock(subscriber_data.last_heartbeat_time_point());
       if (now >= last_heartbeat + expire_duration) {
         continue;
@@ -872,6 +874,8 @@ int32_t order_ticket::dump(rpc::context& ctx,
   return ret;
 }
 
+// Keep the save, version-conflict readback and notification order in the same coroutine.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 rpc::result_code_type order_ticket::save(rpc::context& ctx) {
   if (!is_writeable()) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_UNAVAILABLE);
@@ -897,7 +901,7 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
   auto invoke_result = rpc::async_invoke(
       ctx, "order_ticket.save", [self, db_save_sequence](rpc::context& child_ctx) -> rpc::result_code_type {
         {
-          auto reset_task = gsl::finally([&]() {
+          auto reset_task = gsl::finally([&] {
             if (task_type_trait::get_task_id(self->io_task_) == child_ctx.get_task_context().task_id) {
               task_type_trait::reset_task(self->io_task_);
             }
@@ -906,6 +910,9 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
           FCTXLOGDEBUG(child_ctx, "{} start dump to DB", *self);
           rpc::shared_message<PROJECT_NAMESPACE_ID::table_trade_order_ticket_detail> db_table{child_ctx};
           uint64_t db_record_version = self->db_record_version_;
+          const auto deployment_environment =
+              static_cast<std::string>(logic_config::me()->get_deployment_environment_name());
+          db_table->set_deployment_environment(deployment_environment);
           db_table->set_area_code(self->get_area_code());
           db_table->set_trade_order_tick_id(self->get_order_ticket_id());
 
@@ -959,6 +966,7 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
             } else if (db_table_byte_size_long > 60000) {
               // TODO(owent): 调试日志：订单数据过大
               rpc::shared_message<PROJECT_NAMESPACE_ID::table_trade_order_ticket_detail> debug_db_table{child_ctx};
+              debug_db_table->set_deployment_environment(deployment_environment);
               debug_db_table->set_area_code(self->get_area_code());
               debug_db_table->set_trade_order_tick_id(self->get_order_ticket_id());
 
@@ -982,8 +990,8 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
                   db_record_version = 0;
                   rpc::result_code_type::value_type tmp_res =
                       RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::get_all(
-                          child_ctx, logic_config::me()->get_deployment_environment_name(), self->get_area_code(),
-                          self->get_order_ticket_id(), *tmp_db_table, db_record_version));
+                          child_ctx, deployment_environment, self->get_area_code(), self->get_order_ticket_id(),
+                          *tmp_db_table, db_record_version));
                   if (tmp_res == 0) {
                     if (tmp_db_table->order_detail_unstable().last_process_order_server_id() ==
                         logic_config::me()->get_local_server_id()) {
@@ -991,8 +999,8 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
                       // 因为前一次的save超时，tcaplus版本其实已经更新，这里用的新的版本号立即保存一次
                       self->dump_mutable(child_ctx, *tmp_db_table->mutable_order_detail_unstable());
                       res = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::partly_save_mutable_data(
-                          child_ctx, logic_config::me()->get_deployment_environment_name(), self->get_area_code(),
-                          self->get_order_ticket_id(), tmp_db_table, db_record_version));
+                          child_ctx, deployment_environment, self->get_area_code(), self->get_order_ticket_id(),
+                          tmp_db_table, db_record_version));
                       if (res != 0) {
                         // 保存失败，这里强制覆盖本地的版本号，等待下一次save，不做其他的处理
                         self->db_record_version_ = db_record_version;
@@ -1019,9 +1027,13 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
                                   logic_config::me()->get_local_server_id());
                     }
                   } else {
+                    res = tmp_res;
                     if (res == PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND ||
                         res == PROJECT_NAMESPACE_ID::err::EN_DB_RECORD_NOT_FOUND) {
                       self->clear_data(object_state::kNotFound);
+                      need_reset_timer = true;
+                    } else if (self->is_db_dirty()) {
+                      self->db_save_interval_dirty_ = true;
                       need_reset_timer = true;
                     }
                     FCTXLOGERROR(child_ctx, "{} TABLE_TRADE_ORDER_TICKET_DETAIL get order detail failed res: {}", *self,
@@ -1065,8 +1077,7 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
                   ttl = std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::hours(7 * 24));
                 }
                 RPC_AWAIT_IGNORE_RESULT(rpc::db::table_trade_order_ticket_detail::set_ttl(
-                    child_ctx, logic_config::me()->get_deployment_environment_name(), self->get_area_code(),
-                    self->get_order_ticket_id(),
+                    child_ctx, deployment_environment, self->get_area_code(), self->get_order_ticket_id(),
                     static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(ttl).count())));
               }
             }
@@ -1195,11 +1206,14 @@ gsl::string_view order_ticket::get_status_name() const noexcept {
   if (data_state_ == object_state::kReadable) {
     if (is_pending()) {
       return "readable+pending";
-    } else if (is_trading()) {
+    }
+    if (is_trading()) {
       return "readable+trading";
-    } else if (is_final_finished()) {
+    }
+    if (is_final_finished()) {
       return "readable+finished";
-    } else if (is_finished()) {
+    }
+    if (is_finished()) {
       return "readable+finishing";
     }
     return "readable";
@@ -1208,11 +1222,14 @@ gsl::string_view order_ticket::get_status_name() const noexcept {
   if (data_state_ == object_state::kWritable) {
     if (is_pending()) {
       return "writable+pending";
-    } else if (is_trading()) {
+    }
+    if (is_trading()) {
       return "writable+trading";
-    } else if (is_final_finished()) {
+    }
+    if (is_final_finished()) {
       return "writable+finished";
-    } else if (is_finished()) {
+    }
+    if (is_finished()) {
       return "writable+finishing";
     }
     return "writable";
@@ -1243,8 +1260,8 @@ int64_t order_ticket::alloc_event_id() noexcept {
     wal_publisher_->get_log_manager().set_last_removed_key(1);
 
     // 故障恢复优化
-    int64_t reset_event_id_start =
-        atfw::util::time::time_utility::get_sys_now() * 1000 + atfw::util::time::time_utility::get_now_usec() / 1000;
+    int64_t reset_event_id_start = (atfw::util::time::time_utility::get_sys_now() * 1000) +
+                                   (atfw::util::time::time_utility::get_now_usec() / 1000);
     if (reset_event_id_start > event_id_alloc_) {
       event_id_alloc_ = reset_event_id_start;
     }
@@ -1363,7 +1380,7 @@ int64_t order_ticket::get_fixed_price() const noexcept {
 
 bool order_ticket::check_price(atfw::trade::EnTradePriceMode price_mode, int64_t min_price,
                                int64_t max_price) const noexcept {
-  int64_t price;
+  int64_t price = 0;
   if (atfw::trade::EN_TRADE_PRICE_MODE_FIXED == price_mode) {
     price = get_fixed_price();
 
@@ -1648,8 +1665,7 @@ bool order_ticket::lockable(rpc::context& ctx, uint64_t ignore_server_id,
   return true;
 }
 
-bool order_ticket::unlock(rpc::context& ctx, uint64_t expected_server_id,
-                          gsl::string_view expected_server_name) noexcept {
+bool order_ticket::unlock(rpc::context& ctx, uint64_t expected_server_id, gsl::string_view expected_server_name) {
   if (!is_writeable()) {
     return false;
   }
@@ -2223,13 +2239,6 @@ void order_ticket::make_confirmation_checked_for_sales(rpc::context& ctx,
   int32_t result_code = 0;
   order_ticket_wal_publisher_context wal_ctx{ctx, result_code, logic_config::me()->get_local_server_id(), nullptr};
 
-  order_ticket_wal_publisher_type::log_pointer wal_log = get_wal_publisher().allocate_log(
-      ctx.logical_now(), atfw::trade::DTradeOrderTicketEventLog::kConfirmation, wal_ctx);
-  if (!wal_log) {
-    FCTXLOGWARNING(ctx, "{} malloc checked confirmation failed", *this);
-    return;
-  }
-
   make_confirmation_reset_guid_option reset_item_uuids_life_time[1];
   reset_item_uuids_life_time[0].item_guid = 0;
   reset_item_uuids_life_time[0].item_count = 0;
@@ -2269,6 +2278,12 @@ void order_ticket::make_confirmation_checked_for_sales(rpc::context& ctx,
   bool has_changed = false;
   bool first_slice = true;
   for (const make_confirmation_reset_guid_option& reset_item_option : reset_item_uuids) {
+    auto wal_log = get_wal_publisher().allocate_log(ctx.logical_now(),
+                                                    atfw::trade::DTradeOrderTicketEventLog::kConfirmation, wal_ctx);
+    if (!wal_log) {
+      FCTXLOGWARNING(ctx, "{} malloc checked confirmation failed", *this);
+      break;
+    }
     auto* confirmation_wal = wal_log->mutable_confirmation()->mutable_confirmation();
     if (nullptr != confirmation_wal) {
       confirmation_wal->set_confirmation_key(confirmation.confirmation_key());
@@ -2699,7 +2714,7 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
   auto self = shared_from_this();
   auto invoke_result = rpc::async_invoke(
       ctx, "order_ticket.make_writeable", [self, for_readable](rpc::context& child_ctx) -> rpc::result_code_type {
-        auto reset_task = gsl::finally([&]() {
+        auto reset_task = gsl::finally([&] {
           if (task_type_trait::get_task_id(self->io_task_) == child_ctx.get_task_context().task_id) {
             task_type_trait::reset_task(self->io_task_);
           }
@@ -2861,9 +2876,9 @@ order_ticket::mutable_transaction_participator_data(const std::string& transacti
 
   if (false == data.UnpackTo(ret.get())) {
     std::string error_msg = ret->InitializationErrorString();
-    if (error_msg.empty() && ret->GetDescriptor()->full_name() != data.type_url()) {
-      error_msg = "type mismatch, expect: " + std::string{ret->GetDescriptor()->full_name()} +
-                  " , got: " + std::string{data.type_url()};
+    const auto& type_name = atfw::trade::trade_order_transaction_data::descriptor()->full_name();
+    if (error_msg.empty() && type_name != data.type_url()) {
+      error_msg = "type mismatch, expect: " + std::string(type_name) + ", got: " + data.type_url();
     }
 
     FWLOGERROR("{} unpack trade_order_transaction_data failed, msg: {}", *this, error_msg);
@@ -3470,10 +3485,9 @@ bool order_ticket::fetch_lockable(rpc::context& ctx, uint64_t ignore_server_id, 
   auto timeout = protobuf_to_system_clock(fetch_lock_.lock_timeout());
   if (timeout >= ctx.logical_now()) {
     return false;
-  } else {
+  }
     const_cast<atfw::trade::trade_order_fetch_lock_data*>(&fetch_lock_)->Clear();
     return true;
-  }
 }
 
 bool order_ticket::fetch_unlock(rpc::context& ctx, uint64_t expected_server_id, gsl::string_view expected_server_name,

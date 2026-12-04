@@ -4,6 +4,8 @@
 #pragma once
 
 #include <gsl/select-gsl.h>
+#include <memory>
+#include <utility>
 
 #include "logic/global_order_manager.h"
 

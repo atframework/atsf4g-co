@@ -23,6 +23,7 @@
 
 #include <config/server_frame_build_feature.h>
 
+#include <functional>
 #include <cstdint>
 
 namespace PROJECT_NAMESPACE_ID {
@@ -113,8 +114,8 @@ struct order_ticket_log_action_equal_type {
 
 struct order_ticket_wal_publisher_log_operator
     : public atfw::util::distributed_system::wal_log_operator<
-          int64_t, atfw::trade::DTradeOrderTicketEventLog, order_ticket_wal_publisher_log_action_getter,
-          std::less<int64_t>, order_ticket_log_action_hash_type, order_ticket_log_action_equal_type,
+          int64_t, atfw::trade::DTradeOrderTicketEventLog, order_ticket_wal_publisher_log_action_getter, std::less<>,
+          order_ticket_log_action_hash_type, order_ticket_log_action_equal_type,
           atfw::memory::stl::allocator<atfw::trade::DTradeOrderTicketEventLog>,
           atfw::util::distributed_system::wal_mt_mode::kSingleThread> {};
 

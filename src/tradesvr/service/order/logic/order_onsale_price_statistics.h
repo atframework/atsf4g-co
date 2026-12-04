@@ -17,7 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
 class ATFW_UTIL_SYMBOL_LOCAL order_onsale_price_statistics {
@@ -27,13 +27,8 @@ class ATFW_UTIL_SYMBOL_LOCAL order_onsale_price_statistics {
     int32_t sp_max;
     int32_t step;
   };
-  // A sampled Excel row describes its ticks without allocating a record for each tick.
-  struct price_rule {
-    int64_t first;
-    int64_t last;
-    int64_t step;
-  };
-  using price_rules = std::vector<price_rule>;
+  // Sorted distinct boundaries sampled from the configured Excel rows.
+  using price_rules = std::vector<int64_t>;
   static price_rules make_price_rules(std::vector<valid_price_segment> segments);
   struct resolved_range {
     int64_t low;
@@ -47,6 +42,9 @@ class ATFW_UTIL_SYMBOL_LOCAL order_onsale_price_statistics {
     int64_t high = 0;
     int64_t ticket_count = 0;
     int64_t item_count = 0;
+    // Retain the exact total so repairs can subtract from a saturated range in constant time.
+    uint64_t item_count_low = 0;
+    uint64_t item_count_high = 0;
   };
   using range_map = absl::btree_map<int64_t, price_range>;
 
@@ -54,6 +52,10 @@ class ATFW_UTIL_SYMBOL_LOCAL order_onsale_price_statistics {
   bool update_ticket(price_lookup lookup, int64_t ticket_id, int64_t price, int64_t item_count);
   size_t ticket_count() const { return tickets_.size(); }
   const range_map& ranges() const { return ranges_; }
+
+  using ticket_quote_lookup = atfw::util::nostd::function_ref<std::pair<int64_t, int64_t>(int64_t)>;
+  bool repair_tickets(int64_t& next_ticket_id, size_t& budget, price_lookup lookup, ticket_quote_lookup get_quote,
+                      bool& changed);
 
   void write_ranges(
       google::protobuf::RepeatedPtrField<atfw::trade::DTradeMarketProductOnSaleDistribution>& output) const;
@@ -66,7 +68,7 @@ class ATFW_UTIL_SYMBOL_LOCAL order_onsale_price_statistics {
     int64_t item_count;
   };
   price_range& find_or_add_range(price_lookup lookup, int64_t price);
-  void update_range_item_count(range_map::iterator range, int64_t delta);
+  static void update_range_item_count(price_range& range, int64_t delta);
   range_map ranges_;
-  std::unordered_map<int64_t, ticket_contribution> tickets_;
+  absl::btree_map<int64_t, ticket_contribution> tickets_;
 };

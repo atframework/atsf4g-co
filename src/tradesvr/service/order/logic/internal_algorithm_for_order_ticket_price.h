@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <memory>
 #include "logic/global_order_manager.h"
 
 class internal_algorithm_for_order_ticket_price {
@@ -98,17 +99,19 @@ class internal_algorithm_for_order_ticket_price {
 
   static void add_global_current_price_index(
       rpc::context& ctx, global_order_manager& mgr,
-      atfw::trade_api::trade_order_ticket_price_index_key current_price_index_key,
+      const atfw::trade_api::trade_order_ticket_price_index_key& current_price_index_key,
       const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
   static void remove_global_current_price_index(
       rpc::context& ctx, global_order_manager& mgr,
-      atfw::trade_api::trade_order_ticket_price_index_key current_price_index_key,
+      const atfw::trade_api::trade_order_ticket_price_index_key& current_price_index_key,
       const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
 
-  static void add_global_fixed_price_index(rpc::context& ctx, global_order_manager& mgr,
-                                           atfw::trade_api::trade_order_ticket_price_index_key fixed_price_index_key,
-                                           const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
-  static void remove_global_fixed_price_index(rpc::context& ctx, global_order_manager& mgr,
-                                              atfw::trade_api::trade_order_ticket_price_index_key fixed_price_index_key,
-                                              const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
+  static void add_global_fixed_price_index(
+      rpc::context& ctx, global_order_manager& mgr,
+      const atfw::trade_api::trade_order_ticket_price_index_key& fixed_price_index_key,
+      const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
+  static void remove_global_fixed_price_index(
+      rpc::context& ctx, global_order_manager& mgr,
+      const atfw::trade_api::trade_order_ticket_price_index_key& fixed_price_index_key,
+      const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
 };

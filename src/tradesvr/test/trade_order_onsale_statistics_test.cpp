@@ -192,12 +192,17 @@ CASE_TEST(trade_order, onsale_configured_price_levels) {
   CASE_EXPECT_EQ(124, statistics::price_bounds(levels, 100).high);
   CASE_EXPECT_EQ(500, statistics::price_bounds(levels, 500).high);
   CASE_EXPECT_EQ(std::numeric_limits<int64_t>::max(), statistics::price_bounds(levels, 501).high);
+  const auto overlapping = statistics::make_price_rules({{110, 165, 15}, {100, 180, 20}});
+  CASE_EXPECT_TRUE((overlapping == statistics::price_rules{100, 110, 120, 125, 140, 155, 160, 180, 181}));
+  const auto overlap_bounds = statistics::price_bounds(overlapping, 140);
+  CASE_EXPECT_EQ(140, overlap_bounds.low);
+  CASE_EXPECT_EQ(154, overlap_bounds.high);
   const auto fallback = statistics::make_price_rules({{10, 1, 1}, {1, 100, 0}, {1, 100, -3}});
   CASE_EXPECT_TRUE(fallback.empty());
   CASE_EXPECT_EQ(std::numeric_limits<int64_t>::max(), statistics::price_bounds(fallback, 1).high);
   const auto dense = statistics::make_price_rules({{1, std::numeric_limits<int32_t>::max(), 1}});
-  // The dense row is stored as a single progression and an overflow boundary.
-  CASE_EXPECT_EQ(2U, dense.size());
+  // The dense row is sampled to a fixed number of boundaries.
+  CASE_EXPECT_EQ(255U, dense.size());
   int64_t lower = 1;
   int bands = 0;
   while (bands <= 256) {

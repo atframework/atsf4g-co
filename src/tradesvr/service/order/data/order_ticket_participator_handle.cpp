@@ -122,10 +122,10 @@ create_trade_transaction_vtable() {
 
 atfw::util::memory::strong_rc_ptr<order_transaction_participator_handle> create_transaction_handle(
     order_ticket& ticket) {
+  auto key = atfw::trade_api::trade_ticket_to_transaction_participator_key(
+      ticket.get_area_code(), ticket.get_order_ticket_id(), ticket.get_slot_id(), ticket.get_order_type());
   auto ret = atfw::memory::object_allocator::make_strong_rc<order_transaction_participator_handle>(
-      create_trade_transaction_vtable(),
-      atfw::trade_api::trade_ticket_to_transaction_participator_key(ticket.get_area_code(), ticket.get_order_ticket_id(),
-                                                                   ticket.get_slot_id(), ticket.get_order_type()));
+      create_trade_transaction_vtable(), key);
   ret->set_private_data(reinterpret_cast<void*>(&ticket));
   return ret;
 }

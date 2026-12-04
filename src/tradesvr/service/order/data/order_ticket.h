@@ -6,16 +6,16 @@
 #include <gsl/select-gsl.h>
 #include <std/explicit_declare.h>
 
-//clang-format off
+// clang-format off
 #include <config/compiler/protobuf_prefix.h>
-//clang-format on
+// clang-format on
 
 #include <protocol/pbdesc/com.struct.trade.pb.h>
 #include <protocol/pbdesc/svr.struct.pb.h>
 
-//clang-format off
+// clang-format off
 #include <config/compiler/protobuf_suffix.h>
-//clang-format on
+// clang-format on
 
 #include <config/server_frame_build_feature.h>
 
@@ -31,6 +31,8 @@
 
 #include <trade/trade_index_ulility.h>
 
+#include <string>
+#include <utility>
 #include <atomic>
 #include <chrono>
 #include <unordered_map>
@@ -116,13 +118,13 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
     static void set_stored_slot_product_key(order_ticket& obj, const atfw::trade::DTradeMarketProductKey& product_key);
     static void set_stored_slot_timer(order_ticket& obj, std::pair<time_t, int64_t> timeout);
     static void set_stored_slot_price_index(order_ticket& obj,
-                                            atfw::trade_api::trade_order_ticket_price_index_key price_index);
-    static void set_stored_slot_fixed_price_index(order_ticket& obj,
-                                                  atfw::trade_api::trade_order_ticket_price_index_key price_index);
-    static void set_stored_global_current_price_index(order_ticket& obj,
-                                                      atfw::trade_api::trade_order_ticket_price_index_key price_index);
-    static void set_stored_global_fixed_price_index(order_ticket& obj,
-                                                    atfw::trade_api::trade_order_ticket_price_index_key price_index);
+                                            const atfw::trade_api::trade_order_ticket_price_index_key& price_index);
+    static void set_stored_slot_fixed_price_index(
+        order_ticket& obj, const atfw::trade_api::trade_order_ticket_price_index_key& price_index);
+    static void set_stored_global_current_price_index(
+        order_ticket& obj, const atfw::trade_api::trade_order_ticket_price_index_key& price_index);
+    static void set_stored_global_fixed_price_index(
+        order_ticket& obj, const atfw::trade_api::trade_order_ticket_price_index_key& price_index);
     static void set_stored_global_current_price_custom_index(order_ticket& obj, int32_t index_type, bool value);
     static void set_stored_global_fixed_price_custom_index(order_ticket& obj, int32_t index_type, bool value);
     static void set_stored_global_recommend_custom_index(order_ticket& obj, int32_t index_type, bool value);
@@ -130,10 +132,10 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
         order_ticket& obj, const atfw::trade_api::trade_order_ticket_recommend_score_index_key& price);
 
     static void set_stored_global_recommend_score_index(
-        order_ticket& obj, atfw::trade_api::trade_order_ticket_recommend_score_index_key recommend_score_index);
+        order_ticket& obj, const atfw::trade_api::trade_order_ticket_recommend_score_index_key& recommend_score_index);
 
     static void set_stored_global_recommend_rarity_index(order_ticket& obj, int32_t rarity_index);
-    static void set_stored_global_recommend_new_index(order_ticket& obj, recommend_publish_new_info new_index);
+    static void set_stored_global_recommend_new_index(order_ticket& obj, const recommend_publish_new_info& new_index);
 
     static void set_db_operation_protect_timepoint(order_ticket& obj, time_t timepoint);
   };
@@ -304,7 +306,7 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   bool lockable(rpc::context& ctx, uint64_t ignore_server_id = 0,
                 gsl::string_view ignore_server_name = {}) const noexcept;
 
-  bool unlock(rpc::context& ctx, uint64_t expected_server_id, gsl::string_view expected_server_name) noexcept;
+  bool unlock(rpc::context& ctx, uint64_t expected_server_id, gsl::string_view expected_server_name);
 
   int32_t lock(rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data);
 
@@ -552,7 +554,7 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   std::unordered_map<int64_t, atfw::trade::DTradeConfirmation> checked_confirmation_;
   std::unordered_map<int64_t, atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_confirmation>>
       unchecked_confirmation_;
-  int64_t auction_confirmation_key_;
+  int64_t auction_confirmation_key_ = 0;
   atfw::trade::trade_order_transaction_data lock_;
   PROJECT_NAMESPACE_ID::DUserIDKey publisher_;
 

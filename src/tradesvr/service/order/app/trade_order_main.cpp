@@ -20,6 +20,12 @@
 
 #include <utility/random_engine.h>
 
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#include <string>
+#include <vector>
+
 #include "app/handle_ss_rpc_tradeorderservice.atfw.gen.h"
 
 #include "logic/global_order_manager.h"
@@ -116,7 +122,7 @@ static int show_order_discovery_handle(atfw::util::cli::callback_param params) {
                                  logic_hpa_discovery_select_mode::kReady);
 
   ::atapp::app::add_custom_command_rsp(params, "order-discovery:");
-  for (auto &node : discovery_set->get_sorted_nodes(metadata)) {
+  for (const auto &node : discovery_set->get_sorted_nodes(metadata)) {
     if (!node) {
       continue;
     }
@@ -146,7 +152,7 @@ static int show_index_discovery_handle(atfw::util::cli::callback_param params) {
                                  logic_hpa_discovery_select_mode::kReady);
 
   ::atapp::app::add_custom_command_rsp(params, "index-discovery:");
-  for (auto &node : discovery_set->get_sorted_nodes(metadata)) {
+  for (const auto &node : discovery_set->get_sorted_nodes(metadata)) {
     if (!node) {
       continue;
     }
@@ -176,7 +182,7 @@ static int show_matchmaking_discovery_handle(atfw::util::cli::callback_param par
       logic_hpa_discovery_select_mode::kReady);
 
   ::atapp::app::add_custom_command_rsp(params, "matchmaking-discovery:");
-  for (auto &node : discovery_set->get_sorted_nodes(metadata)) {
+  for (const auto &node : discovery_set->get_sorted_nodes(metadata)) {
     if (!node) {
       continue;
     }
@@ -206,7 +212,7 @@ static int show_search_discovery_handle(atfw::util::cli::callback_param params) 
                                  logic_hpa_discovery_select_mode::kReady);
 
   ::atapp::app::add_custom_command_rsp(params, "search-discovery:");
-  for (auto &node : discovery_set->get_sorted_nodes(metadata)) {
+  for (const auto &node : discovery_set->get_sorted_nodes(metadata)) {
     if (!node) {
       continue;
     }
@@ -236,7 +242,7 @@ static int show_price_discovery_handle(atfw::util::cli::callback_param params) {
                                  logic_hpa_discovery_select_mode::kReady);
 
   ::atapp::app::add_custom_command_rsp(params, "price-discovery:");
-  for (auto &node : discovery_set->get_sorted_nodes(metadata)) {
+  for (const auto &node : discovery_set->get_sorted_nodes(metadata)) {
     if (!node) {
       continue;
     }
@@ -418,8 +424,8 @@ static int debug_cancel_order_tickets(atfw::util::cli::callback_param params) {
     cancel_orders.reserve(count);
   }
 
-  auto id_map = global_order_manager::me()->get_order_ticket_id_index_by_area_order_type(params[0]->to_int32(),
-                                                                                         params[1]->to_int32());
+  const auto *id_map = global_order_manager::me()->get_order_ticket_id_index_by_area_order_type(params[0]->to_int32(),
+                                                                                                params[1]->to_int32());
 
   if (id_map == nullptr) {
     ::atapp::app::add_custom_command_rsp(
@@ -458,7 +464,7 @@ static int debug_cancel_order_tickets(atfw::util::cli::callback_param params) {
 
 }  // namespace
 
-int main(int argc, char *argv[]) {
+int main(int argc, char *argv[]) try {
   return trade_service::run<main_module>(
       argc, argv, __FILE__,
       [](atfw::atapp::app &app, logic_config &, logic_config::server_instance_config_ptr &config) {
@@ -499,4 +505,10 @@ int main(int argc, char *argv[]) {
         cmd_mgr->bind_cmd("debug-cancel-order-tickets", debug_cancel_order_tickets)
             ->set_help_msg("debug-cancel-order-tickets <area_code> <order_type> <count> batch cancel orders for debug");
       });
+} catch (const std::exception &error) {
+  std::fprintf(stderr, "tradesvr-order: %s\n", error.what());
+  return EXIT_FAILURE;
+} catch (...) {
+  std::fputs("tradesvr-order: unexpected exception\n", stderr);
+  return EXIT_FAILURE;
 }

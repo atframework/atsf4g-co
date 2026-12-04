@@ -4,6 +4,8 @@
 #pragma once
 
 #include <absl/container/node_hash_map.h>
+#include <string>
+#include <vector>
 
 #include "logic/global_order_manager.h"
 
@@ -48,10 +50,9 @@ class internal_algorithm_for_leak_checking {
     int32_t custom_index_type = 0;
     int64_t custom_index_value = 0;
     time_t publish_time = 0;
-    atfw::trade::EnTradePriceMode price_mode;
+    atfw::trade::EnTradePriceMode price_mode = atfw::trade::EN_TRADE_PRICE_MODE_CURRENT;
     uint32_t max_check_count = 0;
-    std::string index_name = "";
-    dimision_info() {}
+    std::string index_name;
   };
 
   internal_algorithm_for_leak_checking();

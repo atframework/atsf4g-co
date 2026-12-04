@@ -7,18 +7,21 @@
 
 #include <config/logic_config.h>
 
-//clang-format off
+// clang-format off
 #include <config/compiler/protobuf_prefix.h>
-//clang-format on
+// clang-format on
 
 #include <protocol/config/com.const.config.pb.h>
 #include <protocol/config/trade_order.config.pb.h>
 
-//clang-format off
+// clang-format off
 #include <config/compiler/protobuf_suffix.h>
-//clang-format on
+// clang-format on
 
 #include <rpc/rpc_context.h>
+
+#include <algorithm>
+#include <memory>
 
 #include "data/order_utility.h"
 
@@ -63,7 +66,7 @@ internal_algorithm_for_order_ticket_price::internal_find_index_l1(
 
 const global_order_manager::order_ticket_price_map_type*
 internal_algorithm_for_order_ticket_price::get_global_price_index(
-    global_order_manager& mgr, global_order_manager::global_type_index_data_type& global_index,
+    global_order_manager& /*mgr*/, global_order_manager::global_type_index_data_type& global_index,
     const atfw::trade_api::product_label_view_key& view_key,
     atfw::util::memory::strong_rc_ptr<global_order_manager::index_view_price_cache_type>& parent_index_view_lifetime,
     bool allow_from_index_view) {
@@ -94,7 +97,7 @@ internal_algorithm_for_order_ticket_price::get_global_price_index(
   }
 
   global_order_manager::global_market_index_data_type* market_index =
-      mgr.get_global_market_index_set(global_index, view_key.get_search_rule().trade_market_id());
+      global_order_manager::get_global_market_index_set(global_index, view_key.get_search_rule().trade_market_id());
   if (nullptr == market_index) {
     return nullptr;
   }
@@ -128,8 +131,9 @@ internal_algorithm_for_order_ticket_price::get_global_price_index(
         return internal_find_index_l1(*rarity_iter->second, custom_index.type_value(0));
       }
 
-      auto* select_container = get_global_price_index_by_mode(
-          search_rule.price_mode(), current_price_mode_index.custom_price_index, fixed_price_mode_index.custom_price_index);
+      auto* select_container =
+          get_global_price_index_by_mode(search_rule.price_mode(), current_price_mode_index.custom_price_index,
+                                         fixed_price_mode_index.custom_price_index);
       auto custom_type_iter = select_container->find(custom_index.type_id());
       if (custom_type_iter == select_container->end()) {
         return nullptr;
@@ -305,7 +309,8 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
   }
   // 优先从视图索引中查找
   do {
-    auto index_view_cache = mgr.get_index_view_price_index(global_index, view_key, next_expired_timepoint);
+    auto index_view_cache =
+        global_order_manager::get_index_view_price_index(global_index, view_key, next_expired_timepoint);
     if (!index_view_cache) {
       break;
     }
@@ -455,8 +460,8 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
   auto price_iter = price_index->lower_bound(searched_key);
   do {
     int32_t index_count = 0;
-    auto new_index_view_cache =
-        mgr.mutable_index_view_price_index(global_index, view_key, next_expired_timepoint, metrics_data);
+    auto new_index_view_cache = global_order_manager::mutable_index_view_price_index(
+        global_index, view_key, next_expired_timepoint, metrics_data);
     if (!new_index_view_cache.second) {
       break;
     }
@@ -705,12 +710,11 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
     if (!is_valid_index_price_and_bound(price_iter->first, previous_page_bound, output_bound, price_mode,
                                         search_min_price, search_max_price)) {
       continue;
-    } else {
+    }
 #if PROJECT_TRADE_DEBUG_TRACE_ORDER
       FCTXLOGDEBUG(ctx, "[OWenT Debug]: search from global index: {} is_valid_index_price_and_bound",
                    price_iter->second->get_order_ticket_id());
 #endif
-    }
 
     if (output.size() >= count) {
       query_has_more_data = true;
@@ -754,7 +758,6 @@ void internal_algorithm_for_order_ticket_price::put_into_index(
 
   (*index_ptr)[price_index_key] = order_ticket_ptr;
   ++index_count;
-  return;
 }
 
 void internal_algorithm_for_order_ticket_price::add_global_price_index_internal(
@@ -790,8 +793,8 @@ void internal_algorithm_for_order_ticket_price::add_global_price_index_internal(
     return;
   }
 
-  auto type_index_ptr = mgr.mutable_global_type_index_set(mgr.global_index_, order_ticket_ptr->get_area_code(),
-                                                          order_ticket_ptr->get_order_type());
+  auto* type_index_ptr = global_order_manager::mutable_global_type_index_set(
+      mgr.global_index_, order_ticket_ptr->get_area_code(), order_ticket_ptr->get_order_type());
 
   if (is_current_price) {
     // ID索引
@@ -826,9 +829,10 @@ void internal_algorithm_for_order_ticket_price::add_global_price_index_internal(
     // (交易行ID) -> (价格, ID) 索引 : 混合商品
     global_market_index_data_type* market_index_ptr = nullptr;
     if (nullptr != type_index_ptr) {
-      market_index_ptr = mgr.mutable_global_market_index_set(*type_index_ptr, order_ticket_ptr->get_trade_market_id());
+      market_index_ptr = global_order_manager::mutable_global_market_index_set(*type_index_ptr,
+                                                                               order_ticket_ptr->get_trade_market_id());
     }
-    if (!market_index_ptr) {
+    if (market_index_ptr == nullptr) {
       break;
     }
 
@@ -863,7 +867,7 @@ void internal_algorithm_for_order_ticket_price::add_global_price_index_internal(
         break;
       }
 
-      for (auto& custom_index : order_ticket_ptr->get_label_custom_indexes()) {
+      for (const auto& custom_index : order_ticket_ptr->get_label_custom_indexes()) {
         if (custom_index.second.empty()) {
           continue;
         }
@@ -907,7 +911,6 @@ void internal_algorithm_for_order_ticket_price::add_global_price_index_internal(
       index_count += internal_add_index_l1(price_mode_price_index.rarity_index_type_price_index,
                                            order_ticket_ptr->get_label_rarity(), price_index_key, order_ticket_ptr);
     } while (false);
-
   } while (false);
 
   auto basic_index_finish_timepoint = std::chrono::steady_clock::now();
@@ -977,8 +980,8 @@ void internal_algorithm_for_order_ticket_price::add_global_price_index_internal(
   } while (false);
 
   if (nullptr != type_index_ptr) {
-    mgr.maybe_gc_global_index(order_ticket_ptr->get_area_code(), order_ticket_ptr->get_order_type(), *type_index_ptr,
-                              metric_data);
+    global_order_manager::maybe_gc_global_index(order_ticket_ptr->get_area_code(), order_ticket_ptr->get_order_type(),
+                                                *type_index_ptr, metric_data);
   }
 
   if (is_current_price) {
@@ -1008,7 +1011,7 @@ void internal_algorithm_for_order_ticket_price::add_global_price_index_internal(
 
 void internal_algorithm_for_order_ticket_price::add_global_current_price_index(
     rpc::context& ctx, global_order_manager& mgr,
-    atfw::trade_api::trade_order_ticket_price_index_key current_price_index_key,
+    const atfw::trade_api::trade_order_ticket_price_index_key& current_price_index_key,
     const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
   add_global_price_index_internal(ctx, mgr, current_price_index_key, order_ticket_ptr,
                                   atfw::trade::EN_TRADE_PRICE_MODE_CURRENT);
@@ -1016,7 +1019,7 @@ void internal_algorithm_for_order_ticket_price::add_global_current_price_index(
 
 void internal_algorithm_for_order_ticket_price::add_global_fixed_price_index(
     rpc::context& ctx, global_order_manager& mgr,
-    atfw::trade_api::trade_order_ticket_price_index_key fixed_price_index_key,
+    const atfw::trade_api::trade_order_ticket_price_index_key& fixed_price_index_key,
     const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
   add_global_price_index_internal(ctx, mgr, fixed_price_index_key, order_ticket_ptr,
                                   atfw::trade::EN_TRADE_PRICE_MODE_FIXED);
@@ -1067,8 +1070,8 @@ void internal_algorithm_for_order_ticket_price::remove_global_price_index_intern
     return;
   }
 
-  auto type_index_ptr = mgr.get_global_type_index_set(mgr.global_index_, order_ticket_ptr->get_area_code(),
-                                                      order_ticket_ptr->get_order_type());
+  auto* type_index_ptr = global_order_manager::get_global_type_index_set(
+      mgr.global_index_, order_ticket_ptr->get_area_code(), order_ticket_ptr->get_order_type());
 
   // ID索引
   if (type_index_ptr != nullptr && type_index_ptr->id_index.erase(order_ticket_ptr->get_order_ticket_id()) > 0) {
@@ -1104,7 +1107,8 @@ void internal_algorithm_for_order_ticket_price::remove_global_price_index_intern
 
   global_market_index_data_type* market_index_ptr = nullptr;
   if (nullptr != type_index_ptr) {
-    market_index_ptr = mgr.get_global_market_index_set(*type_index_ptr, order_ticket_ptr->get_trade_market_id());
+    market_index_ptr =
+        global_order_manager::get_global_market_index_set(*type_index_ptr, order_ticket_ptr->get_trade_market_id());
   }
 
   do {
@@ -1135,7 +1139,7 @@ void internal_algorithm_for_order_ticket_price::remove_global_price_index_intern
 
     // (交易行ID) -> (自定义索引类型) -> (自定义索引值) -> (价格, ID) 索引 : 混合商品
     // (交易行ID) -> (自定义索引类型) -> (稀有度, 自定义索引值) -> (价格, ID) 索引 : 混合商品
-    for (auto& custom_index : order_ticket_ptr->get_label_custom_indexes()) {
+    for (const auto& custom_index : order_ticket_ptr->get_label_custom_indexes()) {
       if (is_current_price && !order_ticket_ptr->get_stored_global_current_price_custom_index(custom_index.first)) {
         continue;
       }
@@ -1167,7 +1171,6 @@ void internal_algorithm_for_order_ticket_price::remove_global_price_index_intern
       index_count +=
           internal_remove_index_l1(price_mode_price_index.rarity_index_type_price_index, rarity, price_index_key);
     } while (false);
-
   } while (false);
 
   auto basic_index_finish_timepoint = std::chrono::steady_clock::now();
@@ -1226,11 +1229,11 @@ void internal_algorithm_for_order_ticket_price::remove_global_price_index_intern
   } while (false);
 
   if (nullptr != type_index_ptr) {
-    mgr.maybe_gc_global_index(order_ticket_ptr->get_area_code(), order_ticket_ptr->get_order_type(), *type_index_ptr,
-                              metric_data);
+    global_order_manager::maybe_gc_global_index(order_ticket_ptr->get_area_code(), order_ticket_ptr->get_order_type(),
+                                                *type_index_ptr, metric_data);
 
     // market_index_ptr = nullptr;
-    mgr.cleanup_global_market_index_set(*type_index_ptr, order_ticket_ptr->get_trade_market_id());
+    global_order_manager::cleanup_global_market_index_set(*type_index_ptr, order_ticket_ptr->get_trade_market_id());
   }
 
   if (is_current_price) {
@@ -1262,7 +1265,7 @@ void internal_algorithm_for_order_ticket_price::remove_global_price_index_intern
 
 void internal_algorithm_for_order_ticket_price::remove_global_current_price_index(
     rpc::context& ctx, global_order_manager& mgr,
-    atfw::trade_api::trade_order_ticket_price_index_key current_price_index_key,
+    const atfw::trade_api::trade_order_ticket_price_index_key& current_price_index_key,
     const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
   remove_global_price_index_internal(ctx, mgr, current_price_index_key, order_ticket_ptr,
                                      atfw::trade::EN_TRADE_PRICE_MODE_CURRENT);
@@ -1270,7 +1273,7 @@ void internal_algorithm_for_order_ticket_price::remove_global_current_price_inde
 
 void internal_algorithm_for_order_ticket_price::remove_global_fixed_price_index(
     rpc::context& ctx, global_order_manager& mgr,
-    atfw::trade_api::trade_order_ticket_price_index_key fixed_price_index_key,
+    const atfw::trade_api::trade_order_ticket_price_index_key& fixed_price_index_key,
     const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
   remove_global_price_index_internal(ctx, mgr, fixed_price_index_key, order_ticket_ptr,
                                      atfw::trade::EN_TRADE_PRICE_MODE_FIXED);

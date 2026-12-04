@@ -2,22 +2,17 @@
 
 #include "logic/action/task_action_fetch_hot_sale_product.h"
 
-// clang-format off
-#include <config/compiler/protobuf_prefix.h>
-// clang-format on
-
-#include <protocol/pbdesc/com.const.pb.h>
-
-// clang-format off
-#include <config/compiler/protobuf_suffix.h>
-// clang-format on
+#include "logic/global_order_manager.h"
 
 namespace handle {
 namespace trade_order {
 const char* task_action_fetch_hot_sale_product::name() const { return "task_action_fetch_hot_sale_product"; }
 
 task_action_fetch_hot_sale_product::result_type task_action_fetch_hot_sale_product::operator()() {
-  TASK_ACTION_RETURN_CODE(atframework::shared::EN_ERR_NOT_IMPLEMENTED);
+  auto& manager = *global_order_manager::me();
+  manager.refresh_order_index(get_shared_context());
+  set_response_code(manager.fetch_hot_sale(get_shared_context(), get_request_body(), get_response_body()));
+  TASK_ACTION_RETURN_CODE(0);
 }
 }  // namespace trade_order
 }  // namespace handle

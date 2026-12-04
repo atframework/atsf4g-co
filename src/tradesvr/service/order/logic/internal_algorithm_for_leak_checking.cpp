@@ -7,9 +7,9 @@
 #include <rpc/rpc_common_types.h>
 #include <rpc/rpc_context.h>
 
-//clang-format off
+// clang-format off
 #include <config/compiler/protobuf_prefix.h>
-//clang-format on
+// clang-format on
 
 #include <google/protobuf/duration.pb.h>
 #include <protocol/common/svr.trade.common.pb.h>
@@ -21,9 +21,13 @@
 #include <protocol/pbdesc/svr.const.err.pb.h>
 #include <protocol/pbdesc/trade_index_service.pb.h>
 
-//clang-format off
+// clang-format off
 #include <config/compiler/protobuf_suffix.h>
-//clang-format on
+// clang-format on
+
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "data/order_utility.h"
 #include "logic/internal_algorithm_for_order_ticket_price.h"
@@ -77,10 +81,9 @@ struct order_ticket_map_key_getter<
 
     if (price_mode == atfw::trade::EN_TRADE_PRICE_MODE_CURRENT) {
       return order_ticket_ptr->get_stored_global_current_price_index();
-    } else {
+    }
       // 一口价
       return order_ticket_ptr->get_stored_global_fixed_price_index();
-    }
   }
 };
 
@@ -102,7 +105,7 @@ static bool index_leak_checking_by_base_internal(
     rpc::context& /*ctx*/,
     absl::btree_map<Key, atfw::util::memory::strong_rc_ptr<order_ticket>, Less, Allocator>& price_score_index,
     internal_algorithm_for_leak_checking::order_ticket_id_map_type& base_id_index, Key& last_key,
-    internal_algorithm_for_leak_checking::dimision_info& info, Args&&... args) {
+    internal_algorithm_for_leak_checking::dimision_info& info, const Args&... args) {
   uint32_t checked_id_count = 0;
   bool need_next_tick = true;
   do {
@@ -145,12 +148,10 @@ static bool index_leak_checking_by_base_internal(
 
         auto base_price_index =
             order_ticket_map_key_getter<absl::btree_map<Key, atfw::util::memory::strong_rc_ptr<order_ticket>, Less,
-                                                        Allocator>>::get_stored_key(base_order_ticket,
-                                                                                    std::forward<Args>(args)...);
+                                                        Allocator>>::get_stored_key(base_order_ticket, args...);
         auto check_price_index =
             order_ticket_map_key_getter<absl::btree_map<Key, atfw::util::memory::strong_rc_ptr<order_ticket>, Less,
-                                                        Allocator>>::get_stored_key(check_order_ticket,
-                                                                                    std::forward<Args>(args)...);
+                                                        Allocator>>::get_stored_key(check_order_ticket, args...);
         // 价格 id的key不一致
         if (base_price_index != check_price_index || base_price_index != check_iter->first ||
             check_price_index != check_iter->first) {
@@ -233,7 +234,7 @@ template <class IndexType, class... Args>
 static bool underlying_index_leak_checking_by_base(
     rpc::context& ctx, IndexType& price_score_index,
     internal_algorithm_for_leak_checking::order_ticket_id_map_type& base_id_index,
-    internal_algorithm_for_leak_checking::dimision_info& info, Args&&... args) {
+    internal_algorithm_for_leak_checking::dimision_info& info, const Args&... args) {
   LOCAL_DEBUG_LOG("LEAKCHECKING key {} price_mode {}", reinterpret_cast<uintptr_t>(&price_score_index),
                   static_cast<int32_t>(info.price_mode));
 
@@ -250,8 +251,7 @@ static bool underlying_index_leak_checking_by_base(
     set_current_round_check_finished(price_score_index);
     return false;
   }
-  if (index_leak_checking_by_base_internal(ctx, price_score_index, base_id_index, last_key, info,
-                                           std::forward<Args>(args)...)) {
+  if (index_leak_checking_by_base_internal(ctx, price_score_index, base_id_index, last_key, info, args...)) {
     return true;
   }
   // 全部检查结束
@@ -263,7 +263,7 @@ template <class IndexType, class InfoValueType, class... Args>
 static bool one_layer_index_leak_checking_by_base(
     rpc::context& ctx, IndexType& one_layer_recommend_score_index,
     internal_algorithm_for_leak_checking::order_ticket_id_map_type& base_id_index,
-    internal_algorithm_for_leak_checking::dimision_info& info, InfoValueType& info_val1, Args&&... args) {
+    internal_algorithm_for_leak_checking::dimision_info& info, InfoValueType& info_val1, const Args&... args) {
   uintptr_t key = reinterpret_cast<uintptr_t>(&one_layer_recommend_score_index);
   if (is_current_round_check_finished_internal(key)) {
     return false;
@@ -274,8 +274,7 @@ static bool one_layer_index_leak_checking_by_base(
       continue;
     }
     info_val1 = index_data.first;
-    if (underlying_index_leak_checking_by_base(ctx, *index_data.second, base_id_index, info,
-                                               std::forward<Args>(args)...)) {
+    if (underlying_index_leak_checking_by_base(ctx, *index_data.second, base_id_index, info, args...)) {
       local_need_next_tick_check = true;
     }
     info_val1 = 0;
@@ -291,7 +290,7 @@ static bool two_layer_index_leak_checking_by_base(
     rpc::context& ctx, IndexType& two_layer_price_index,
     internal_algorithm_for_leak_checking::order_ticket_id_map_type& base_id_index,
     internal_algorithm_for_leak_checking::dimision_info& info, InfoValueType1& info_val1, InfoValueType2& info_val2,
-    Args&&... args) {
+    const Args&... args) {
   uintptr_t key = reinterpret_cast<uintptr_t>(&two_layer_price_index);
   if (is_current_round_check_finished_internal(key)) {
     return false;
@@ -304,7 +303,7 @@ static bool two_layer_index_leak_checking_by_base(
     }
     info_val1 = two_layer_index_data.first;
     if (one_layer_index_leak_checking_by_base(ctx, *two_layer_index_data.second, base_id_index, info, info_val2,
-                                              std::forward<Args>(args)...)) {
+                                              args...)) {
       local_need_next_tick_check = true;
     }
     info_val1 = 0;
@@ -319,7 +318,7 @@ static bool three_layer_index_leak_checking_by_base(
     rpc::context& ctx, IndexType& three_layer_price_index,
     internal_algorithm_for_leak_checking::order_ticket_id_map_type& base_id_index,
     internal_algorithm_for_leak_checking::dimision_info& info, int32_t& info_val1, int32_t& info_val2,
-    int32_t& info_val3, Args&&... args) {
+    int32_t& info_val3, const Args&... args) {
   uintptr_t key = reinterpret_cast<uintptr_t>(&three_layer_price_index);
   if (is_current_round_check_finished_internal(key)) {
     return false;
@@ -332,7 +331,7 @@ static bool three_layer_index_leak_checking_by_base(
     }
     info_val1 = three_layer_index_data.first;
     if (two_layer_index_leak_checking_by_base(ctx, *three_layer_index_data.second, base_id_index, info, info_val2,
-                                              info_val3, std::forward<Args>(args)...)) {
+                                              info_val3, args...)) {
       local_need_next_tick_check = true;
     }
     info_val1 = 0;
@@ -535,7 +534,7 @@ void internal_algorithm_for_leak_checking::start_new_leak_checking() {
   get_index_leak_checking_round_count() = order_server_cfg.global_index_leak_checking_round_count();
 
   get_cpu_time_per_tick() = std::chrono::duration_cast<std::chrono::system_clock::duration>(
-      std::chrono::seconds{order_server_cfg.cpu_time_per_tick().seconds()} +
+      std::chrono::seconds(order_server_cfg.cpu_time_per_tick().seconds()) +
       std::chrono::nanoseconds{order_server_cfg.cpu_time_per_tick().nanos()});
 
   if (get_cpu_time_per_tick() < std::chrono::milliseconds{4}) {
@@ -554,8 +553,10 @@ void internal_algorithm_for_leak_checking::start_new_leak_checking() {
 }
 
 // 在tick内检查索引泄漏
+// This loop coordinates the round state shared by the independent index checks.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void internal_algorithm_for_leak_checking::tick(rpc::context& ctx) {
-  if (global_order_manager::me()->is_instance_destroyed() || global_order_manager::me()->closing_) {
+  if (global_order_manager::is_instance_destroyed() || global_order_manager::me()->closing_) {
     return;
   }
   if (!new_check_leaking_) {
@@ -571,19 +572,18 @@ void internal_algorithm_for_leak_checking::tick(rpc::context& ctx) {
   LOCAL_DEBUG_LOG("LEAKCHECKING need_next_tick_check {}", need_next_tick_check);
 
   // global_area_index_data_type::absl::node_hash_map<int32_t, std::unique_ptr<global_market_index_map_type>> area_index
-  for (auto area_iter = global_index.area_index.begin(); area_iter != global_index.area_index.end(); area_iter++) {
-    if (!area_iter->second) {
+  for (auto& area_iter : global_index.area_index) {
+    if (!area_iter.second) {
       continue;
     }
     dimision_info info;
-    info.area_code = area_iter->first;
+    info.area_code = area_iter.first;
     info.max_check_count = get_index_leak_checking_round_count();
 
-    auto& order_type_index_map = area_iter->second;
-    for (auto order_type_index_iter = order_type_index_map->begin();
-         order_type_index_iter != order_type_index_map->end(); order_type_index_iter++) {
-      info.order_type = order_type_index_iter->first;
-      auto& type_index_data = order_type_index_iter->second;
+    auto& order_type_index_map = area_iter.second;
+    for (auto& order_type_index_iter : *order_type_index_map) {
+      info.order_type = order_type_index_iter.first;
+      auto& type_index_data = order_type_index_iter.second;
 
       // global_type_index_data_type::order_ticket_id_map_type id_index
       do {
@@ -624,7 +624,7 @@ void internal_algorithm_for_leak_checking::tick(rpc::context& ctx) {
             if (!product_price_index.second) {
               continue;
             }
-            auto& product_key = product_price_index.first;
+            const auto& product_key = product_price_index.first;
             info.market_id = product_key.trade_market_id();
             info.product_id = product_key.trade_product_id();
             info.index_name = "global_type_index_data_type price_mode_price_index";
@@ -710,7 +710,7 @@ void internal_algorithm_for_leak_checking::tick(rpc::context& ctx) {
           if (!product_price_index.second) {
             continue;
           }
-          auto& product_key = product_price_index.first;
+          const auto& product_key = product_price_index.first;
           info.market_id = product_key.trade_market_id();
           info.product_id = product_key.trade_product_id();
           info.index_name = "product_recommend_score_index";
@@ -780,7 +780,7 @@ bool internal_algorithm_for_leak_checking::id_index_leak_checking_by_slot(rpc::c
   // 检查global_index_.id_index泄漏
   for (; last_key < id_index.size() && id_index_iter != id_index.end(); last_key++, id_index_iter++) {
     ++triggered_count;
-    if ((triggered_count & 7) == 0) {
+    if ((triggered_count & 7U) == 0) {
       atfw::util::time::time_utility::update();
       now = ctx.logical_now();
       if ((now - tick_start) > get_cpu_time_per_tick()) {
@@ -821,31 +821,31 @@ void internal_algorithm_for_leak_checking::id_index_leak_checking_by_slot_intern
   int32_t slot_id = order_ticket_ptr->get_slot_id();
   if (slot_id <= 0 || slot_id > atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE) {
     // 索引发生泄漏
-    leak_global_index_orders.push_back(std::make_pair(order_ticket_ptr, "Invalid_SlotId"));
+    leak_global_index_orders.emplace_back(order_ticket_ptr, "Invalid_SlotId");
     return;
   }
 
   atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
   slot_data_set_type* slot_data_ptr = nullptr;
   global_order_manager::me()->mutable_slot_data(ctx, area_code, slot_id, false, slot_group, slot_data_ptr);
-  if (!slot_group || !slot_data_ptr) {
+  if (!slot_group || (slot_data_ptr == nullptr)) {
     // 索引发生泄漏
-    leak_global_index_orders.push_back(std::make_pair(order_ticket_ptr, "MutableSlotData_Fail"));
+    leak_global_index_orders.emplace_back(order_ticket_ptr, "MutableSlotData_Fail");
     return;
   }
   slot_data_set_type& slot_data = *slot_data_ptr;
 
   // slot可删除
-  if (global_order_manager::me()->is_slot_removable(slot_data)) {
+  if (global_order_manager::is_slot_removable(slot_data)) {
     // 索引发生泄漏
-    leak_global_index_orders.push_back(std::make_pair(order_ticket_ptr, "Slot_Removable"));
+    leak_global_index_orders.emplace_back(order_ticket_ptr, "Slot_Removable");
     return;
   }
-  auto is_slot_running = global_order_manager::me()->is_slot_order_type_running(slot_data, order_type);
+  auto is_slot_running = global_order_manager::is_slot_order_type_running(slot_data, order_type);
   // slot未运行
   if (!is_slot_running) {
     // 索引发生泄漏
-    leak_global_index_orders.push_back(std::make_pair(order_ticket_ptr, "Slot_Not_Running"));
+    leak_global_index_orders.emplace_back(order_ticket_ptr, "Slot_Not_Running");
     return;
   }
 
@@ -853,13 +853,13 @@ void internal_algorithm_for_leak_checking::id_index_leak_checking_by_slot_intern
   auto slot_order_ticket_iter = slot_data.slot_order_ticket_id_index.find(trade_order_ticket_id);
   if (slot_order_ticket_iter == slot_data.slot_order_ticket_id_index.end()) {
     // 索引发生泄漏
-    leak_global_index_orders.push_back(std::make_pair(order_ticket_ptr, "No_Slot_OrderTicket"));
+    leak_global_index_orders.emplace_back(order_ticket_ptr, "No_Slot_OrderTicket");
     return;
   }
   auto slot_order_ticket = slot_order_ticket_iter->second;
   if (!slot_order_ticket) {
     // 索引发生泄漏
-    leak_global_index_orders.push_back(std::make_pair(order_ticket_ptr, "OrderTicket_Nullptr"));
+    leak_global_index_orders.emplace_back(order_ticket_ptr, "OrderTicket_Nullptr");
     return;
   }
 }

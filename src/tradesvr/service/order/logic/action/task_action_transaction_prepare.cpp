@@ -2,25 +2,44 @@
 
 #include "logic/action/task_action_transaction_prepare.h"
 
-// clang-format off
-#include <config/compiler/protobuf_prefix.h>
-// clang-format on
+#include <utility>
 
-#include <protocol/pbdesc/com.const.pb.h>
-
-// clang-format off
-#include <config/compiler/protobuf_suffix.h>
-// clang-format on
+#include "logic/global_order_manager.h"
 
 namespace handle {
 namespace trade_order {
 const char* task_action_transaction_prepare::name() const { return "task_action_transaction_prepare"; }
 
 task_action_transaction_prepare::result_type task_action_transaction_prepare::operator()() {
+  rpc_request_type& req_body = get_request_body();
+  rpc_response_type& rsp_body = get_response_body();
   if (is_stream_rpc()) {
     disable_response_message();
   }
-  TASK_ACTION_RETURN_CODE(atframework::shared::EN_ERR_NOT_IMPLEMENTED);
+
+  order_ticket::ptr_type obj_ptr;
+  rpc::result_code_type::value_type res = RPC_AWAIT_CODE_RESULT(
+      global_order_manager::me()->mutable_writeable_order_ticket(get_shared_context(), req_body.ticket_key(), obj_ptr));
+
+  if (!obj_ptr || res < 0) {
+    set_response_code(res < 0 ? res : PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_NOT_FOUND);
+    TASK_ACTION_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SUCCESS);
+  }
+
+  if (!obj_ptr->get_transaction_handle()) {
+    set_response_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_UNAVAILABLE);
+    TASK_ACTION_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SUCCESS);
+  }
+
+  order_transaction_participator_handle::storage_ptr_type transaction_ptr;
+  set_response_code(RPC_AWAIT_CODE_RESULT(obj_ptr->get_transaction_handle()->prepare(
+      get_shared_context(), std::move(*req_body.mutable_transaction_request()),
+      *rsp_body.mutable_transaction_response(), transaction_ptr)));
+
+  obj_ptr->broadcast_event_logs(get_shared_context());
+
+  global_order_manager::me()->refresh_order_index(get_shared_context());
+  TASK_ACTION_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SUCCESS);
 }
 }  // namespace trade_order
 }  // namespace handle
