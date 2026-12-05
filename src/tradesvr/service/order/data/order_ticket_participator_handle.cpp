@@ -99,7 +99,7 @@ create_trade_transaction_vtable() {
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_UNKNOWN);
     }
 
-    order_ticket_ptr->remove_transaction_data(ctx, storage.metadata().transaction_uuid());
+    order_ticket_ptr->remove_transaction_data(ctx, storage.metadata().transaction_uuid(), storage.participator_data());
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SUCCESS);
   };
 

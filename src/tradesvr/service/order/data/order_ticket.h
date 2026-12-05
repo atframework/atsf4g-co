@@ -328,6 +328,8 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
 
   std::pair<time_t, int64_t> get_next_confirmation_checkpoint() const noexcept;
 
+  time_t get_auction_confirmation_key_retry_timepoint() const noexcept;
+
   std::pair<time_t, int64_t> get_db_operation_protect_timepoint() const noexcept;
 
   std::pair<time_t, int64_t> get_db_save_interval_dirty_timeout() const noexcept;
@@ -387,7 +389,8 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_transaction_data> mutable_transaction_participator_data(
       const std::string& transaction_uuid, const google::protobuf::Any& data);
 
-  void remove_transaction_data(rpc::context& ctx, const std::string& transaction_uuid);
+  void remove_transaction_data(rpc::context& ctx, const std::string& transaction_uuid,
+                               const google::protobuf::Any& stored_data);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type try_transcation(
       rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data);
@@ -488,6 +491,8 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
 
   void clear_data(object_state target_state);
 
+  void allocate_auction_confirmation_key(rpc::context& ctx);
+
  private:
   object_state data_state_;
   int64_t event_id_alloc_;
@@ -555,6 +560,9 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   std::unordered_map<int64_t, atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_confirmation>>
       unchecked_confirmation_;
   int64_t auction_confirmation_key_ = 0;
+  // A nonzero retry time keeps the winning bid fixed while its confirmation key is pending.
+  time_t auction_confirmation_key_retry_timepoint_ = 0;
+  bool auction_confirmation_key_allocating_ = false;
   atfw::trade::trade_order_transaction_data lock_;
   PROJECT_NAMESPACE_ID::DUserIDKey publisher_;
 

@@ -17,6 +17,7 @@ if(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS)
     service::tradesvr-order::private
     FEATURES
     DB
+    RESOURCE
     SS
     LABELS
     fast

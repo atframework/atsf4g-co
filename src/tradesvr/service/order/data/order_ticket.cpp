@@ -537,6 +537,9 @@ int32_t order_ticket::load(rpc::context& ctx,
   update_next_confirmation_checkpoint(ctx);
 
   auction_confirmation_key_ = mutable_db_data.order_ticket_data_mutable().auction_confirmation_key();
+  if (auction_confirmation_key_ > 0) {
+    auction_confirmation_key_retry_timepoint_ = 0;
+  }
 
   protobuf_copy_message(label_, immutable_db_data.order_ticket_data_immutable().label());
   atfw::trade_api::normalize(label_);
@@ -916,7 +919,6 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
           db_table->set_area_code(self->get_area_code());
           db_table->set_trade_order_tick_id(self->get_order_ticket_id());
 
-          // replace时使用 order_detail_unstable_blob_data
           self->dump_mutable(child_ctx, *db_table->mutable_order_detail_unstable());
 
           int32_t order_ticket_db_overflow_retry_times =
@@ -946,8 +948,9 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
           self->db_save_interval_dirty_ = false;
           int32_t res = PROJECT_NAMESPACE_ID::err::EN_SUCCESS;
           if (!skip_save_overflow) {
-            res = RPC_AWAIT_CODE_RESULT(
-                rpc::db::table_trade_order_ticket_detail::replace(child_ctx, db_table, db_record_version));
+            res = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::partly_save_mutable_data(
+                child_ctx, deployment_environment, self->get_area_code(), self->get_order_ticket_id(), db_table,
+                db_record_version));
           }
           if (res < 0) {
             self->db_save_previous_failed_ = true;
@@ -970,7 +973,6 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
               debug_db_table->set_area_code(self->get_area_code());
               debug_db_table->set_trade_order_tick_id(self->get_order_ticket_id());
 
-              // replace时使用 order_detail_unstable_blob_data
               self->dump_mutable(child_ctx, *debug_db_table->mutable_order_detail_unstable());
               FWLOGWARNING("{} DB blob too large:\n{}", *self, debug_db_table->DebugString());
             }
@@ -1563,6 +1565,9 @@ bool order_ticket::start_trading(rpc::context& ctx) {
 }
 
 int32_t order_ticket::close_trading(rpc::context& ctx, atfw::trade::EnTradeOrderTicketState to_state) {
+  if (to_state == atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CANCEL && auction_confirmation_key_retry_timepoint_ > 0) {
+    return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_ALREADY_FINISHED;
+  }
   return close_trading(ctx, to_state, false);
 }
 
@@ -1589,6 +1594,17 @@ int32_t order_ticket::confirm_trading(rpc::context& ctx) {
     if (!meta_.auction_order().has_bid_order_meta() || !meta_.auction_order().bid_order_meta().has_user_key() ||
         meta_.auction_order().bid_order_meta().bid_trade_order_ticket_id() == 0) {
       return close_trading(ctx, atfw::trade::EN_TRADE_ORDER_TICKET_STATE_EXPIRATION);
+    }
+
+    if (auction_confirmation_key_ <= 0) {
+      allocate_auction_confirmation_key(ctx);
+      return PROJECT_NAMESPACE_ID::EN_ERR_SYSTEM_BUSY;
+    }
+
+    // Marking a confirmation dirty can run the timer before the auction leaves TRADING.
+    if (unchecked_confirmation_.count(auction_confirmation_key_) != 0 ||
+        checked_confirmation_.count(auction_confirmation_key_) != 0) {
+      return close_trading(ctx, atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION, true);
     }
 
     rpc::context::message_holder<atfw::trade::trade_order_confirmation> unchecked_confirmation{ctx};
@@ -1640,6 +1656,60 @@ bool order_ticket::auto_confirm_trading(rpc::context& ctx) {
   }
 
   return false;
+}
+
+void order_ticket::allocate_auction_confirmation_key(rpc::context& ctx) {
+  const auto now = std::chrono::system_clock::to_time_t(ctx.logical_now());
+  if (now < auction_confirmation_key_retry_timepoint_) {
+    return;
+  }
+
+  const auto& cfg = tradesvr_order_get_service_cfg();
+  const auto base = cfg.order_ticket_confirmation_retry_interval_base().seconds();
+  const auto random = cfg.order_ticket_confirmation_retry_interval_random().seconds();
+  auction_confirmation_key_retry_timepoint_ = now + (base > 0 ? base : 5);
+  if (random > 0) {
+    auction_confirmation_key_retry_timepoint_ +=
+        atfw::component::random_engine::fast_random_between<time_t>(0, random + 1);
+  }
+
+  if (auction_confirmation_key_allocating_) {
+    return;
+  }
+  auction_confirmation_key_allocating_ = true;
+  auto result = rpc::async_invoke(
+      ctx, "order_ticket.allocate_auction_confirmation_key",
+      [self = shared_from_this()](rpc::context& child_ctx) -> rpc::result_code_type {
+        auto reset = gsl::finally([&] { self->auction_confirmation_key_allocating_ = false; });
+        const auto key = RPC_AWAIT_TYPE_RESULT(rpc::db::uuid::generate_global_unique_id(
+            child_ctx, PROJECT_NAMESPACE_ID::EN_GLOBAL_UUID_MAT_TRADE_ORDER, 0, 0));
+        if (key <= 0) {
+          FCTXLOGWARNING(child_ctx, "{} allocate auction confirmation key failed, result {}", *self, key);
+          RPC_RETURN_CODE(static_cast<int32_t>(key));
+        }
+
+        auto& manager = *global_order_manager::me();
+        global_order_manager::slot_data_set_type* slot = nullptr;
+        if (!self->is_writeable() || self->is_finished() || self->auction_confirmation_key_ > 0 ||
+            manager.check_order_ticket_load_ownership(self, &slot) < 0 || !slot->contains_ticket(self)) {
+          RPC_RETURN_CODE(0);
+        }
+
+        self->auction_confirmation_key_ = key;
+        self->auction_confirmation_key_retry_timepoint_ = 0;
+        manager.force_trigger_order_ticket_timer(child_ctx, self);
+        RPC_RETURN_CODE(0);
+      });
+  if (result.is_error()) {
+    auction_confirmation_key_allocating_ = false;
+    FCTXLOGWARNING(ctx, "{} start auction confirmation key allocation failed, result {}", *this, *result.get_error());
+  }
+
+  const auto current_timer = get_stored_slot_timer().first;
+  if (auction_confirmation_key_retry_timepoint_ > 0 &&
+      (current_timer <= 0 || current_timer > auction_confirmation_key_retry_timepoint_)) {
+    global_order_manager::me()->force_trigger_order_ticket_timer(ctx, shared_from_this());
+  }
 }
 
 bool order_ticket::lockable(rpc::context& ctx, uint64_t ignore_server_id,
@@ -1770,6 +1840,10 @@ std::pair<time_t, int64_t> order_ticket::get_next_confirmation_checkpoint() cons
   }
 
   return {meta_.next_confirmation_checkpoint().seconds(), get_order_ticket_id()};
+}
+
+time_t order_ticket::get_auction_confirmation_key_retry_timepoint() const noexcept {
+  return auction_confirmation_key_retry_timepoint_;
 }
 
 std::pair<time_t, int64_t> order_ticket::get_db_operation_protect_timepoint() const noexcept {
@@ -2768,7 +2842,7 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
           RPC_RETURN_CODE(0);
         }
 
-        // Finish the allocation before loading details, which enables writes and can start confirmation work.
+        // Preallocate before the detail becomes writable and can start settlement.
         int64_t allocated_confirmation_key = 0;
         if (ticket_data.meta().has_auction_order() && ticket_data.auction_confirmation_key() == 0) {
           allocated_confirmation_key = RPC_AWAIT_TYPE_RESULT(rpc::db::uuid::generate_global_unique_id(
@@ -2778,9 +2852,8 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
             RPC_RETURN_CODE(ownership_result);
           }
           if (allocated_confirmation_key < 0) {
-            FCTXLOGINFO(child_ctx, "{} alloc_ticket_id failed, result: {}({})", *self, db_record_version,
-                        allocated_confirmation_key,
-                        protobuf_mini_dumper_get_error_msg(static_cast<int32_t>(allocated_confirmation_key)));
+            FCTXLOGINFO(child_ctx, "{} allocate auction confirmation key failed, DB version {}, result {}", *self,
+                        db_record_version, allocated_confirmation_key);
           }
         }
 
@@ -2796,6 +2869,7 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
         }
         if (allocated_confirmation_key > 0) {
           self->auction_confirmation_key_ = allocated_confirmation_key;
+          self->auction_confirmation_key_retry_timepoint_ = 0;
         }
 
         if (for_readable) {
@@ -2891,6 +2965,7 @@ void order_ticket::clear_data(object_state target_state) {
   // 重置影响定时器和索引的数据
   meta_.set_ticket_state(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_UNKNOWN);
   delay_delay_ticket_state_ = atfw::trade::EN_TRADE_ORDER_TICKET_STATE_UNKNOWN;
+  auction_confirmation_key_retry_timepoint_ = 0;
 }
 
 atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_transaction_data>
@@ -2925,14 +3000,23 @@ order_ticket::mutable_transaction_participator_data(const std::string& transacti
   return ret;
 }
 
-void order_ticket::remove_transaction_data(rpc::context& ctx, const std::string& transaction_uuid) {
-  // 提前移除缓存数据
+void order_ticket::remove_transaction_data(rpc::context& ctx, const std::string& transaction_uuid,
+                                           const google::protobuf::Any& stored_data) {
+  atfw::util::memory::strong_rc_ptr<atfw::trade::trade_order_transaction_data> cached_data;
   auto iter = transaction_participator_data_cache_.find(transaction_uuid);
   if (iter != transaction_participator_data_cache_.end()) {
-    if (iter->second && (0 != iter->second->lock_by_server_id() || !iter->second->lock_by_server_name().empty())) {
-      unlock(ctx, iter->second->lock_by_server_id(), iter->second->lock_by_server_name());
-    }
+    cached_data = std::move(iter->second);
     transaction_participator_data_cache_.erase(iter);
+  }
+
+  // Reject can finish a recovered transaction before its order-side cache has been populated.
+  atfw::trade::trade_order_transaction_data recovered_data;
+  const auto* data = cached_data.get();
+  if (data == nullptr && stored_data.UnpackTo(&recovered_data)) {
+    data = &recovered_data;
+  }
+  if (data != nullptr && (data->lock_by_server_id() != 0 || !data->lock_by_server_name().empty())) {
+    unlock(ctx, data->lock_by_server_id(), data->lock_by_server_name());
   }
 }
 
@@ -3243,7 +3327,7 @@ int32_t order_ticket::auction_bid(rpc::context& ctx, const atfw::trade::DTradeBi
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_LOCKED;
   }
 
-  if (is_finished()) {
+  if (is_finished() || auction_confirmation_key_retry_timepoint_ > 0) {
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_ALREADY_FINISHED;
   }
 

@@ -470,7 +470,6 @@ void service_discovery_index::add_service_type_id_index(service_discovery_index_
     return;
   }
 
-  uint64_t node_id = node->get_discovery_info().id();
   uint64_t type_id = node->get_discovery_info().type_id();
 
   if (type_id == 0) {
@@ -482,18 +481,7 @@ void service_discovery_index::add_service_type_id_index(service_discovery_index_
     type_index = atfw::util::memory::make_strong_rc<atfw::atapp::etcd_discovery_set>();
   }
 
-  if (node_id != 0) {
-    auto old_node = type_index->get_node_by_id(node_id);
-    if (old_node == node) {
-      return;
-    }
-  } else {
-    auto old_node = type_index->get_node_by_name(node->get_discovery_info().name());
-    if (old_node == node) {
-      return;
-    }
-  }
-
+  // Discovery can update metadata in place. add_node refreshes the cached routes for the same node too.
   type_index->add_node(node);
 }
 
@@ -540,7 +528,6 @@ void service_discovery_index::add_service_type_name_index(service_discovery_inde
     return;
   }
 
-  uint64_t node_id = node->get_discovery_info().id();
   const auto& type_name = node->get_discovery_info().type_name();
 
   if (type_name.empty()) {
@@ -550,18 +537,6 @@ void service_discovery_index::add_service_type_name_index(service_discovery_inde
   auto& type_index = index_set.by_type_name[type_name];
   if (!type_index) {
     type_index = atfw::util::memory::make_strong_rc<atfw::atapp::etcd_discovery_set>();
-  }
-
-  if (node_id != 0) {
-    auto old_node = type_index->get_node_by_id(node_id);
-    if (old_node == node) {
-      return;
-    }
-  } else {
-    auto old_node = type_index->get_node_by_name(node->get_discovery_info().name());
-    if (old_node == node) {
-      return;
-    }
   }
 
   type_index->add_node(node);

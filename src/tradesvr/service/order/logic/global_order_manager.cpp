@@ -5862,6 +5862,12 @@ void global_order_manager::setup_order_ticket_timer_and_price_index(
       std::tie(has_timer, timeout) = std::make_pair(true, next_confirmation_checkpoint);
       timer_type_name = "confirmation_checkpoint";
     }
+    const auto auction_key_retry = order_ticket_ptr->get_auction_confirmation_key_retry_timepoint();
+    if (auction_key_retry > now_sec && (!has_timer || auction_key_retry < timeout.first)) {
+      has_timer = true;
+      timeout = {auction_key_retry, order_ticket_ptr->get_order_ticket_id()};
+      timer_type_name = "auction_confirmation_key_retry";
+    }
   }
 
   // 标脏的定时间隔存储，如auction bid
