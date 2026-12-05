@@ -16,16 +16,20 @@
 #include <atframework/testing/mock_ss.h>
 #include <atframework/testing/runtime.h>
 #include <config/extern_service_types.h>
+#include <config/logic_config.h>
 #include <frame/test_macros.h>
 #include <logic/logic_server_setup.h>
 #include <rpc/trade/order.h>
 #include <rpc/trade/search.h>
 #include <rpc/trade_order/tradeorderservice.atfw.gen.h>
 #include <rpc/trade_search/tradesearchservice.atfw.gen.h>
+#include <trade/sharding.h>
 #include <trade/trade_algorithm.h>
+#include <trade/trade_index_ulility.h>
 
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -34,6 +38,48 @@ namespace {
 using namespace atframework::trade;  // NOLINT(build/namespaces)
 constexpr uint64_t kFirstServer = 0x350001;
 constexpr uint64_t kSecondServer = 0x350002;
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_sdk, index_slot_ranges_cover_single_slots) {
+  using atfw::trade_api::EnIndexSlotType;
+  using atfw::trade_api::get_index_random_slot_of_group_id;
+  using atfw::trade_api::get_index_slot_id_range_of_group;
+
+  auto& config = *logic_config::me()->mutable_logic_cfg()->mutable_trade();
+  const auto previous = config;
+  const int32_t last_slot = atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE;
+  const int32_t last_group = last_slot / 2;
+  config.set_index_group_count(last_group);
+  config.set_index_group_main_slot_count(1);
+
+  const auto all_slots = get_index_slot_id_range_of_group(last_group, EnIndexSlotType::kAll);
+  CASE_EXPECT_EQ(last_slot - 1, all_slots.first);
+  CASE_EXPECT_EQ(last_slot + 1, all_slots.second);
+  CASE_EXPECT_EQ(last_slot - 1, get_index_random_slot_of_group_id(last_group, EnIndexSlotType::kMain));
+  CASE_EXPECT_EQ(last_slot, get_index_random_slot_of_group_id(last_group, EnIndexSlotType::kReplicate));
+
+  config.set_index_group_count(last_slot);
+  CASE_EXPECT_EQ(last_slot, get_index_random_slot_of_group_id(last_slot, EnIndexSlotType::kAll));
+  const auto replicas = get_index_slot_id_range_of_group(last_slot, EnIndexSlotType::kReplicate);
+  CASE_EXPECT_EQ(replicas.first, replicas.second);
+  CASE_EXPECT_EQ(0, get_index_random_slot_of_group_id(last_slot, EnIndexSlotType::kReplicate));
+  config.CopyFrom(previous);
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_sdk, recommend_score_order_distinguishes_the_invalid_score) {
+  using key_type = atfw::trade_api::trade_order_ticket_recommend_score_index_key;
+  constexpr auto price_mode = atfw::trade::EN_TRADE_PRICE_MODE_CURRENT;
+  const key_type highest{std::numeric_limits<int32_t>::max(), 100, 1, 0, price_mode};
+  const key_type lower{5, 100, 1, 0, price_mode};
+  const key_type invalid{key_type::get_invalid_instance().recommend_score, 100, 1, 0, price_mode};
+
+  CASE_EXPECT_TRUE(key_type::less(highest, lower));
+  CASE_EXPECT_TRUE(key_type::less(lower, invalid));
+  CASE_EXPECT_TRUE(key_type::less(highest, invalid));
+  CASE_EXPECT_FALSE(key_type::less(invalid, highest));
+  CASE_EXPECT_FALSE(key_type::equal(highest, invalid));
+}
 
 static bool add_node(atfw::testing::runtime& test, uint64_t id, const char* name, uint32_t type,
                      const char* type_name) {

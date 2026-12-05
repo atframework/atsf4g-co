@@ -161,7 +161,7 @@ EXCEL_CONFIG_LOADER_API bool trade_market_index_sales_is_valid_price(int32_t mar
     return false;
   }
   auto market_row = current_group->ExcelTradeMarket.get_by_id(market_id);
-  if (item_row == nullptr) {
+  if (market_row == nullptr) {
     return false;
   }
   const auto& market_config_iter = current_group->trade_market_index.market_config_.find(market_id);
@@ -318,7 +318,7 @@ EXCEL_CONFIG_LOADER_API int64_t trade_market_index_get_price_by_price_level(int3
     return 0;
   }
   auto market_row = current_group->ExcelTradeMarket.get_by_id(market_id);
-  if (item_row == nullptr) {
+  if (market_row == nullptr) {
     return 0;
   }
 

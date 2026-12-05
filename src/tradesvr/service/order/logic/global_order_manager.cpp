@@ -1659,9 +1659,9 @@ int32_t global_order_manager::recommend(rpc::context& ctx, const atfw::trade::DT
                                                                  trade_market_product_best_selling_count, 0,
                                                                  &best_selling_set, nullptr);
 
-    internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_selling_amount(
-        ctx, *this, best_selling_set, *market_index_ptr, query.trade_market_id(), *type_index_ptr,
-        query.best_selling_amount_rule(), *output.mutable_best_selling_amount_result(), metrics_data);
+    internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_selling(
+        ctx, best_selling_set, query.trade_market_id(), *type_index_ptr, query.best_selling_amount_rule(),
+        *output.mutable_best_selling_amount_result());
   }
 
   // 热销(抬价最高)推荐
@@ -1677,9 +1677,9 @@ int32_t global_order_manager::recommend(rpc::context& ctx, const atfw::trade::DT
     get_top_sale_and_top_premium_product_by_last_calculate_cycle(ctx, query.area_code(), query.trade_market_id(), 0,
                                                                  trade_market_product_price_increase_count, nullptr,
                                                                  &best_selling_set);
-    internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_selling_price_increase(
-        ctx, *this, best_selling_set, *market_index_ptr, query.trade_market_id(), *type_index_ptr,
-        query.best_selling_price_increase_rule(), *output.mutable_best_selling_price_increase_result(), metrics_data);
+    internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_selling(
+        ctx, best_selling_set, query.trade_market_id(), *type_index_ptr, query.best_selling_price_increase_rule(),
+        *output.mutable_best_selling_price_increase_result());
   }
 
   // 指定稀有度和自定义索引推荐

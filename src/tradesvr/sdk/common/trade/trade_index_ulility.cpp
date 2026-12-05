@@ -159,11 +159,7 @@ trade_order_ticket_recommend_score_index_key::max(atfw::trade::EnTradePriceMode 
 TRADE_SDK_COMMON_API bool trade_order_ticket_recommend_score_index_key::less(
     const trade_order_ticket_recommend_score_index_key& l,
     const trade_order_ticket_recommend_score_index_key& r) noexcept {
-  int64_t lsp = l.recommend_score == std::numeric_limits<int64_t>::min() ? std::numeric_limits<int32_t>::max()
-                                                                         : l.recommend_score;
-  int64_t rsp = r.recommend_score == std::numeric_limits<int64_t>::min() ? std::numeric_limits<int32_t>::max()
-                                                                         : r.recommend_score;
-  if (lsp != rsp) {
+  if (l.recommend_score != r.recommend_score) {
     return l.recommend_score > r.recommend_score;
   }
 

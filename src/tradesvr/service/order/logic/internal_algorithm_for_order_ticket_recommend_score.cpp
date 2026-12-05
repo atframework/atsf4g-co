@@ -619,200 +619,72 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_publish_n
   output.set_has_more(more_data);
 }
 
-void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_selling_amount(
-    rpc::context& ctx, global_order_manager& /*mgr*/,
+void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_selling(
+    rpc::context& ctx,
     const ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeMarketProductKey>& best_selling_set,
-    const global_market_index_data_type& /*market_index_set*/, int32_t trade_market_id,
-    const global_type_index_data_type& type_index_set, const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
-    atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
-    const std::shared_ptr<metrics_market_data>& /*metrics_data*/) {
-  // 热销（销量）推荐
+    int32_t trade_market_id, const global_type_index_data_type& type_index_set,
+    const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
+    atfw::trade::DTradeRecommendOrderTicketBasicResult& output) {
+  const int64_t count = rule.count();
+  output.set_has_more(false);
+  if (count <= 0) {
+    return;
+  }
 
-  std::unique_ptr<atfw::trade_api::product_label_view_key> view_key{nullptr};
-  trade_order_ticket_recommend_score_index_key search_bound =
-      trade_order_ticket_recommend_score_index_key::min(atfw::trade::EnTradePriceMode::EN_TRADE_PRICE_MODE_CURRENT);
+  std::unique_ptr<atfw::trade_api::product_label_view_key> view_key;
+  auto search_bound = trade_order_ticket_recommend_score_index_key::min(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT);
   if (rule.has_filter_rule()) {
     atfw::trade_api::product_label_view_key::ctor_reset_options ctor_options;
     ctor_options.trade_market_id = trade_market_id;
     view_key = std::make_unique<atfw::trade_api::product_label_view_key>(ctor_options, rule.filter_rule());
     if (view_key->get_search_rule().has_bound_exclude()) {
-      search_bound = trade_order_ticket_recommend_score_index_key{view_key->get_search_rule().bound_exclude()};
+      search_bound = get_bound_exclude(view_key->get_search_rule().bound_exclude());
     }
   }
 
-  int64_t product_count = rule.count();
-  bool more = true;
-  uint32_t trade_market_product_best_selling_count =
-      excel::get_const_config().trade_market_product_best_selling_count();
-  if (trade_market_product_best_selling_count <= 0) {
-    trade_market_product_best_selling_count = 20;
+  using iterator_type = order_ticket_recommend_score_map_type::const_iterator;
+  std::vector<std::pair<iterator_type, iterator_type>> product_ranges;
+  product_ranges.reserve(static_cast<size_t>(best_selling_set.size()));
+  for (const auto& product : best_selling_set) {
+    auto product_index = type_index_set.product_recommend_score_index.find(product);
+    if (product_index == type_index_set.product_recommend_score_index.end() || !product_index->second) {
+      continue;
+    }
+
+    const auto& index = *product_index->second;
+    product_ranges.emplace_back(index.upper_bound(search_bound), index.end());
   }
 
-  std::vector<
-      std::pair<const order_ticket_recommend_score_map_type*, order_ticket_recommend_score_map_type::const_iterator>>
-      select_products;
-  select_products.reserve(static_cast<size_t>(best_selling_set.size()));
+  // 每轮从每个商品最多选一张符合条件的委托单。
+  bool has_match = true;
+  while (has_match) {
+    has_match = false;
+    for (auto& range : product_ranges) {
+      while (range.first != range.second) {
+        auto* ticket = range.first->second.get();
+        ++range.first;
+        if (ticket == nullptr) {
+          continue;
+        }
 
-  {
-    uint32_t scan_count = 0;
-    for (const auto& product_info : best_selling_set) {
-      if (scan_count >= trade_market_product_best_selling_count) {
+        if (view_key != nullptr) {
+          const auto& filter = view_key->get_search_rule();
+          if (!ticket->check_price(filter.price_mode(), filter.min_price(), filter.max_price()) ||
+              !view_key->match(ticket->get_label(), ticket->get_label_custom_indexes())) {
+            continue;
+          }
+        }
+
+        if (output.order_ticket_size() >= count) {
+          output.set_has_more(true);
+          return;
+        }
+        ticket->dump_meta(ctx, *output.add_order_ticket());
+        has_match = true;
         break;
       }
-
-      auto iter_product_index = type_index_set.product_recommend_score_index.find(product_info);
-      if (iter_product_index == type_index_set.product_recommend_score_index.end()) {
-        continue;
-      }
-      if (!iter_product_index->second) {
-        continue;
-      }
-      if (iter_product_index->second->empty()) {
-        continue;
-      }
-
-      ++scan_count;
-      auto start_iter = iter_product_index->second->lower_bound(search_bound);
-      if (start_iter != iter_product_index->second->end() && start_iter->first == search_bound) {
-        ++start_iter;
-      }
-      select_products.emplace_back(iter_product_index->second.get(), start_iter);
     }
   }
-
-  while (more && output.order_ticket_size() < product_count) {
-    bool has_data = false;
-    for (auto& select_product : select_products) {
-      if (select_product.second == select_product.first->end()) {
-        continue;
-      }
-      if (!select_product.second->second) {
-        continue;
-      }
-
-      if (nullptr != view_key) {
-        // Price check
-        if (!select_product.second->second->check_price(view_key->get_search_rule().price_mode(),
-                                                        view_key->get_search_rule().min_price(),
-                                                        view_key->get_search_rule().max_price())) {
-          continue;
-        }
-
-        // Label check
-        if (!view_key->match(select_product.second->second->get_label(),
-                         select_product.second->second->get_label_custom_indexes())) {
-          continue;
-        }
-      }
-
-      select_product.second->second->dump_meta(ctx, *output.add_order_ticket());
-      has_data = true;
-    }
-
-    if (!has_data) {
-      more = false;
-    }
-  }
-
-  output.set_has_more(more);
-}
-
-void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_selling_price_increase(
-    rpc::context& ctx, global_order_manager& /*mgr*/,
-    const ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeMarketProductKey>& best_selling_set,
-    const global_market_index_data_type& /*market_index_set*/, int32_t trade_market_id,
-    const global_type_index_data_type& type_index_set, const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
-    atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
-    const std::shared_ptr<metrics_market_data>& /*metrics_data*/) {
-  // 热销（提价）推荐
-
-  std::unique_ptr<atfw::trade_api::product_label_view_key> view_key{nullptr};
-  trade_order_ticket_recommend_score_index_key search_bound =
-      trade_order_ticket_recommend_score_index_key::min(atfw::trade::EnTradePriceMode::EN_TRADE_PRICE_MODE_CURRENT);
-  if (rule.has_filter_rule()) {
-    atfw::trade_api::product_label_view_key::ctor_reset_options ctor_options;
-    ctor_options.trade_market_id = trade_market_id;
-    view_key = std::make_unique<atfw::trade_api::product_label_view_key>(ctor_options, rule.filter_rule());
-    if (view_key->get_search_rule().has_bound_exclude()) {
-      search_bound = trade_order_ticket_recommend_score_index_key{view_key->get_search_rule().bound_exclude()};
-    }
-  }
-
-  int64_t product_count = rule.count();
-  bool more = true;
-  uint32_t trade_market_product_price_increase_count =
-      excel::get_const_config().trade_market_product_price_increase_count();
-  if (trade_market_product_price_increase_count <= 0) {
-    trade_market_product_price_increase_count = 20;
-  }
-
-  std::vector<
-      std::pair<const order_ticket_recommend_score_map_type*, order_ticket_recommend_score_map_type::const_iterator>>
-      select_products;
-  select_products.reserve(static_cast<size_t>(best_selling_set.size()));
-
-  {
-    uint32_t scan_count = 0;
-    for (const auto& product_info : best_selling_set) {
-      if (scan_count >= trade_market_product_price_increase_count) {
-        break;
-      }
-
-      auto iter_product_index = type_index_set.product_recommend_score_index.find(product_info);
-      if (iter_product_index == type_index_set.product_recommend_score_index.end()) {
-        continue;
-      }
-      if (!iter_product_index->second) {
-        continue;
-      }
-      if (iter_product_index->second->empty()) {
-        continue;
-      }
-
-      ++scan_count;
-      auto start_iter = iter_product_index->second->lower_bound(search_bound);
-      if (start_iter != iter_product_index->second->end() && start_iter->first == search_bound) {
-        ++start_iter;
-      }
-      select_products.emplace_back(iter_product_index->second.get(), start_iter);
-    }
-  }
-
-  while (more && output.order_ticket_size() < product_count) {
-    bool has_data = false;
-    for (auto& select_product : select_products) {
-      if (select_product.second == select_product.first->end()) {
-        continue;
-      }
-      if (!select_product.second->second) {
-        continue;
-      }
-
-      if (nullptr != view_key) {
-        // Price check
-        if (!select_product.second->second->check_price(view_key->get_search_rule().price_mode(),
-                                                        view_key->get_search_rule().min_price(),
-                                                        view_key->get_search_rule().max_price())) {
-          continue;
-        }
-
-        // Label check
-        if (!view_key->match(select_product.second->second->get_label(),
-                         select_product.second->second->get_label_custom_indexes())) {
-          continue;
-        }
-      }
-
-      select_product.second->second->dump_meta(ctx, *output.add_order_ticket());
-      has_data = true;
-    }
-
-    if (!has_data) {
-      more = false;
-    }
-  }
-
-  output.set_has_more(more);
 }
 
 void internal_algorithm_for_order_ticket_recommend_score::recommend_by_rarity_custom_index(

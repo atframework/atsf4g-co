@@ -1902,18 +1902,18 @@ void order_ticket::patch_publisher_in_meta() {
 
   if (is_purchase_order()) {
     if (!meta_.purchase_order().has_user_key() || meta_.purchase_order().user_key().zone_id() == 0 ||
-        meta_.purchase_order().user_key().user_id()) {
+        meta_.purchase_order().user_key().user_id() == 0) {
       protobuf_copy_message(*meta_.mutable_purchase_order()->mutable_user_key(), publisher_);
     }
   } else if (is_sales_order()) {
     if (!meta_.sales_order().has_user_key() || meta_.sales_order().user_key().zone_id() == 0 ||
-        meta_.sales_order().user_key().user_id()) {
+        meta_.sales_order().user_key().user_id() == 0) {
       protobuf_copy_message(*meta_.mutable_sales_order()->mutable_user_key(), publisher_);
     }
   } else if (is_auction_order()) {
     if (!meta_.auction_order().auction_order_meta().has_user_key() ||
         meta_.auction_order().auction_order_meta().user_key().zone_id() == 0 ||
-        meta_.auction_order().auction_order_meta().user_key().user_id()) {
+        meta_.auction_order().auction_order_meta().user_key().user_id() == 0) {
       protobuf_copy_message(*meta_.mutable_auction_order()->mutable_auction_order_meta()->mutable_user_key(),
                             publisher_);
     }

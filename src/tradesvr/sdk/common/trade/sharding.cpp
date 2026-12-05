@@ -556,6 +556,7 @@ TRADE_SDK_COMMON_API std::pair<int32_t, int32_t> get_index_slot_id_range_of_grou
   }
 
   interval.first++;
+  interval.second++;
   return interval;
 }
 

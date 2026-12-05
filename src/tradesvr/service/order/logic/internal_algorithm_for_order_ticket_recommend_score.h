@@ -88,40 +88,21 @@ class internal_algorithm_for_order_ticket_recommend_score {
                                        const std::shared_ptr<metrics_market_data>& metrics_data);
 
   /**
-   * @brief 热销（销量）推荐
+   * @brief 按销量或涨幅排行轮流推荐各商品的委托单
    *
    * @param ctx 上下文
-   * @param market_index_set 交易行索引数据集
+   * @param best_selling_set 按销量或涨幅排列的商品
+   * @param trade_market_id 交易行 ID
    * @param type_index_set 外层类型索引数据集
    * @param rule 推荐规则
    * @param output 输出数据
-   * @param metrics_data 指标统计
    */
-  static void recommend_by_best_selling_amount(
-      rpc::context& ctx, global_order_manager& mgr,
+  static void recommend_by_best_selling(
+      rpc::context& ctx,
       const ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeMarketProductKey>& best_selling_set,
-      const global_market_index_data_type& market_index_set, int32_t trade_market_id,
-      const global_type_index_data_type& type_index_set, const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
-      atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
-      const std::shared_ptr<metrics_market_data>& metrics_data);
-
-  /**
-   * @brief 热销（提价）推荐
-   *
-   * @param ctx 上下文
-   * @param market_index_set 交易行索引数据集
-   * @param type_index_set 外层类型索引数据集
-   * @param rule 推荐规则
-   * @param output 输出数据
-   * @param metrics_data 指标统计
-   */
-  static void recommend_by_best_selling_price_increase(
-      rpc::context& ctx, global_order_manager& mgr,
-      const ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeMarketProductKey>& best_selling_set,
-      const global_market_index_data_type& market_index_set, int32_t trade_market_id,
-      const global_type_index_data_type& type_index_set, const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
-      atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
-      const std::shared_ptr<metrics_market_data>& metrics_data);
+      int32_t trade_market_id, const global_type_index_data_type& type_index_set,
+      const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
+      atfw::trade::DTradeRecommendOrderTicketBasicResult& output);
 
   /**
    * @brief 指定稀有度和自定义索引推荐

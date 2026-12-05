@@ -1,5 +1,8 @@
 // Copyright 2026 atframework
 
+#include <map>
+#include <utility>
+
 #include "logic/global_order_manager.h"
 
 #include <atframe/atapp.h>
@@ -17,8 +20,6 @@
 
 #include "logic/action/task_action_product_sp_sync.h"
 #include "logic/action/task_action_trade_gm_set.h"
-
-#include <map>
 
 class trade_order_slot_recovery_test {
  public:
@@ -84,6 +85,74 @@ class trade_order_slot_recovery_test {
       CASE_EXPECT_EQ(expected_prices[i], price.standard_price());
     }
     manager.global_calculate_pool_standard_price_history_.erase(key);
+  }
+
+  static void check_best_selling_recommendations() {
+    auto& manager = *global_order_manager::me();
+    auto ctx = rpc::context::create_without_task();
+    constexpr int32_t area = 2, market = 21;
+    constexpr auto sales = atfw::trade::DTradeOrderTicketMeta::kSalesOrder;
+    constexpr auto price_mode = atfw::trade::EN_TRADE_PRICE_MODE_CURRENT;
+    const auto market_key = std::make_pair(area, market);
+    auto& type_index = *global_order_manager::mutable_global_type_index_set(manager.global_index_, area, sales);
+    global_order_manager::mutable_global_market_index_set(type_index, market);
+
+    for (int32_t product_id : {73, 74}) {
+      atfw::trade::DTradeMarketProductKey product;
+      product.set_area_code(area);
+      product.set_trade_market_id(market);
+      product.set_trade_product_id(product_id);
+      manager.global_top_sale_product_info_[market_key][100].push_back(product);
+      manager.global_top_premium_product_info_[market_key][10].push_back(product);
+
+      auto& index = type_index.product_recommend_score_index[product];
+      index = atfw::memory::stl::make_strong_rc<global_order_manager::order_ticket_recommend_score_map_type>();
+      auto add_order = [&](int64_t id, int64_t score, int64_t price) {
+        atfw::trade::DTradeOrderTicketMeta meta;
+        *meta.mutable_trade_product_key() = product;
+        meta.set_trade_order_ticket_id(id);
+        meta.set_ticket_state(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_TRADING);
+        meta.mutable_sales_order()->set_unit_price(price);
+        (*index)[{score, price, id, 0, price_mode}] = order_ticket::create(std::move(meta));
+      };
+      const int64_t order_id_base = static_cast<int64_t>(product_id) * 10;
+      add_order(order_id_base + 1, 3, 150);
+      add_order(order_id_base + 2, 2, 100);
+      if (product_id == 73) {
+        add_order(733, 1, 100);
+      }
+      add_order(order_id_base + 4, 0, 150);
+    }
+
+    atfw::trade::DTradeRecommendOrderTicketRule query;
+    query.set_area_code(area);
+    query.set_trade_market_id(market);
+    query.set_order_ticket_type(sales);
+    auto* amount_rule = query.mutable_best_selling_amount_rule();
+    auto* premium_rule = query.mutable_best_selling_price_increase_rule();
+    amount_rule->mutable_filter_rule()->set_max_price(100);
+    *premium_rule->mutable_filter_rule() = amount_rule->filter_rule();
+
+    const int64_t expected_ids[] = {732, 742, 733};
+    for (int count : {1, 2, 3}) {
+      amount_rule->set_count(count);
+      premium_rule->set_count(count);
+      atfw::trade::DTradeRecommendOrderTicketResult output;
+      CASE_EXPECT_EQ(0, manager.recommend(ctx, query, output));
+      for (const auto* result : {&output.best_selling_amount_result(), &output.best_selling_price_increase_result()}) {
+        CASE_EXPECT_EQ(count, result->order_ticket_size());
+        CASE_EXPECT_EQ(count < 3, result->has_more());
+        if (result->order_ticket_size() == count) {
+          for (int index = 0; index < count; ++index) {
+            CASE_EXPECT_EQ(expected_ids[index], result->order_ticket(index).trade_order_ticket_id());
+          }
+        }
+      }
+    }
+
+    manager.global_index_.area_index.erase(area);
+    manager.global_top_sale_product_info_.erase(market_key);
+    manager.global_top_premium_product_info_.erase(market_key);
   }
 
   static rpc::result_code_type run(rpc::context& ctx, atfw::testing::mock_db& database) {
@@ -291,6 +360,42 @@ class trade_order_slot_recovery_test {
     RPC_RETURN_CODE(0);
   }
 };
+
+namespace {
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_order, best_selling_recommendations_scan_past_filtered_orders) {
+  trade_order_slot_recovery_test::check_best_selling_recommendations();
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_order, load_repairs_only_missing_publisher_keys) {
+  auto ctx = rpc::context::create_without_task();
+  atfw::trade::table_trade_order_ticket_detail_immutable_blob_data immutable;
+  auto* publisher = immutable.mutable_order_ticket_data_immutable()->mutable_publisher();
+  publisher->set_zone_id(1);
+  publisher->set_user_id(11);
+
+  atfw::trade::table_trade_order_ticket_detail_mutable_blob_data detail;
+  auto* meta = detail.mutable_order_ticket_data_mutable()->mutable_meta();
+  meta->set_trade_order_ticket_id(101);
+  auto* user = meta->mutable_sales_order()->mutable_user_key();
+  user->set_zone_id(2);
+  user->set_user_id(22);
+  auto ticket = order_ticket::create(atfw::trade::DTradeOrderTicketMeta{*meta});
+
+  atfw::trade::DTradeOrderTicketMeta loaded;
+  CASE_EXPECT_EQ(0, ticket->load(ctx, immutable, detail));
+  CASE_EXPECT_EQ(0, ticket->dump_meta(ctx, loaded));
+  CASE_EXPECT_EQ(2, loaded.sales_order().user_key().zone_id());
+  CASE_EXPECT_EQ(22, loaded.sales_order().user_key().user_id());
+
+  user->set_user_id(0);
+  CASE_EXPECT_EQ(0, ticket->load(ctx, immutable, detail));
+  CASE_EXPECT_EQ(0, ticket->dump_meta(ctx, loaded));
+  CASE_EXPECT_EQ(1, loaded.sales_order().user_key().zone_id());
+  CASE_EXPECT_EQ(11, loaded.sales_order().user_key().user_id());
+}
+}  // namespace
 
 CASE_TEST(trade_order, slot_snapshot_recovery) {
   atfw::testing::runtime runtime;
