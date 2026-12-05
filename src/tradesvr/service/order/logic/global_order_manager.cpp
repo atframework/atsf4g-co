@@ -700,8 +700,10 @@ void global_order_manager::refresh_order_index(rpc::context& parent_ctx) {
     }
 
     auto order_iter = slot_data->slot_order_ticket_id_index.find(order_ticket_pair.second->get_order_ticket_id());
-    if (order_iter != slot_data->slot_order_ticket_id_index.end() && order_iter->second &&
-        order_iter->second != order_ticket_pair.second) {
+    if (order_iter == slot_data->slot_order_ticket_id_index.end() || !order_iter->second) {
+      continue;
+    }
+    if (order_iter->second != order_ticket_pair.second) {
       FCTXLOGWARNING(ctx, "{} is replaced by {}, we will ignore index updating.", *order_ticket_pair.second,
                      *order_iter->second);
       continue;
@@ -757,15 +759,19 @@ rpc::result_code_type global_order_manager::mutable_readable_order_ticket(
     // 更新价格索引或定时器
     global_metrics_increase_io_counter();
     ret = RPC_AWAIT_CODE_RESULT(order_ticket::manager_accessor::make_readable(ctx, *obj_ptr));
+    ret = finish_order_ticket_detail_load(ctx, key, obj_ptr, from_recycle_bin, ret);
     if (ret < 0) {
-      process_recycle_order_ticket(ctx, obj_ptr);
+      // 交给 slot 迁出流程先保存脏订单，再回收。
+      if (ret != PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_SLOT_MOVED) {
+        process_recycle_order_ticket(ctx, obj_ptr);
+      }
       RPC_RETURN_CODE(ret);
     }
 
     atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
     slot_data_set_type* slot_data = nullptr;
-    mutable_slot_data(ctx, key.area_code(), key.slot_id(), true, slot_group, slot_data);
-    if (slot_data == nullptr || !slot_data->contains_ticket(obj_ptr)) {
+    mutable_slot_data(ctx, obj_ptr->get_area_code(), obj_ptr->get_slot_id(), true, slot_group, slot_data);
+    if (slot_data == nullptr) {
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_NOT_FOUND);
     }
     insert_or_update_into_slot(*slot_data, obj_ptr);
@@ -829,15 +835,18 @@ rpc::result_code_type global_order_manager::mutable_writeable_order_ticket(
     // 更新价格索引或定时器
     global_metrics_increase_io_counter();
     ret = RPC_AWAIT_CODE_RESULT(order_ticket::manager_accessor::make_writeable(ctx, *obj_ptr));
+    ret = finish_order_ticket_detail_load(ctx, key, obj_ptr, from_recycle_bin, ret);
     if (ret < 0) {
-      process_recycle_order_ticket(ctx, obj_ptr);
+      if (ret != PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_SLOT_MOVED) {
+        process_recycle_order_ticket(ctx, obj_ptr);
+      }
       RPC_RETURN_CODE(ret);
     }
 
     atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
     slot_data_set_type* slot_data = nullptr;
-    mutable_slot_data(ctx, key.area_code(), key.slot_id(), true, slot_group, slot_data);
-    if (slot_data == nullptr || !slot_data->contains_ticket(obj_ptr)) {
+    mutable_slot_data(ctx, obj_ptr->get_area_code(), obj_ptr->get_slot_id(), true, slot_group, slot_data);
+    if (slot_data == nullptr) {
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_NOT_FOUND);
     }
     insert_or_update_into_slot(*slot_data, obj_ptr);
@@ -2265,6 +2274,25 @@ bool global_order_manager::is_slot_local_auction_slot_running(const slot_data_se
   return is_slot_local_auction_slot_writable(slot_data) && slot_data.auction_db_data.db_data_version > 0;
 }
 
+order_ticket::ptr_type global_order_manager::slot_data_set_type::find_indexed_ticket(int64_t order_ticket_id,
+                                                                                     bool* from_recycle_bin) const {
+  if (from_recycle_bin != nullptr) {
+    *from_recycle_bin = false;
+  }
+  const auto active = slot_order_ticket_id_index.find(order_ticket_id);
+  if (active != slot_order_ticket_id_index.end() && active->second) {
+    return active->second;
+  }
+  const auto recycled = slot_order_ticket_recycle_id_index.find(order_ticket_id);
+  if (recycled == slot_order_ticket_recycle_id_index.end() || !recycled->second.second) {
+    return {};
+  }
+  if (from_recycle_bin != nullptr) {
+    *from_recycle_bin = true;
+  }
+  return recycled->second.second;
+}
+
 bool global_order_manager::slot_data_set_type::contains_ticket(const order_ticket::ptr_type& ticket) const {
   auto active = slot_order_ticket_id_index.find(ticket->get_order_ticket_id());
   if (active != slot_order_ticket_id_index.end()) {
@@ -2283,12 +2311,13 @@ bool global_order_manager::insert_or_update_into_slot(
   atfw::trade_api::product_key_equal_type product_key_equal;
   auto id_iter = slot_data.slot_order_ticket_id_index.find(order_ticket_ptr->get_order_ticket_id());
   if (id_iter != slot_data.slot_order_ticket_id_index.end()) {
-    if (id_iter->second != order_ticket_ptr) {
+    if (id_iter->second == order_ticket_ptr) {
+      if (product_key_equal(order_ticket_ptr->get_stored_slot_product_key(), order_ticket_ptr->get_product_key())) {
+        return true;
+      }
+    } else if (id_iter->second) {
       FWLOGWARNING("slot {}:{} slot_order_ticket_id_index {} will replace old record {}", slot_data.area_code,
                    slot_data.slot_id, *order_ticket_ptr, *id_iter->second);
-    } else if (product_key_equal(order_ticket_ptr->get_stored_slot_product_key(),
-                                 order_ticket_ptr->get_product_key())) {
-      return true;
     }
 
     remove_from_slot(slot_data, order_ticket_ptr->get_order_ticket_id(), true, false);
@@ -3024,7 +3053,7 @@ void global_order_manager::process_slot_timer_post(
 
     auto id_iter = slot_data.slot_order_ticket_recycle_id_index.find(first_key.second);
     slot_data.slot_order_ticket_recycle_timeout_index.erase(first_key);
-    if (id_iter != slot_data.slot_order_ticket_recycle_id_index.end()) {
+    if (id_iter != slot_data.slot_order_ticket_recycle_id_index.end() && id_iter->second.first == first_key) {
 #ifdef PROJECT_TRADE_DEBUG_TRACE_ORDER
       if (id_iter->second.second) {
         FWLOGINFO("{} cleanup from recycle bin, has io task: {}, shared_ptr.count: {}", *id_iter->second.second,
@@ -4576,6 +4605,9 @@ bool global_order_manager::is_slot_order_type_empty(slot_data_set_type& slot_dat
 void global_order_manager::process_slot_leak_checking(
     rpc::context& ctx, const atfw::util::memory::strong_rc_ptr<slot_data_group_type>& lifetime,
     slot_data_set_type& slot_data) {
+  if (repair_slot_recycle_timers(ctx, slot_data)) {
+    insert_slot_timer(lifetime, slot_data);
+  }
   if (!is_slot_removable(slot_data)) {
     // Checking timer or io task
     do {
@@ -4846,26 +4878,52 @@ void global_order_manager::process_slot_data_set_leak_checking(rpc::context& ctx
     if (!group_data) {
       continue;
     }
-    for (const auto& slot_set : group_data->slots) {
-      process_slot_data_set_leak_checking_internal(ctx, slot_set);
+    for (auto& slot_data : group_data->slots) {
+      if (repair_slot_recycle_timers(ctx, slot_data)) {
+        insert_slot_timer(group_data, slot_data);
+      }
     }
   }
 }
 
-void global_order_manager::process_slot_data_set_leak_checking_internal(rpc::context& /*ctx*/,
-                                                                        const slot_data_set_type& slot_set_data) {
-  // 仅比较slot_order_ticket_recycle_id_index和slot_order_ticket_recycle_timeout_index的size是否相同
-  auto id_size = static_cast<int32_t>(slot_set_data.slot_order_ticket_recycle_id_index.size());
-  auto timer_size = static_cast<int32_t>(slot_set_data.slot_order_ticket_recycle_timeout_index.size());
-  int32_t area_code = slot_set_data.area_code;
-  auto slot_id = slot_set_data.slot_id;
-  if (id_size != timer_size) {
-    FWLOGWARNING(
-        "LEAKCHECKING slot data recycle info leak.area_code {} slot_id {} slot_order_ticket_recycle_id_index size {} "
-        "not equal slot_order_ticket_recycle_timeout_index size {}",
-        area_code, slot_id, id_size, timer_size);
-    // TODO(any): OSSLOG
+bool global_order_manager::repair_slot_recycle_timers(rpc::context& ctx, slot_data_set_type& slot_data) {
+  auto& timers = slot_data.slot_order_ticket_recycle_timeout_index;
+  const auto& tickets = slot_data.slot_order_ticket_recycle_id_index;
+  // Check the sizes and the next deadline before scanning the queue.
+  if (tickets.size() == timers.size()) {
+    if (timers.empty()) {
+      return false;
+    }
+    const auto& next_timer = *timers.begin();
+    auto next_ticket = tickets.find(next_timer.second);
+    if (next_ticket != tickets.end() && next_ticket->second.first == next_timer) {
+      return false;
+    }
   }
+
+  size_t removed = 0;
+  for (auto timer = timers.begin(); timer != timers.end();) {
+    auto ticket = tickets.find(timer->second);
+    if (ticket == tickets.end() || ticket->second.first != *timer) {
+      timer = timers.erase(timer);
+      ++removed;
+    } else {
+      ++timer;
+    }
+  }
+
+  const auto restored = tickets.size() - timers.size();
+  if (restored != 0) {
+    for (const auto& ticket : tickets) {
+      timers.insert(ticket.second.first);
+    }
+  }
+  if (removed == 0 && restored == 0) {
+    return false;
+  }
+  FCTXLOGWARNING(ctx, "slot {}:{} repaired recycle timers, restored {}, removed {}", slot_data.area_code,
+                 slot_data.slot_id, restored, removed);
+  return true;
 }
 
 void global_order_manager::tick_slot_distribute(atfw::util::time::time_utility::raw_time_t sys_now) {
@@ -5220,8 +5278,6 @@ void global_order_manager::tick_global_index_leak_checking(rpc::context& ctx) {
         atfw::util::time::time_utility::sys_now() + global_index_leak_check_interval;
 
     global_index_leak_checking_handle_->start_new_leak_checking();
-
-    process_slot_data_set_leak_checking(ctx);
   }
   global_index_leak_checking_handle_->tick(ctx);
 }
@@ -5543,11 +5599,12 @@ void global_order_manager::insert_slot_timer(
 
   // 定时器只会拉近，不会拉远
   time_t absolute_tick = timers_.get_last_tick() + delta_tick.first;
-  if (slot_data.nearest_timer_tick > timers_.get_last_tick() && absolute_tick >= slot_data.nearest_timer_tick) {
+  auto old_timer = slot_data.timer_handle.lock();
+  if (old_timer && slot_data.nearest_timer_tick > timers_.get_last_tick() &&
+      absolute_tick >= slot_data.nearest_timer_tick) {
     return;
   }
 
-  auto old_timer = slot_data.timer_handle.lock();
   if (old_timer) {
     slot_timer_type::remove_timer(*old_timer);
   }
@@ -5631,6 +5688,74 @@ bool global_order_manager::could_be_writable(rpc::context& ctx,
   }
 
   return could_be_writable(order_ticket_ptr, *slot_data);
+}
+
+int32_t global_order_manager::check_order_ticket_load_ownership(const order_ticket::ptr_type& ticket,
+                                                                slot_data_set_type** local_slot) {
+  const auto slot_id = ticket->get_slot_id();
+  const auto area = area_slots_.find(ticket->get_area_code());
+  if (closing_ || slot_id <= 0 || slot_id > atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE ||
+      area == area_slots_.end() || !area->second) {
+    return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_SLOT_MOVED;
+  }
+
+  auto& slot = area->second->slots[slot_id - 1];
+  // An in-flight detail load can finish under the current local assignment during move-in.
+  if (!could_be_writable(ticket, slot)) {
+    return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_SLOT_MOVED;
+  }
+  if (local_slot != nullptr) {
+    *local_slot = &slot;
+  }
+  const auto current = slot.find_indexed_ticket(ticket->get_order_ticket_id());
+  if (current && current != ticket && (current->is_writeable() || current->is_db_dirty())) {
+    return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_UNAVAILABLE;
+  }
+  return 0;
+}
+
+int32_t global_order_manager::restore_missing_order_ticket(rpc::context& ctx, const order_ticket::ptr_type& ticket,
+                                                           bool& restored) {
+  restored = false;
+  slot_data_set_type* slot = nullptr;
+  auto result = check_order_ticket_load_ownership(ticket, &slot);
+  if (result < 0) {
+    return result;
+  }
+  if (!slot->contains_ticket(ticket)) {
+    auto previous = slot->find_indexed_ticket(ticket->get_order_ticket_id());
+    if (previous && previous != ticket) {
+      process_recycle_order_ticket(ctx, previous, true);
+    }
+    restored = insert_or_update_into_slot(*slot, ticket);
+  }
+  return 0;
+}
+
+int32_t global_order_manager::finish_order_ticket_detail_load(rpc::context& ctx,
+                                                              const atfw::trade::trade_order_ticket_key& key,
+                                                              order_ticket::ptr_type& ticket, bool& from_recycle_bin,
+                                                              int32_t result) {
+  if (result >= 0) {
+    bool restored = false;
+    result = restore_missing_order_ticket(ctx, ticket, restored);
+  }
+  if (result != PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_UNAVAILABLE) {
+    return result;
+  }
+  slot_data_set_type* slot = nullptr;
+  auto ownership_result = check_order_ticket_load_ownership(ticket, &slot);
+  if (ownership_result != PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_UNAVAILABLE) {
+    return ownership_result < 0 ? ownership_result : result;
+  }
+  bool current_from_recycle_bin = false;
+  auto current = slot->find_indexed_ticket(ticket->get_order_ticket_id(), &current_from_recycle_bin);
+  if (!current || !current->is_writeable() || !current->check_cache(key)) {
+    return result;
+  }
+  ticket = std::move(current);
+  from_recycle_bin = current_from_recycle_bin;
+  return 0;
 }
 
 void global_order_manager::setup_order_ticket_timer_and_price_index(

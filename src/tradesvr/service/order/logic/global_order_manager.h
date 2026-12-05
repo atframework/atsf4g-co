@@ -100,6 +100,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   friend class internal_algorithm_for_order_ticket_price;
   friend class internal_algorithm_for_order_ticket_recommend_score;
   friend class internal_algorithm_for_leak_checking;
+  friend class order_ticket;
 
   using slot_timer_type = atfw::util::time::jiffies_timer<>;
 
@@ -479,6 +480,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
 
     // 所有待GC订单（委托单）- ID 索引
     order_ticket_recycle_id_map_type slot_order_ticket_recycle_id_index;
+    order_ticket::ptr_type find_indexed_ticket(int64_t order_ticket_id, bool* from_recycle_bin = nullptr) const;
     bool contains_ticket(const order_ticket::ptr_type& ticket) const;
     // 所有待GC订单（委托单）- (GC时间+ID 索引)
     absl::btree_set<order_ticket_recycle_timer_key, std::less<>,
@@ -747,7 +749,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
 
   void process_slot_data_set_leak_checking(rpc::context& ctx);
 
-  void process_slot_data_set_leak_checking_internal(rpc::context& /*ctx*/, const slot_data_set_type& slot_set_data);
+  static bool repair_slot_recycle_timers(rpc::context& ctx, slot_data_set_type& slot_data);
 
   void insert_slot_timer(const atfw::util::memory::strong_rc_ptr<slot_data_group_type>& lifetime,
                          slot_data_set_type& slot_data);
@@ -759,6 +761,14 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
                                 slot_data_set_type& slot_data);
 
   bool could_be_writable(rpc::context& ctx, const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
+
+  int32_t check_order_ticket_load_ownership(const order_ticket::ptr_type& ticket,
+                                            slot_data_set_type** local_slot = nullptr);
+
+  int32_t restore_missing_order_ticket(rpc::context& ctx, const order_ticket::ptr_type& ticket, bool& restored);
+
+  int32_t finish_order_ticket_detail_load(rpc::context& ctx, const atfw::trade::trade_order_ticket_key& key,
+                                          order_ticket::ptr_type& ticket, bool& from_recycle_bin, int32_t result);
 
   void setup_order_ticket_timer_and_price_index(rpc::context& ctx,
                                                 const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr,

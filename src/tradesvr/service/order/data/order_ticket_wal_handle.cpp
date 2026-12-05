@@ -6,6 +6,7 @@
 #include <log/log_wrapper.h>
 
 #include <config/logic_config.h>
+#include <dispatcher/ss_msg_dispatcher.h>
 
 #include <utility/protobuf_mini_dumper.h>
 
@@ -166,7 +167,7 @@ static order_ticket_wal_publisher_type::vtable_pointer create_order_ticket_publi
         protobuf_copy_message(*notify_msg->add_user_keys(), key);
       }
 
-      res = rpc::lobby::trade_order_ticket_event_sync(param.context, target.first, *notify_msg);
+      res = send_order_ticket_event_to_lobby(param.context, target.first, *notify_msg);
       if (0 != res) {
         FWLOGERROR("{} send trade_order_ticket_event_sync to server {:#x} failed, res: {}({})", *obj, target.first, res,
                    protobuf_mini_dumper_get_error_msg(res));
@@ -242,7 +243,7 @@ static order_ticket_wal_publisher_type::vtable_pointer create_order_ticket_publi
         protobuf_copy_message(*notify_msg->add_user_keys(), key);
       }
 
-      int32_t res = rpc::lobby::trade_order_ticket_event_sync(param.context, target.first, *notify_msg);
+      int32_t res = send_order_ticket_event_to_lobby(param.context, target.first, *notify_msg);
       if (0 != res) {
         FWLOGERROR("{} send trade_order_ticket_event_sync to server {:#x} failed, res: {}({})", *obj, target.first, res,
                    protobuf_mini_dumper_get_error_msg(res));
@@ -320,4 +321,15 @@ order_ticket_wal_publisher_log_operator::strong_ptr<order_ticket_wal_publisher_t
     order_ticket& order_ticket_obj) {
   return order_ticket_wal_publisher_type::create(create_order_ticket_publisher_vtable(),
                                                  create_order_ticket_publisher_congigure(), &order_ticket_obj);
+}
+
+int32_t send_order_ticket_event_to_lobby(rpc::context& ctx, uint64_t server_id,
+                                         PROJECT_NAMESPACE_ID::SSTradeOrderTicketEventSync& message) {
+  auto node = ss_msg_dispatcher::me()->get_target_server_node(server_id);
+  if (node && !node->get_discovery_info().name().empty()) {
+    return rpc::lobby::oneway::trade_order_ticket_event_sync(ctx, *node, message);
+  }
+
+  // Sending by ID can still use a cached endpoint or the atbus fallback.
+  return rpc::lobby::trade_order_ticket_event_sync(ctx, server_id, message).unwrap();
 }

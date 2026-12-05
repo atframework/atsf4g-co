@@ -1,9 +1,14 @@
 // Copyright 2026 atframework
 
-#include <map>
-#include <utility>
+// clang-format off
+#include <config/compiler/protobuf_prefix.h>
+// clang-format on
 
-#include "logic/global_order_manager.h"
+#include <protocol/config/trade_order.config.pb.h>
+
+// clang-format off
+#include <config/compiler/protobuf_suffix.h>
+// clang-format on
 
 #include <atframe/atapp.h>
 #include <atframework/testing/mock_db.h>
@@ -11,15 +16,26 @@
 #include <atframework/testing/raw_transport.h>
 #include <atframework/testing/runtime.h>
 #include <atframework/testing/ss_action.h>
+#include <config/extern_service_types.h>
 #include <config/logic_config.h>
 #include <frame/test_macros.h>
-#include <protocol/config/trade_order.config.pb.h>
 #include <rpc/db/local_db_interface.atfw.gen.h>
+#include <rpc/db/uuid.h>
+#include <rpc/lobby/lobbysvrservice.atfw.gen.h>
 #include <rpc/rpc_context.h>
 #include <rpc/trade_order/tradeorderservice.atfw.gen.h>
 
+#include <chrono>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "app/handle_ss_rpc_tradeorderservice.atfw.gen.h"
 #include "logic/action/task_action_product_sp_sync.h"
 #include "logic/action/task_action_trade_gm_set.h"
+#include "logic/global_order_manager.h"
 
 class trade_order_slot_recovery_test {
  public:
@@ -227,6 +243,7 @@ class trade_order_slot_recovery_test {
     check_counts(3, 2);
     int32_t read_error = 0;
     bool change_version_during_read = false;
+    bool move_out_during_read = false;
     std::string failing_write_slice;
     std::vector<std::string> reads, writes;
     using operation = atfw::testing::mock_db::op_type;
@@ -242,6 +259,9 @@ class trade_order_slot_recovery_test {
       if (change_version_during_read && reads.back() == "1") {
         call.output_version = slot->sales_db_data.current_loading_data_version + 1;
         return true;
+      }
+      if (move_out_during_read && reads.back() == "1") {
+        slot->sales_db_data.service_instance_id = 0;
       }
       return false;
     });
@@ -260,7 +280,21 @@ class trade_order_slot_recovery_test {
     if (rc < 0) RPC_RETURN_CODE(rc);
     CASE_EXPECT_TRUE((writes == std::vector<std::string>{"0", "1"}));
     auto stale = add_order(4, 100);
+    atfw::util::memory::weak_rc_ptr<order_ticket> stale_watcher = stale;
     check_counts(4, 3);
+
+    move_out_during_read = true;
+    rc = RPC_AWAIT_CODE_RESULT(manager.process_slot_load_sales(ctx, lifetime, *slot));
+    if (rc < 0) RPC_RETURN_CODE(rc);
+    CASE_EXPECT_TRUE((reads == std::vector<std::string>{"0", "1"}));
+    CASE_EXPECT_TRUE((writes == std::vector<std::string>{"0", "1"}));
+    CASE_EXPECT_TRUE(slot->contains_ticket(stale));
+    CASE_EXPECT_FALSE(slot->sales_db_data.current_loading_slot_slices);
+    check_counts(4, 3);
+    move_out_during_read = false;
+    slot->sales_db_data.service_instance_id = logic_config::me()->get_local_server_id();
+    reads.clear();
+
     read_error = PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT;
     rc = RPC_AWAIT_CODE_RESULT(manager.process_slot_load_sales(ctx, lifetime, *slot));
     CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT, rc);
@@ -272,6 +306,9 @@ class trade_order_slot_recovery_test {
     CASE_EXPECT_FALSE(slot->contains_ticket(stale));
     manager.setup_order_ticket_timer_and_price_index(ctx, stale, false);
     manager.refresh_order_index(ctx);
+    stale.reset();
+    manager.tick_broadcast(ctx);
+    CASE_EXPECT_TRUE(stale_watcher.expired());
     check_counts(3, 2);
     change_version_during_read = true;
     for (int attempt = 1; attempt <= 2; ++attempt) {
@@ -359,6 +396,323 @@ class trade_order_slot_recovery_test {
     CASE_EXPECT_TRUE(prices == nullptr || prices->empty());
     RPC_RETURN_CODE(0);
   }
+
+  static rpc::result_code_type prepare_heartbeat_slot(rpc::context& ctx, int32_t area, int32_t slot_id,
+                                                      const atfw::trade::DTradeOrderTicketMeta& stale_meta) {
+    auto& manager = *global_order_manager::me();
+    atfw::util::memory::strong_rc_ptr<global_order_manager::slot_data_group_type> lifetime;
+    global_order_manager::slot_data_set_type* slot = nullptr;
+    auto result = manager.mutable_slot_data(ctx, area, slot_id, false, lifetime, slot);
+    if (result < 0) RPC_RETURN_CODE(result);
+    slot->sales_db_data.service_instance_id = logic_config::me()->get_local_server_id();
+    result = RPC_AWAIT_CODE_RESULT(manager.process_slot_load_sales(ctx, lifetime, *slot));
+    if (result < 0) RPC_RETURN_CODE(result);
+    CASE_EXPECT_TRUE(slot->slot_order_ticket_id_index.empty());
+    auto stale = order_ticket::create(atfw::trade::DTradeOrderTicketMeta{stale_meta});
+    CASE_EXPECT_EQ(0, stale->load(ctx, stale_meta, true));
+    manager.insert_or_update_into_slot(*slot, stale);
+    RPC_RETURN_CODE(0);
+  }
+
+  static void check_heartbeat_slot(rpc::context& ctx, const atfw::trade::DTradeOrderTicketMeta& live,
+                                   int64_t stale_id) {
+    auto& manager = *global_order_manager::me();
+    atfw::util::memory::strong_rc_ptr<global_order_manager::slot_data_group_type> lifetime;
+    global_order_manager::slot_data_set_type* slot = nullptr;
+    const auto& product = live.trade_product_key();
+    CASE_EXPECT_EQ(0, manager.mutable_slot_data(ctx, product.area_code(), live.slot_id(), false, lifetime, slot));
+    if (slot == nullptr) return;
+
+    CASE_EXPECT_EQ(0U, slot->slot_order_ticket_id_index.count(stale_id));
+    const auto found = slot->slot_order_ticket_id_index.find(live.trade_order_ticket_id());
+    CASE_EXPECT_TRUE(found != slot->slot_order_ticket_id_index.end());
+    if (found != slot->slot_order_ticket_id_index.end() && found->second) {
+      CASE_EXPECT_TRUE(found->second->is_writeable());
+      CASE_EXPECT_EQ(live.sales_order().unit_price(), found->second->get_current_price());
+    }
+    const auto* prices =
+        manager.find_onsale_price_index(product.area_code(), product.trade_market_id(), product.trade_product_id());
+    CASE_EXPECT_TRUE(prices != nullptr);
+    if (prices != nullptr) {
+      CASE_EXPECT_EQ(1U, prices->size());
+      if (!prices->empty()) {
+        CASE_EXPECT_EQ(live.trade_order_ticket_id(), prices->begin()->second->get_order_ticket_id());
+      }
+    }
+
+    if (found != slot->slot_order_ticket_id_index.end()) {
+      manager.process_recycle_order_ticket(ctx, found->second, true);
+    }
+    slot->sales_db_data.service_instance_id = 0;
+    slot->sales_db_data.db_data_version = 0;
+    manager.process_slot_data_cleanup(*slot);
+    manager.refresh_order_index(ctx);
+    manager.tick_broadcast(ctx);
+  }
+
+  static rpc::result_code_type check_detail_load_move_out(rpc::context& ctx, atfw::testing::mock_db& database) {
+    constexpr int32_t area = 6, slot_id = 4;
+    constexpr int64_t order_id = 501;
+    auto& manager = *global_order_manager::me();
+    atfw::util::memory::strong_rc_ptr<global_order_manager::slot_data_group_type> lifetime;
+    global_order_manager::slot_data_set_type* slot = nullptr;
+    auto result = manager.mutable_slot_data(ctx, area, slot_id, false, lifetime, slot);
+    if (result < 0) RPC_RETURN_CODE(result);
+    const auto local_id = logic_config::me()->get_local_server_id();
+    slot->auction_db_data.service_instance_id = local_id;
+    result = RPC_AWAIT_CODE_RESULT(manager.process_slot_load_auction(ctx, lifetime, *slot));
+    if (result < 0) RPC_RETURN_CODE(result);
+
+    atfw::trade::DTradeOrderTicketMeta meta;
+    meta.set_slot_id(slot_id);
+    meta.set_trade_order_ticket_id(order_id);
+    meta.mutable_trade_product_key()->set_area_code(area);
+    meta.mutable_trade_product_key()->set_trade_market_id(21);
+    meta.mutable_trade_product_key()->set_trade_product_id(73);
+    meta.set_ticket_state(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_TRADING);
+    meta.mutable_valid_end_timestamp()->set_seconds(std::chrono::system_clock::to_time_t(ctx.logical_now()) + 3600);
+    auto* auction = meta.mutable_auction_order()->mutable_auction_order_meta();
+    auction->set_auction_trade_order_ticket_id(order_id);
+    auction->mutable_user_key()->set_zone_id(1);
+    auction->mutable_user_key()->set_user_id(1234);
+    auction->set_origin_price(80);
+    auction->set_current_price(80);
+    auction->set_fixed_price(100);
+    auto ticket = order_ticket::create(atfw::trade::DTradeOrderTicketMeta{meta});
+    const auto key = ticket->get_ticket_key();
+    manager.insert_or_update_into_slot(*slot, ticket);
+    result = RPC_AWAIT_CODE_RESULT(manager.process_slot_save_auction(ctx, lifetime, *slot));
+    if (result < 0) RPC_RETURN_CODE(result);
+
+    using table = PROJECT_NAMESPACE_ID::table_trade_order_ticket_detail;
+    rpc::shared_message<table> record{ctx};
+    const auto environment = logic_config::me()->get_deployment_environment_name();
+    record->set_deployment_environment(environment.data(), environment.size());
+    record->set_area_code(area);
+    record->set_trade_order_tick_id(order_id);
+    auto* immutable = record->mutable_order_detail_stable()->mutable_order_ticket_data_immutable();
+    *immutable->mutable_publisher() = auction->user_key();
+    immutable->mutable_item_data()->mutable_item_basic()->set_type_id(73);
+    immutable->mutable_item_data()->mutable_item_basic()->set_count(1);
+    auto* detail = record->mutable_order_detail_unstable()->mutable_order_ticket_data_mutable();
+    detail->set_auction_confirmation_key(901);
+    *detail->mutable_meta() = meta;
+    auto* stored_auction = detail->mutable_meta()->mutable_auction_order();
+    stored_auction->mutable_auction_order_meta()->set_current_price(100);
+    auto* bid = stored_auction->mutable_bid_order_meta();
+    bid->set_bid_trade_order_ticket_id(502);
+    bid->mutable_user_key()->set_zone_id(1);
+    bid->mutable_user_key()->set_user_id(5678);
+    bid->set_price(100);
+    uint64_t version = 0;
+    result = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::replace(ctx, record, version));
+    if (result < 0) RPC_RETURN_CODE(result);
+
+    // Change the local assignment while the detail request is at the DB boundary.
+    using operation = atfw::testing::mock_db::op_type;
+    auto rule = database.mock_table("table_trade_order_ticket_detail");
+    rule.on(operation::kv_get_all, [&](atfw::testing::db_table_context& call) {
+      manager.on_slot_order_type_move_out(*call.rpc_context, *slot, key.order_type());
+      slot->auction_db_data.service_instance_id = 0;
+      return false;
+    });
+    order_ticket::ptr_type output;
+    result = RPC_AWAIT_CODE_RESULT(manager.mutable_writeable_order_ticket(ctx, key, output));
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_SLOT_MOVED, result);
+    CASE_EXPECT_FALSE(output);
+    CASE_EXPECT_FALSE(ticket->is_writeable());
+    CASE_EXPECT_FALSE(ticket->is_db_dirty());
+    CASE_EXPECT_EQ(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_TRADING, ticket->get_state());
+    CASE_EXPECT_EQ(80, ticket->get_current_price());
+    CASE_EXPECT_TRUE(slot->contains_ticket(ticket));
+    CASE_EXPECT_FALSE(ticket->is_io_task_running());
+
+    rule.reset();
+    auto old_ticket = atfw::util::memory::weak_rc_ptr<order_ticket>{ticket};
+    ticket.reset();
+    manager.process_slot_timer_post(ctx, lifetime, *slot);
+    manager.refresh_order_index(ctx);
+    manager.tick_broadcast(ctx);
+    CASE_EXPECT_EQ(0U, slot->slot_order_ticket_id_index.count(order_id));
+    CASE_EXPECT_EQ(0U, slot->auction_db_data.db_data_version);
+    CASE_EXPECT_TRUE(slot->auction_db_data.moving_out_cache.empty());
+    CASE_EXPECT_TRUE(old_ticket.expired());
+
+    // Reuse the fixture to exercise a fresh owner loading the persisted slot and then the detail.
+    slot->auction_db_data.service_instance_id = local_id;
+    result = RPC_AWAIT_CODE_RESULT(manager.process_slot_load_auction(ctx, lifetime, *slot));
+    if (result < 0) RPC_RETURN_CODE(result);
+    const auto slot_version = slot->auction_db_data.db_data_version;
+    auto loaded = slot->slot_order_ticket_id_index.find(order_id);
+    CASE_EXPECT_TRUE(loaded != slot->slot_order_ticket_id_index.end());
+    if (loaded == slot->slot_order_ticket_id_index.end()) RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND);
+    ticket = loaded->second;
+    detail->clear_auction_confirmation_key();
+    stored_auction->mutable_auction_order_meta()->set_current_price(90);
+    bid->set_price(90);
+    result = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::replace(ctx, record, version));
+    if (result < 0) RPC_RETURN_CODE(result);
+
+    // An older detail record still needs a confirmation ID. Reassign the slot back to this node during that request.
+    int allocator_calls = 0;
+    auto allocator_rule = database.mock_table("uuid_allocator");
+    allocator_rule.on(operation::kv_inc_field, [&](atfw::testing::db_table_context& call) {
+      ++allocator_calls;
+      CASE_EXPECT_FALSE(ticket->is_writeable());
+      CASE_EXPECT_EQ(80, ticket->get_current_price());
+      slot->auction_db_data.service_instance_id = 0;
+      slot->auction_db_data.service_instance_id = local_id;
+      slot->auction_db_data.writable_timepoint = ctx.logical_now() + std::chrono::minutes{1};
+      slot->auction_db_data.db_data_version = 0;
+      manager.process_recycle_order_ticket(*call.rpc_context, ticket, true);
+      CASE_EXPECT_FALSE(slot->contains_ticket(ticket));
+      return false;
+    });
+    result = RPC_AWAIT_CODE_RESULT(manager.mutable_writeable_order_ticket(ctx, key, output));
+    CASE_EXPECT_EQ(1, allocator_calls);
+    allocator_rule.reset();
+    CASE_EXPECT_EQ(0, result);
+    CASE_EXPECT_TRUE(output == ticket);
+    CASE_EXPECT_TRUE(slot->contains_ticket(ticket));
+    const auto order_type = slot->slot_order_ticket_type_id_index.find(key.order_type());
+    CASE_EXPECT_TRUE(order_type != slot->slot_order_ticket_type_id_index.end());
+    if (order_type != slot->slot_order_ticket_type_id_index.end()) {
+      CASE_EXPECT_EQ(1U, order_type->second.id_index.count(order_id));
+      const auto product = order_type->second.product_index.find(ticket->get_product_key());
+      CASE_EXPECT_TRUE(product != order_type->second.product_index.end());
+      if (product != order_type->second.product_index.end()) {
+        CASE_EXPECT_EQ(1U, product->second.count(order_id));
+      }
+    }
+    CASE_EXPECT_TRUE(ticket->is_writeable());
+    CASE_EXPECT_EQ(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_TRADING, ticket->get_state());
+    CASE_EXPECT_EQ(90, ticket->get_current_price());
+    atfw::trade::DTradeOrderTicketDetail snapshot;
+    CASE_EXPECT_EQ(0, ticket->dump_snapshot(ctx, snapshot));
+    CASE_EXPECT_TRUE(snapshot.auction_confirmation_key() > 0);
+
+    if (result >= 0) {
+      result = RPC_AWAIT_CODE_RESULT(ticket->save(ctx));
+      CASE_EXPECT_EQ(0, result);
+      uint64_t saved_version = 0;
+      rpc::shared_message<table> saved{ctx};
+      result = RPC_AWAIT_CODE_RESULT(
+          rpc::db::table_trade_order_ticket_detail::get_all(ctx, environment, area, order_id, *saved, saved_version));
+      CASE_EXPECT_EQ(0, result);
+      CASE_EXPECT_EQ(snapshot.auction_confirmation_key(),
+                     saved->order_detail_unstable().order_ticket_data_mutable().auction_confirmation_key());
+    }
+    manager.process_recycle_order_ticket(ctx, ticket, true);
+    slot->auction_db_data.writable_timepoint = std::chrono::system_clock::from_time_t(0);
+    slot->auction_db_data.db_data_version = slot_version;
+    manager.insert_or_update_into_slot(*slot, ticket);
+
+    // While the old instance reads the DB, another request has already made this order writable.
+    auto current_detail = record->order_detail_unstable();
+    auto* current_meta = current_detail.mutable_order_ticket_data_mutable();
+    current_meta->set_auction_confirmation_key(snapshot.auction_confirmation_key());
+    current_meta->mutable_meta()->mutable_auction_order()->mutable_auction_order_meta()->set_current_price(97);
+    current_meta->mutable_meta()->mutable_auction_order()->mutable_bid_order_meta()->set_price(97);
+    order_ticket::ptr_type current;
+    auto replacement_rule = database.mock_table("table_trade_order_ticket_detail");
+    replacement_rule.on(operation::kv_get_all, [&](atfw::testing::db_table_context& call) {
+      manager.process_recycle_order_ticket(*call.rpc_context, ticket, true);
+      current = order_ticket::create(atfw::trade::DTradeOrderTicketMeta{current_meta->meta()});
+      CASE_EXPECT_EQ(0, current->load(*call.rpc_context, record->order_detail_stable(), current_detail));
+      current->debug_make_db_dirty();
+      manager.insert_or_update_into_slot(*slot, current);
+      return false;
+    });
+    output.reset();
+    result = RPC_AWAIT_CODE_RESULT(manager.mutable_writeable_order_ticket(ctx, key, output));
+    CASE_EXPECT_EQ(0, result);
+    CASE_EXPECT_TRUE(current && current == output);
+    CASE_EXPECT_FALSE(ticket->is_writeable());
+    if (current) {
+      CASE_EXPECT_TRUE(slot->contains_ticket(current));
+      CASE_EXPECT_EQ(97, current->get_current_price());
+      CASE_EXPECT_TRUE(current->is_db_dirty());
+
+      // The detail can be loaded before the caller moves the order from the recycle queue to the active index.
+      manager.process_recycle_order_ticket(ctx, current);
+      CASE_EXPECT_EQ(0U, slot->slot_order_ticket_id_index.count(order_id));
+      CASE_EXPECT_EQ(1U, slot->slot_order_ticket_recycle_id_index.count(order_id));
+      CASE_EXPECT_EQ(0, current->load(ctx, record->order_detail_stable(), current_detail));
+      output = ticket;
+      bool from_recycle_bin = false;
+      CASE_EXPECT_EQ(
+          0, manager.finish_order_ticket_detail_load(ctx, key, output, from_recycle_bin,
+                                                     PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_UNAVAILABLE));
+      CASE_EXPECT_TRUE(current == output);
+      CASE_EXPECT_TRUE(from_recycle_bin);
+      manager.insert_or_update_into_slot(*slot, current);
+      manager.process_recycle_order_ticket(ctx, current, true);
+    }
+    slot->auction_db_data.service_instance_id = 0;
+    slot->auction_db_data.db_data_version = 0;
+    manager.process_slot_data_cleanup(*slot);
+    manager.refresh_order_index(ctx);
+    manager.tick_broadcast(ctx);
+    RPC_RETURN_CODE(0);
+  }
+
+  static void check_recycle_timer_repair(rpc::context& ctx) {
+    constexpr int32_t area = 7, slot_id = 5;
+    constexpr int64_t expired_id = 601, live_id = 602;
+    auto& manager = *global_order_manager::me();
+    atfw::util::memory::strong_rc_ptr<global_order_manager::slot_data_group_type> lifetime;
+    global_order_manager::slot_data_set_type* slot = nullptr;
+    CASE_EXPECT_EQ(0, manager.mutable_slot_data(ctx, area, slot_id, false, lifetime, slot));
+    if (slot == nullptr) return;
+
+    const auto now = std::chrono::system_clock::to_time_t(ctx.logical_now());
+    auto add_recycled_ticket = [&](int64_t id, time_t deadline) {
+      atfw::trade::trade_order_ticket_key key;
+      key.set_area_code(area);
+      key.set_slot_id(slot_id);
+      key.set_trade_order_ticket_id(id);
+      key.set_order_type(atfw::trade::DTradeOrderTicketMeta::kSalesOrder);
+      auto ticket = order_ticket::create(key);
+      slot->slot_order_ticket_recycle_id_index.emplace(
+          id, global_order_manager::order_ticket_recycle_data_type{{deadline, id}, ticket});
+      return atfw::util::memory::weak_rc_ptr<order_ticket>{ticket};
+    };
+    auto expired = add_recycled_ticket(expired_id, now - 1);
+    auto live = add_recycled_ticket(live_id, now + 3600);
+    slot->slot_order_ticket_recycle_timeout_index.emplace(now + 3600, live_id);
+    slot->slot_order_ticket_recycle_timeout_index.emplace(now - 1, live_id);
+
+    manager.process_slot_timer_post(ctx, lifetime, *slot);
+    CASE_EXPECT_FALSE(live.expired());
+    CASE_EXPECT_FALSE(expired.expired());
+    slot->slot_order_ticket_recycle_timeout_index.emplace(now - 1, live_id);
+
+    manager.process_slot_leak_checking(ctx, lifetime, *slot);
+    CASE_EXPECT_EQ(1U, slot->slot_order_ticket_recycle_timeout_index.count({now - 1, expired_id}));
+    CASE_EXPECT_EQ(0U, slot->slot_order_ticket_recycle_timeout_index.count({now - 1, live_id}));
+    manager.process_slot_timer_post(ctx, lifetime, *slot);
+    CASE_EXPECT_TRUE(expired.expired());
+    CASE_EXPECT_FALSE(live.expired());
+
+    manager.force_trigger_leak_checking();
+    CASE_EXPECT_EQ(1U, slot->slot_order_ticket_recycle_id_index.size());
+    CASE_EXPECT_EQ(1U, slot->slot_order_ticket_recycle_timeout_index.count({now + 3600, live_id}));
+
+    constexpr int64_t later_id = 603;
+    auto later = add_recycled_ticket(later_id, now + 7200);
+    slot->slot_order_ticket_recycle_timeout_index.emplace(now + 10800, later_id);
+    manager.force_trigger_leak_checking();
+    CASE_EXPECT_EQ(1U, slot->slot_order_ticket_recycle_timeout_index.count({now + 10800, later_id}));
+    CASE_EXPECT_EQ(0U, slot->slot_order_ticket_recycle_timeout_index.count({now + 7200, later_id}));
+
+    slot->slot_order_ticket_recycle_timeout_index.erase({now + 10800, later_id});
+    manager.force_trigger_leak_checking();
+    CASE_EXPECT_EQ(1U, slot->slot_order_ticket_recycle_timeout_index.count({now + 7200, later_id}));
+    CASE_EXPECT_FALSE(later.expired());
+
+    slot->need_cleanup = true;
+    manager.process_slot_data_cleanup(*slot);
+  }
 };
 
 namespace {
@@ -424,6 +778,35 @@ CASE_TEST(trade_order, slot_snapshot_recovery) {
   CASE_EXPECT_EQ(0, runtime.stop());
 }
 
+CASE_TEST(trade_order, detail_load_rejects_slot_move_out) {
+  rpc::db::uuid::reset_global_unique_id_pools_for_test();
+  atfw::testing::runtime runtime;
+  atfw::testing::runtime_options options;
+  options.features = {atfw::testing::feature::db};
+  CASE_EXPECT_EQ(0, runtime.start(options));
+  if (!runtime.is_running()) return;
+  runtime.db().register_message_type<PROJECT_NAMESPACE_ID::table_trade_order_ticket_detail>();
+  runtime.db().register_message_type<PROJECT_NAMESPACE_ID::table_trade_order_ticket_slot>();
+  runtime.db().register_message_type<PROJECT_NAMESPACE_ID::table_uuid_allocator>();
+  auto task = runtime.run_task("detail_load_rejects_slot_move_out", std::chrono::seconds{3}, [&](rpc::context& ctx) {
+    return trade_order_slot_recovery_test::check_detail_load_move_out(ctx, runtime.db());
+  });
+  auto result = runtime.wait(task, std::chrono::seconds{5});
+  CASE_EXPECT_TRUE(result.task_exited);
+  CASE_EXPECT_EQ(0, result.result_code);
+  CASE_EXPECT_EQ(0, runtime.stop());
+}
+
+CASE_TEST(trade_order, recycle_queue_repairs_missing_deadline) {
+  atfw::testing::runtime runtime;
+  atfw::testing::runtime_options options;
+  CASE_EXPECT_EQ(0, runtime.start(options));
+  if (!runtime.is_running()) return;
+  auto ctx = rpc::context::create_without_task();
+  trade_order_slot_recovery_test::check_recycle_timer_repair(ctx);
+  CASE_EXPECT_EQ(0, runtime.stop());
+}
+
 CASE_TEST(trade_order, detail_save_recovery) {
   atfw::testing::runtime runtime;
   atfw::testing::runtime_options options;
@@ -457,6 +840,32 @@ CASE_TEST(trade_order, detail_save_recovery) {
                        stored->order_detail_unstable().order_ticket_data_mutable().meta().sales_order().unit_price());
 
         using operation = atfw::testing::mock_db::op_type;
+        // The DB commits the write, but the caller loses the reply and retries with its former CAS version.
+        auto lost_reply = runtime.db().mock_table("table_trade_order_ticket_detail");
+        lost_reply.on(operation::kv_set, [&](atfw::testing::db_table_context& call) {
+          if (call.input_table == nullptr) return false;
+          runtime.db().set_raw_kv(call.key, call.input_table->GetTypeName(), call.input_table->SerializeAsString(),
+                                  version + 1);
+          call.return_code = PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT;
+          return true;
+        });
+        order->make_db_new_dirty(ctx);
+        rc = RPC_AWAIT_CODE_RESULT(order->save(ctx));
+        CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT, rc);
+        lost_reply.reset();
+        order->make_db_new_dirty(ctx);
+        const auto recovered_data_version = order->get_current_data_version();
+        rc = RPC_AWAIT_CODE_RESULT(order->save(ctx));
+        if (rc < 0) RPC_RETURN_CODE(rc);
+        CASE_EXPECT_FALSE(order->is_db_dirty());
+        uint64_t recovered_version = 0;
+        rc = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::get_all(ctx, "order-recovery", 1, 123,
+                                                                                     *stored, recovered_version));
+        if (rc < 0) RPC_RETURN_CODE(rc);
+        CASE_EXPECT_EQ(version + 2, recovered_version);
+        CASE_EXPECT_EQ(recovered_data_version,
+                       stored->order_detail_unstable().order_ticket_data_mutable().data_version());
+
         auto rule = runtime.db().mock_table("table_trade_order_ticket_detail");
         int writes = 0;
         int32_t write_error = PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT;
@@ -490,6 +899,196 @@ CASE_TEST(trade_order, detail_save_recovery) {
   auto result = runtime.wait(task, std::chrono::seconds{10});
   CASE_EXPECT_TRUE(result.task_exited);
   CASE_EXPECT_EQ(0, result.result_code);
+  CASE_EXPECT_EQ(0, runtime.stop());
+}
+
+namespace {
+static bool send_heartbeat(atfw::testing::runtime& runtime, const atfw::atapp::etcd_discovery_node::ptr_t& sender,
+                           uint64_t user_id, const atfw::trade::SSTradeUpdateOrderHeartbeatReq& request,
+                           atfw::trade::SSTradeUpdateOrderHeartbeatRsp& response,
+                           std::vector<PROJECT_NAMESPACE_ID::SSTradeOrderTicketEventSync>& pushes) {
+  constexpr uint64_t sequence = 101;
+  const auto heartbeat_rpc = rpc::trade_order::packer::get_full_name_of_update_order_heartbeat();
+  const auto event_rpc = rpc::lobby::packer::get_full_name_of_trade_order_ticket_event_sync();
+  atfw::SSMsg envelope;
+  auto* head = envelope.mutable_head();
+  head->set_node_id(sender->get_discovery_info().id());
+  head->set_node_name(sender->get_discovery_info().name());
+  head->set_source_task_id(88);
+  head->set_sequence(sequence);
+  head->set_user_zone_id(1);
+  head->set_user_user_id(user_id);
+  head->mutable_rpc_request()->set_rpc_name(heartbeat_rpc.data(), heartbeat_rpc.size());
+  head->mutable_rpc_request()->set_type_url(request.GetTypeName());
+  std::string payload;
+  if (!rpc::trade_order::packer::pack_update_order_heartbeat(*envelope.mutable_body_bin(), request) ||
+      !envelope.SerializeToString(&payload)) {
+    return false;
+  }
+
+  auto& transport = runtime.transport();
+  transport.clear_history();
+  if (transport.inject_inbound(sender, static_cast<int32_t>(atfw::component::message_type::kInServerMessage),
+                               {reinterpret_cast<const unsigned char*>(payload.data()), payload.size()},
+                               sequence) != 0) {
+    return false;
+  }
+  pushes.clear();
+  response.Clear();
+  size_t next_record = 0;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+  while (std::chrono::steady_clock::now() < deadline && runtime.pump_once() >= 0) {
+    bool received_response = false;
+    for (; next_record < transport.outbound_count(); ++next_record) {
+      const auto* record = transport.outbound_at(next_record);
+      if (record == nullptr || record->target_node_id != head->node_id()) continue;
+      atfw::SSMsg outbound;
+      if (!outbound.ParseFromArray(record->payload.data(), static_cast<int>(record->payload.size()))) return false;
+      if (outbound.head().has_rpc_stream()) {
+        if (outbound.head().rpc_stream().rpc_name() != event_rpc) continue;
+        pushes.emplace_back();
+        if (!pushes.back().ParseFromString(outbound.body_bin())) return false;
+      } else if (outbound.head().has_rpc_response() && outbound.head().rpc_response().rpc_name() == heartbeat_rpc) {
+        CASE_EXPECT_EQ(sequence, outbound.head().sequence());
+        CASE_EXPECT_EQ(0, outbound.head().error_code());
+        if (!response.ParseFromString(outbound.body_bin())) return false;
+        received_response = true;
+      }
+    }
+    if (received_response) return true;
+  }
+  return false;
+}
+}  // namespace
+
+CASE_TEST(trade_order, owner_heartbeat_repairs_slot_from_order_detail) {
+  atfw::testing::runtime runtime;
+  atfw::testing::runtime_options options;
+  options.features = {atfw::testing::feature::db, atfw::testing::feature::ss};
+  options.setup_callback = [](atfw::testing::runtime&) {
+    return handle::trade_order::register_handles_for_tradeorderservice();
+  };
+  CASE_EXPECT_EQ(0, runtime.start(options));
+  if (!runtime.is_running()) return;
+
+  constexpr int32_t area = 5, slot_id = 3;
+  constexpr uint64_t owner_user_id = 1234;
+  constexpr int64_t live_id = 401, stale_id = 402;
+  atfw::testing::mock_node source;
+  source.set_id(0x130051).set_name("order-heartbeat-lobby").set_type_id(4097).set_type_name("lobbysvr").set_zone_id(1);
+  auto sender = runtime.discovery().add_node(source);
+  CASE_EXPECT_TRUE(!!sender);
+  if (!sender) {
+    CASE_EXPECT_EQ(0, runtime.stop());
+    return;
+  }
+
+  using table = PROJECT_NAMESPACE_ID::table_trade_order_ticket_detail;
+  runtime.db().register_message_type<table>();
+  runtime.db().register_message_type<PROJECT_NAMESPACE_ID::table_trade_order_ticket_slot>();
+  atfw::trade::DTradeOrderTicketMeta meta;
+  constexpr int64_t unit_price = 119;
+  constexpr int64_t compacted_event = 2, retained_event = 3;
+  constexpr const char* owner_device = "owner-test-device";
+  auto setup =
+      runtime.run_task("seed_order_detail", std::chrono::seconds{3}, [&](rpc::context& ctx) -> rpc::result_code_type {
+        meta.set_trade_order_ticket_id(live_id);
+        meta.set_slot_id(slot_id);
+        meta.mutable_trade_product_key()->set_area_code(area);
+        meta.mutable_trade_product_key()->set_trade_market_id(21);
+        meta.mutable_trade_product_key()->set_trade_product_id(73);
+        meta.set_ticket_state(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_TRADING);
+        meta.mutable_valid_end_timestamp()->set_seconds(std::chrono::system_clock::to_time_t(ctx.logical_now()) + 3600);
+        auto* sales = meta.mutable_sales_order();
+        sales->set_unit_price(unit_price);
+        sales->set_unit_count(1);
+        sales->set_left_item_count(3);
+        sales->set_origin_item_count(3);
+        sales->mutable_user_key()->set_zone_id(1);
+        sales->mutable_user_key()->set_user_id(owner_user_id);
+
+        rpc::shared_message<table> record{ctx};
+        const auto environment = logic_config::me()->get_deployment_environment_name();
+        record->set_deployment_environment(environment.data(), environment.size());
+        record->set_area_code(area);
+        record->set_trade_order_tick_id(live_id);
+        *record->mutable_order_detail_stable()->mutable_order_ticket_data_immutable()->mutable_publisher() =
+            sales->user_key();
+        auto* order_blob = record->mutable_order_detail_unstable();
+        order_blob->set_last_removed_log_event_id(compacted_event);
+        order_blob->set_event_id_allocator(retained_event);
+        auto* event = order_blob->add_event_logs();
+        event->set_event_id(retained_event);
+        event->mutable_create_timepoint()->set_seconds(std::chrono::system_clock::to_time_t(ctx.logical_now()));
+        event->mutable_state()->set_state(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_TRADING);
+        auto* detail = order_blob->mutable_order_ticket_data_mutable();
+        *detail->mutable_meta() = meta;
+        detail->mutable_publisher_client_profile()->set_device_id(owner_device);
+        uint64_t version = 0;
+        auto result = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::replace(ctx, record, version));
+        if (result < 0) RPC_RETURN_CODE(result);
+
+        auto stale_meta = meta;
+        stale_meta.set_trade_order_ticket_id(stale_id);
+        RPC_RETURN_CODE(RPC_AWAIT_CODE_RESULT(
+            trade_order_slot_recovery_test::prepare_heartbeat_slot(ctx, area, slot_id, stale_meta)));
+      });
+  auto result = runtime.wait(setup, std::chrono::seconds{5});
+  CASE_EXPECT_TRUE(result.task_exited);
+  CASE_EXPECT_EQ(0, result.result_code);
+  if (result.task_exited && result.result_code == 0) {
+    atfw::trade::SSTradeUpdateOrderHeartbeatReq request;
+    auto* live_key = request.add_heartbeat_data()->mutable_ticket_key();
+    live_key->set_area_code(area);
+    live_key->set_slot_id(slot_id);
+    live_key->set_order_type(atfw::trade::DTradeOrderTicketMeta::kSalesOrder);
+    live_key->set_trade_order_ticket_id(live_id);
+    auto* stale_key = request.add_heartbeat_data()->mutable_ticket_key();
+    *stale_key = *live_key;
+    stale_key->set_trade_order_ticket_id(stale_id);
+
+    atfw::trade::SSTradeUpdateOrderHeartbeatRsp response;
+    std::vector<PROJECT_NAMESPACE_ID::SSTradeOrderTicketEventSync> pushes;
+    CASE_EXPECT_TRUE(send_heartbeat(runtime, sender, owner_user_id, request, response, pushes));
+    CASE_EXPECT_EQ(0, response.result_code());
+    CASE_EXPECT_EQ(1, response.not_found_ticket_key_size());
+    if (response.not_found_ticket_key_size() == 1) {
+      CASE_EXPECT_EQ(stale_id, response.not_found_ticket_key(0).trade_order_ticket_id());
+    }
+    CASE_EXPECT_EQ(1U, pushes.size());
+    if (pushes.size() == 1) {
+      CASE_EXPECT_EQ(1, pushes[0].user_keys_size());
+      if (pushes[0].user_keys_size() == 1) {
+        CASE_EXPECT_EQ(owner_user_id, pushes[0].user_keys(0).user_id());
+      }
+      CASE_EXPECT_EQ(live_id, pushes[0].data().ticket_key().trade_order_ticket_id());
+      CASE_EXPECT_EQ(unit_price, pushes[0].data().snapshot().meta().sales_order().unit_price());
+      CASE_EXPECT_EQ(owner_device, pushes[0].data().snapshot().publisher_client_profile().device_id());
+    }
+
+    request.mutable_heartbeat_data()->RemoveLast();
+    request.mutable_heartbeat_data(0)->set_event_id(compacted_event);
+    CASE_EXPECT_TRUE(send_heartbeat(runtime, sender, owner_user_id, request, response, pushes));
+    CASE_EXPECT_EQ(0, response.result_code());
+    CASE_EXPECT_EQ(1U, pushes.size());
+    if (pushes.size() == 1) {
+      const auto& update = pushes[0].data();
+      CASE_EXPECT_FALSE(update.has_snapshot());
+      CASE_EXPECT_EQ(1, update.event_data_size());
+      if (update.event_data_size() == 1) {
+        CASE_EXPECT_EQ(retained_event, update.event_data(0).event_id());
+        CASE_EXPECT_EQ(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_TRADING, update.event_data(0).state().state());
+      }
+    }
+
+    request.mutable_heartbeat_data(0)->set_event_id(retained_event);
+    CASE_EXPECT_TRUE(send_heartbeat(runtime, sender, owner_user_id, request, response, pushes));
+    CASE_EXPECT_EQ(0, response.result_code());
+    CASE_EXPECT_TRUE(pushes.empty());
+
+    auto ctx = rpc::context::create_without_task();
+    trade_order_slot_recovery_test::check_heartbeat_slot(ctx, meta, stale_id);
+  }
   CASE_EXPECT_EQ(0, runtime.stop());
 }
 

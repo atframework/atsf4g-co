@@ -2,15 +2,26 @@
 # Licensed under the Apache License, Version 2.0 (the "License");
 
 if(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS)
+  project_service_get_target_root_dir(service::tradesvr-order::private TRADE_ORDER_ROOT_DIR)
   project_add_rpc_unit_test(
-    TARGET ${PROJECT_NAME}-trade-order-recovery-unit-test
-    COMPONENT trade-order
-    CATEGORY service
-    SOURCES "${CMAKE_CURRENT_LIST_DIR}/trade_order_slot_recovery_test.cpp"
-    LINK_LIBRARIES service::tradesvr-order::private
-    FEATURES DB SS
-    LABELS fast
-    TIMEOUT 60)
+    TARGET
+    ${PROJECT_NAME}-trade-order-recovery-unit-test
+    COMPONENT
+    trade-order
+    CATEGORY
+    service
+    SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/trade_order_slot_recovery_test.cpp"
+    "${TRADE_ORDER_ROOT_DIR}/app/handle_ss_rpc_tradeorderservice.atfw.gen.cpp"
+    LINK_LIBRARIES
+    service::tradesvr-order::private
+    FEATURES
+    DB
+    SS
+    LABELS
+    fast
+    TIMEOUT
+    120)
 
   project_add_rpc_unit_test(
     TARGET

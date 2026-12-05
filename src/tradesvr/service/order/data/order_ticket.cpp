@@ -16,6 +16,7 @@
 #include <protocol/config/trade_order.config.pb.h>
 #include <protocol/pbdesc/com.const.pb.h>
 #include <protocol/pbdesc/com.struct.trade.pb.h>
+#include <protocol/pbdesc/lobby_service.pb.h>
 #include <protocol/pbdesc/svr.const.err.pb.h>
 #include <protocol/pbdesc/svr.const.pb.h>
 #include <protocol/pbdesc/svr.local.table.pb.h>
@@ -32,7 +33,6 @@
 
 #include <rpc/db/local_db_interface.atfw.gen.h>
 #include <rpc/db/uuid.h>
-#include <rpc/lobby/lobbysvrservice.atfw.gen.h>
 #include <rpc/rpc_async_invoke.h>
 #include <rpc/rpc_common_types.h>
 #include <rpc/rpc_utils.h>
@@ -2677,7 +2677,12 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
     RPC_RETURN_CODE(0);
   }
 
-  rpc::result_code_type::value_type ret = RPC_AWAIT_CODE_RESULT(await_io_task_running(ctx));
+  auto ret = RPC_AWAIT_CODE_RESULT(await_io_task_running(ctx));
+  if (ret < 0) {
+    RPC_RETURN_CODE(ret);
+  }
+  auto self = shared_from_this();
+  ret = global_order_manager::me()->check_order_ticket_load_ownership(self);
   if (ret < 0) {
     RPC_RETURN_CODE(ret);
   }
@@ -2711,7 +2716,6 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_NOT_FOUND);
   }
 
-  auto self = shared_from_this();
   auto invoke_result = rpc::async_invoke(
       ctx, "order_ticket.make_writeable", [self, for_readable](rpc::context& child_ctx) -> rpc::result_code_type {
         auto reset_task = gsl::finally([&] {
@@ -2730,6 +2734,10 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
         rpc::result_code_type::value_type res = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::get_all(
             child_ctx, logic_config::me()->get_deployment_environment_name(), self->get_area_code(),
             self->get_order_ticket_id(), *db_table, db_record_version));
+        auto ownership_result = global_order_manager::me()->check_order_ticket_load_ownership(self);
+        if (ownership_result < 0) {
+          RPC_RETURN_CODE(ownership_result);
+        }
         if (res < 0) {
           self->db_read_previous_failed_ = true;
           if (res == PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT || res == PROJECT_NAMESPACE_ID::EN_ERR_TIMEOUT) {
@@ -2748,13 +2756,10 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
         }
         self->db_read_previous_failed_ = false;
 
-        if (self->db_fix_mode_ == db_fix_mode::kOldVersion) {
-          FCTXLOGERROR(child_ctx, "{} old version, real: {}", *self, db_record_version);
-          self->db_fix_mode_ = db_fix_mode::kNone;
-        }
-
         // 类型不匹配视为找不到
-        if (!self->check_cache(db_table->order_detail_unstable().order_ticket_data_mutable().meta())) {
+        const auto& detail = db_table->order_detail_unstable();
+        const auto& ticket_data = detail.order_ticket_data_mutable();
+        if (!self->check_cache(ticket_data.meta())) {
           self->clear_data(object_state::kNotFound);
 
           // 重置定时器和价格索引
@@ -2763,21 +2768,34 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
           RPC_RETURN_CODE(0);
         }
 
+        // Finish the allocation before loading details, which enables writes and can start confirmation work.
+        int64_t allocated_confirmation_key = 0;
+        if (ticket_data.meta().has_auction_order() && ticket_data.auction_confirmation_key() == 0) {
+          allocated_confirmation_key = RPC_AWAIT_TYPE_RESULT(rpc::db::uuid::generate_global_unique_id(
+              child_ctx, PROJECT_NAMESPACE_ID::EN_GLOBAL_UUID_MAT_TRADE_ORDER, 0, 0));
+          ownership_result = global_order_manager::me()->check_order_ticket_load_ownership(self);
+          if (ownership_result < 0) {
+            RPC_RETURN_CODE(ownership_result);
+          }
+          if (allocated_confirmation_key < 0) {
+            FCTXLOGINFO(child_ctx, "{} alloc_ticket_id failed, result: {}({})", *self, db_record_version,
+                        allocated_confirmation_key,
+                        protobuf_mini_dumper_get_error_msg(static_cast<int32_t>(allocated_confirmation_key)));
+          }
+        }
+
+        if (self->db_fix_mode_ == db_fix_mode::kOldVersion) {
+          FCTXLOGERROR(child_ctx, "{} old version, real: {}", *self, db_record_version);
+          self->db_fix_mode_ = db_fix_mode::kNone;
+        }
+
         bool from_readable = self->is_readable();
-        res = self->load(child_ctx, db_table->order_detail_stable(), db_table->order_detail_unstable());
+        res = self->load(child_ctx, db_table->order_detail_stable(), detail);
         if (res < 0) {
           RPC_RETURN_CODE(res);
         }
-
-        if (self->is_auction_order() && self->auction_confirmation_key_ == 0) {
-          self->auction_confirmation_key_ = RPC_AWAIT_TYPE_RESULT(rpc::db::uuid::generate_global_unique_id(
-              child_ctx, PROJECT_NAMESPACE_ID::EN_GLOBAL_UUID_MAT_TRADE_ORDER, 0, 0));
-          if (self->auction_confirmation_key_ < 0) {
-            FCTXLOGINFO(child_ctx, "{} alloc_ticket_id failed, result: {}({})", *self, db_record_version,
-                        self->auction_confirmation_key_,
-                        protobuf_mini_dumper_get_error_msg(static_cast<int32_t>(self->auction_confirmation_key_)));
-            self->auction_confirmation_key_ = 0;
-          }
+        if (allocated_confirmation_key > 0) {
+          self->auction_confirmation_key_ = allocated_confirmation_key;
         }
 
         if (for_readable) {
@@ -2799,11 +2817,17 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
         }
         self->db_save_interval_dirty_ = false;
         self->is_last_save_timeout_ = false;
+
+        bool restored = false;
+        ownership_result = global_order_manager::me()->restore_missing_order_ticket(child_ctx, self, restored);
+        if (ownership_result < 0) {
+          RPC_RETURN_CODE(ownership_result);
+        }
         // 数据修复，自动成交
         if (!for_readable) {
           self->auto_confirm_trading(child_ctx);
         }
-        if (from_readable && self->is_finished()) {
+        if (restored || (from_readable && self->is_finished())) {
           // 重置定时器和价格索引
           global_order_manager::me()->force_trigger_order_ticket_timer(child_ctx, self);
         }
@@ -2835,6 +2859,15 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_NOT_FOUND);
   }
 
+  // The order may have finalized and entered the recycle queue during the load.
+  if (is_final_finished()) {
+    RPC_RETURN_CODE(global_order_manager::me()->check_order_ticket_load_ownership(self));
+  }
+  bool restored = false;
+  ret = global_order_manager::me()->restore_missing_order_ticket(ctx, self, restored);
+  if (restored) {
+    global_order_manager::me()->force_trigger_order_ticket_timer(ctx, self);
+  }
   RPC_RETURN_CODE(ret);
 }
 
@@ -3453,7 +3486,7 @@ int32_t order_ticket::send_standalone_wal_message(rpc::context& ctx, uint64_t se
     return PROJECT_NAMESPACE_ID::EN_SUCCESS;
   }
 
-  int32_t ret = rpc::lobby::trade_order_ticket_event_sync(ctx, server_id, *notify_msg);
+  int32_t ret = send_order_ticket_event_to_lobby(ctx, server_id, *notify_msg);
   if (0 != ret) {
     FCTXLOGERROR(ctx, "{} send send_standalone_wal_message to server {:#x} failed, res: {}({})", *this, server_id, ret,
                  protobuf_mini_dumper_get_error_msg(ret));

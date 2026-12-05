@@ -23,11 +23,12 @@
 
 #include <config/server_frame_build_feature.h>
 
-#include <functional>
 #include <cstdint>
+#include <functional>
 
 namespace PROJECT_NAMESPACE_ID {
 class DUserIDKey;
+class SSTradeOrderTicketEventSync;
 };  // namespace PROJECT_NAMESPACE_ID
 
 class order_ticket;
@@ -132,3 +133,6 @@ using order_ticket_wal_publisher_type =
 
 order_ticket_wal_publisher_log_operator::strong_ptr<order_ticket_wal_publisher_type> create_order_ticket_publisher(
     order_ticket&);
+
+int32_t send_order_ticket_event_to_lobby(rpc::context& ctx, uint64_t server_id,
+                                         PROJECT_NAMESPACE_ID::SSTradeOrderTicketEventSync& message);
