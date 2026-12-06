@@ -1004,6 +1004,8 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
                         logic_config::me()->get_local_server_id()) {
                       //
                       // 因为前一次的save超时，tcaplus版本其实已经更新，这里用的新的版本号立即保存一次
+                      // 从内存重建可变快照，避免向读回的 WAL 和订阅列表追加重复记录。
+                      tmp_db_table->clear_order_detail_unstable();
                       self->dump_mutable(child_ctx, *tmp_db_table->mutable_order_detail_unstable());
                       saved_final_state = self->is_final_finished();
                       res = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::partly_save_mutable_data(
@@ -1417,12 +1419,17 @@ atfw::trade_api::trade_order_ticket_price_index_key order_ticket::get_current_pr
 }
 
 atfw::trade_api::trade_order_ticket_price_index_key order_ticket::get_fixed_price_index() const noexcept {
+  const auto fixed_price = get_fixed_price();
+  if (is_auction_order() && fixed_price <= 0) {
+    return get_invalid_price_index();
+  }
+
   if (is_pending()) {
     return {atfw::trade::EN_TRADE_PRICE_MODE_FIXED,
             atfw::trade_api::trade_order_ticket_price_index_key::get_invalid_instance().price, get_order_ticket_id()};
   }
 
-  return {atfw::trade::EN_TRADE_PRICE_MODE_FIXED, get_fixed_price(), get_order_ticket_id()};
+  return {atfw::trade::EN_TRADE_PRICE_MODE_FIXED, fixed_price, get_order_ticket_id()};
 }
 
 atfw::trade_api::trade_order_ticket_recommend_score_index_key order_ticket::get_recommend_score_index() const noexcept {
@@ -2251,6 +2258,14 @@ rpc::result_code_type order_ticket::check_confirmation(
 
       options.reset_item_uuid.push_back(reset_option);
     }
+
+    // Allocation can outlive the slot handoff. Let the current owner finish the confirmation.
+    const auto self = shared_from_this();
+    global_order_manager::slot_data_set_type* slot = nullptr;
+    if (!is_writeable() || global_order_manager::me()->check_order_ticket_load_ownership(self, &slot) < 0 ||
+        !slot->contains_ticket(self)) {
+      RPC_RETURN_CODE(0);
+    }
   }
 
   // 移入已检查列表，生成WAL
@@ -2272,7 +2287,12 @@ rpc::result_code_type order_ticket::check_confirmation(
   } while (false);
 
   if (unchecked_confirmation_.empty() && get_state() == atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMING) {
-    close_trading(ctx, options.final_state, true);
+    auto final_state = options.final_state;
+    if (final_state == atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION &&
+        delay_delay_ticket_state_ >= atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION) {
+      final_state = delay_delay_ticket_state_;
+    }
+    close_trading(ctx, final_state, true);
   }
 
   RPC_RETURN_CODE(0);

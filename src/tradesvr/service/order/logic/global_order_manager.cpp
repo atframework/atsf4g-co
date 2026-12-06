@@ -2082,7 +2082,8 @@ rpc::result_code_type::value_type global_order_manager::mutable_order_ticket(
 
   output = slot_data->find_indexed_ticket(key.trade_order_ticket_id(), &from_recycle_bin);
   // A failed detail load can leave an unreadable entry under the earlier request's order type.
-  if (output && !output->is_readable() && output->get_order_type() != key.order_type() && !output->is_io_task_running()) {
+  if (output && !output->is_readable() && output->get_order_type() != key.order_type() &&
+      !output->is_io_task_running()) {
     output.reset();
   }
   if (output) {
@@ -6831,7 +6832,7 @@ void global_order_manager::fetch_lock_foreach_backward(
       if (order_iter == data_source.begin()) {
         break;
       }
-        --order_iter;
+      --order_iter;
 
       continue;
     }
@@ -6841,7 +6842,7 @@ void global_order_manager::fetch_lock_foreach_backward(
       if (order_iter == data_source.begin()) {
         break;
       }
-        --order_iter;
+      --order_iter;
 
       continue;
     }
@@ -6860,7 +6861,7 @@ void global_order_manager::fetch_lock_foreach_backward(
       if (order_iter == data_source.begin()) {
         break;
       }
-        --order_iter;
+      --order_iter;
 
       ++finish_skip_counter;
       continue;
@@ -6875,7 +6876,7 @@ void global_order_manager::fetch_lock_foreach_backward(
       if (order_iter == data_source.begin()) {
         break;
       }
-        --order_iter;
+      --order_iter;
 
       ++unlockable_skip_counter;
       continue;
@@ -6886,8 +6887,8 @@ void global_order_manager::fetch_lock_foreach_backward(
         if (order_iter == data_source.begin()) {
           break;
         }
-          --order_iter;
-          continue;
+        --order_iter;
+        continue;
       }
       selected_order_ids->insert(order_iter->second->get_order_ticket_id());
     }
@@ -6899,7 +6900,7 @@ void global_order_manager::fetch_lock_foreach_backward(
     if (order_iter == data_source.begin()) {
       break;
     }
-      --order_iter;
+    --order_iter;
   }
 
   if (finish_skip_counter > 0) {
@@ -8342,6 +8343,7 @@ void global_order_manager::make_product_stat_sync_dirty(slot_data_set_type& slot
                               });
 
   if (it_find != pending_key_vector.end()) {
+    it_find->need_standard_price_info = it_find->need_standard_price_info || order_idx.need_standard_price_info;
     return;
   }
   pending_key_vector.emplace_back(order_idx);
