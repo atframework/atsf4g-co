@@ -117,7 +117,8 @@ message ExcelTradeCommodity {
   bool system_buy_allowed = 9 [(org.xresloader.field_required) = true];
   int32 system_buy_price_coefficient = 10;
   google.protobuf.Duration system_buy_time = 11;
-  int32 tax_percentage = 12 [(org.xresloader.field_required) = true, (org.xresloader.validator) = "0-1000"];
+  // Tax rate as a whole percentage, inclusive of 0 and 100.
+  int32 tax_percentage = 12 [(org.xresloader.field_required) = true, (org.xresloader.validator) = "0-100"];
   int64 price_upper_limit = 13 [(org.xresloader.field_required) = true, (org.xresloader.validator) = ">0"];
   int64 price_lower_limit = 14 [(org.xresloader.field_required) = true, (org.xresloader.validator) = ">0"];
   int32 trade_amount_coefficient = 15

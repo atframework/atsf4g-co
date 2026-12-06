@@ -2279,6 +2279,29 @@ rpc::result_code_type order_ticket::check_confirmation(
 }
 
 namespace {
+static int64_t calculate_confirmation_final_price(int64_t price, const atfw::trade::DTradeMarketProductKey& product) {
+  const auto commodity =
+      excel::get_ExcelTradeCommodity_by_id_market_id(product.trade_product_id(), product.trade_market_id());
+  if (!commodity || price <= 0) {
+    return price;
+  }
+
+  constexpr int64_t scale = 100;
+  const auto tax_percentage = commodity->tax_percentage();
+  if (tax_percentage < 0 || tax_percentage > scale) {
+    return price;
+  }
+
+  const auto percentage = scale - tax_percentage;
+  // Split price before multiplying so large prices stay within int64_t.
+  return (price / scale) * percentage + ((price % scale) * percentage + scale / 2) / scale;
+}
+
+static int64_t saturating_add_confirmation_amount(int64_t total, int64_t amount) {
+  constexpr int64_t maximum = std::numeric_limits<int64_t>::max();
+  return total > maximum - amount ? maximum : total + amount;
+}
+
 static void fill_confirmation_virtual_fields(atfw::trade::DTradeConfirmation& confirmation,
                                              int64_t origin_trace_confirmation_key, size_t slice_size,
                                              bool first_slice) {
@@ -2337,22 +2360,7 @@ void order_ticket::make_confirmation_checked_for_sales(rpc::context& ctx,
     origin_unit_price = confirmation.purchase_item_data().item_basic().count();
   }
   int64_t origin_total_price = confirmation.purchase_item_data().item_basic().count();
-  int64_t origin_final_price = confirmation.purchase_item_data().item_basic().count();
-  auto commodity_row = excel::get_ExcelTradeCommodity_by_id_market_id(meta_.trade_product_key().trade_product_id(),
-                                                                      meta_.trade_product_key().trade_market_id());
-  if (commodity_row) {
-    int32_t tax = commodity_row->tax_percentage();
-    int32_t left_price_percentage = 100 - tax;
-    origin_final_price = origin_final_price * left_price_percentage / 10;
-    int64_t point_price = origin_final_price % 10;
-    if (point_price < 5) {
-      // 四舍
-      origin_final_price = (origin_final_price - point_price) / 10;
-    } else {
-      // 五入
-      origin_final_price = ((origin_final_price - point_price) / 10) + 1;
-    }
-  }
+  const int64_t origin_final_price = calculate_confirmation_final_price(origin_total_price, meta_.trade_product_key());
   int64_t origin_trade_count = confirmation.sales_item_data().item_basic().count();
 
   bool has_changed = false;
@@ -2450,22 +2458,7 @@ void order_ticket::make_confirmation_checked_for_purchase(rpc::context& ctx,
     origin_unit_price = confirmation.purchase_item_data().item_basic().count();
   }
   int64_t origin_total_price = confirmation.purchase_item_data().item_basic().count();
-  int64_t origin_final_price = confirmation.purchase_item_data().item_basic().count();
-  auto commodity_row = excel::get_ExcelTradeCommodity_by_id_market_id(meta_.trade_product_key().trade_product_id(),
-                                                                      meta_.trade_product_key().trade_market_id());
-  if (commodity_row) {
-    int32_t tax = commodity_row->tax_percentage();
-    int32_t left_price_percentage = 100 - tax;
-    origin_final_price = origin_final_price * left_price_percentage / 10;
-    int64_t point_price = origin_final_price % 10;
-    if (point_price < 5) {
-      // 四舍
-      origin_final_price = (origin_final_price - point_price) / 10;
-    } else {
-      // 五入
-      origin_final_price = ((origin_final_price - point_price) / 10) + 1;
-    }
-  }
+  const int64_t origin_final_price = calculate_confirmation_final_price(origin_total_price, meta_.trade_product_key());
   int64_t origin_trade_count = confirmation.sales_item_data().item_basic().count();
 
   bool first_slice = true;
@@ -2544,22 +2537,7 @@ void order_ticket::make_confirmation_checked_for_auction(rpc::context& ctx,
 
   int64_t origin_unit_price = confirmation.purchase_item_data().item_basic().count();
   int64_t origin_total_price = confirmation.purchase_item_data().item_basic().count();
-  int64_t origin_final_price = origin_total_price;
-  auto commodity_row = excel::get_ExcelTradeCommodity_by_id_market_id(meta_.trade_product_key().trade_product_id(),
-                                                                      meta_.trade_product_key().trade_market_id());
-  if (commodity_row) {
-    int32_t tax = commodity_row->tax_percentage();
-    int32_t left_price_percentage = 100 - tax;
-    origin_final_price = origin_final_price * left_price_percentage / 10;
-    int64_t point_price = origin_final_price % 10;
-    if (point_price < 5) {
-      // 四舍
-      origin_final_price = (origin_final_price - point_price) / 10;
-    } else {
-      // 五入
-      origin_final_price = ((origin_final_price - point_price) / 10) + 1;
-    }
-  }
+  const int64_t origin_final_price = calculate_confirmation_final_price(origin_total_price, meta_.trade_product_key());
   int64_t origin_trade_count = confirmation.sales_item_data().item_basic().count();
 
   bool has_changed = false;
@@ -3076,7 +3054,8 @@ rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
           break;
         }
 
-        total_item_count += confirmation.sales_item_data().item_basic().count();
+        total_item_count =
+            saturating_add_confirmation_amount(total_item_count, confirmation.sales_item_data().item_basic().count());
         FWLOGDEBUG("sales order {} left_item_count:{} match_total_count:{}", meta_.trade_order_ticket_id(),
                    meta_.sales_order().left_item_count(), total_item_count);
       }
@@ -3120,7 +3099,8 @@ rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
           break;
         }
 
-        total_item_count += confirmation.purchase_item_data().item_basic().count();
+        total_item_count = saturating_add_confirmation_amount(total_item_count,
+                                                              confirmation.purchase_item_data().item_basic().count());
         FWLOGDEBUG("pruchase order {} left_price:{} match_total_count:{}", meta_.trade_order_ticket_id(),
                    meta_.purchase_order().left_price(), total_item_count);
       }
