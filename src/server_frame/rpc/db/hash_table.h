@@ -84,6 +84,7 @@ struct ATFW_UTIL_SYMBOL_VISIBLE unit_test_request {
   // kv_partly_set: the fields to write, in call order.
   const ::google::protobuf::FieldDescriptor *const *partly_set_fields = nullptr;
   size_t partly_set_field_count = 0;
+  bool partly_set_require_existing = false;
   const google::protobuf::Message *store = nullptr;
   gsl::string_view inc_field;
   gsl::span<const uint64_t> list_index;
@@ -140,6 +141,12 @@ ATFW_EXPLICIT_NODISCARD_ATTR SERVER_FRAME_API result_type
 partly_set(rpc::context &ctx, uint32_t channel, gsl::string_view key,
            gsl::span<const ::google::protobuf::FieldDescriptor *> partly_set_fields,
            shared_abstract_message<google::protobuf::Message> &&store, uint64_t *version);
+
+// Uses CAS to update selected fields and returns EN_DB_RECORD_NOT_FOUND if the key is absent.
+ATFW_EXPLICIT_NODISCARD_ATTR SERVER_FRAME_API result_type
+partly_set_existing(rpc::context &ctx, uint32_t channel, gsl::string_view key,
+                    gsl::span<const ::google::protobuf::FieldDescriptor *> partly_set_fields,
+                    shared_abstract_message<google::protobuf::Message> &&store, uint64_t &version);
 
 ATFW_EXPLICIT_NODISCARD_ATTR SERVER_FRAME_API result_type
 insert(rpc::context &ctx, uint32_t channel, gsl::string_view key,

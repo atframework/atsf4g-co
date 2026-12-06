@@ -513,9 +513,11 @@ SERVER_FRAME_API result_type set(rpc::context &ctx, uint32_t channel, gsl::strin
   RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SUCCESS, __trace_attributes}));
 }
 
-SERVER_FRAME_API result_type partly_set(rpc::context &ctx, uint32_t channel, gsl::string_view key,
-                                        gsl::span<const ::google::protobuf::FieldDescriptor *> partly_set_fields,
-                                        shared_abstract_message<google::protobuf::Message> &&store, uint64_t *version) {
+namespace {
+static result_type partly_set_impl(rpc::context &ctx, uint32_t channel, gsl::string_view key,
+                                   gsl::span<const ::google::protobuf::FieldDescriptor *> partly_set_fields,
+                                   shared_abstract_message<google::protobuf::Message> &&store, uint64_t *version,
+                                   bool require_existing) {
   rpc::context __child_ctx(ctx);
   rpc::telemetry::trace_attribute_pair_type __trace_attributes[] = {
       {opentelemetry::semconv::rpc::kRpcSystemName, "atrpc.db"},
@@ -550,6 +552,7 @@ SERVER_FRAME_API result_type partly_set(rpc::context &ctx, uint32_t channel, gsl
   RPC_DB_UNIT_TEST_HOOK_CALL(unit_test_request::op_type::kv_partly_set, {
     __ut_req.partly_set_fields = partly_set_fields.data();
     __ut_req.partly_set_field_count = partly_set_fields.size();
+    __ut_req.partly_set_require_existing = require_existing;
     __ut_req.store = store.get();
     __ut_req.version = version;
   })
@@ -568,8 +571,10 @@ SERVER_FRAME_API result_type partly_set(rpc::context &ctx, uint32_t channel, gsl
   }
   redis_args args(args_size);
   if (version != nullptr) {
+    const auto script = require_existing ? db_msg_dispatcher::script_type::kCompareAndSetExistingHashTable
+                                         : db_msg_dispatcher::script_type::kCompareAndSetHashTable;
     args.push("EVALSHA");
-    args.push(db_msg_dispatcher::me()->get_db_script_sha1(db_msg_dispatcher::script_type::kCompareAndSetHashTable));
+    args.push(db_msg_dispatcher::me()->get_db_script_sha1(script));
     args.push(1);
     args.push(key.data(), key.size());
   } else {
@@ -620,6 +625,10 @@ SERVER_FRAME_API result_type partly_set(rpc::context &ctx, uint32_t channel, gsl
     RPC_DB_RETURN_CODE(__tracer.finish({res, __trace_attributes}));
   }
 
+  // A successful mutation returns a positive version. The existing-only script returns zero for a missing key.
+  if (require_existing && db_message.head_message.response_int() == 0) {
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_DB_RECORD_NOT_FOUND, __trace_attributes}));
+  }
   if (version != nullptr) {
     *version = db_message.head_message.response_int();
     FWCLOGINFO(log_categorize_t::DB, "table [key={}] partly data saved, new cas_version: {}", key,
@@ -629,6 +638,20 @@ SERVER_FRAME_API result_type partly_set(rpc::context &ctx, uint32_t channel, gsl
     FWCLOGINFO(log_categorize_t::DB, "table [key={}] partly data saved, detail: {}", key, segs_debug_info.str());
   }
   RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SUCCESS, __trace_attributes}));
+}
+}  // namespace
+
+SERVER_FRAME_API result_type partly_set(rpc::context &ctx, uint32_t channel, gsl::string_view key,
+                                        gsl::span<const ::google::protobuf::FieldDescriptor *> partly_set_fields,
+                                        shared_abstract_message<google::protobuf::Message> &&store, uint64_t *version) {
+  return partly_set_impl(ctx, channel, key, partly_set_fields, std::move(store), version, false);
+}
+
+SERVER_FRAME_API result_type partly_set_existing(
+    rpc::context &ctx, uint32_t channel, gsl::string_view key,
+    gsl::span<const ::google::protobuf::FieldDescriptor *> partly_set_fields,
+    shared_abstract_message<google::protobuf::Message> &&store, uint64_t &version) {
+  return partly_set_impl(ctx, channel, key, partly_set_fields, std::move(store), &version, true);
 }
 
 SERVER_FRAME_API result_type insert(rpc::context &ctx, uint32_t channel, gsl::string_view key,

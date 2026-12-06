@@ -55,6 +55,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -920,6 +921,7 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
           db_table->set_trade_order_tick_id(self->get_order_ticket_id());
 
           self->dump_mutable(child_ctx, *db_table->mutable_order_detail_unstable());
+          bool saved_final_state = self->is_final_finished();
 
           int32_t order_ticket_db_overflow_retry_times =
               tradesvr_order_get_service_cfg().order_ticket_db_overflow_retry_times();
@@ -978,8 +980,11 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
             }
 
             bool need_reset_timer = false;
-            if (res == PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND ||
-                res == PROJECT_NAMESPACE_ID::err::EN_DB_RECORD_NOT_FOUND) {
+            const auto is_record_missing = [](int32_t result) {
+              return result == PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND ||
+                     result == PROJECT_NAMESPACE_ID::err::EN_DB_RECORD_NOT_FOUND;
+            };
+            if (is_record_missing(res)) {
               if (self->data_state_ == object_state::kWritable || self->data_state_ == object_state::kReadable) {
                 need_reset_timer = true;
               }
@@ -1000,10 +1005,14 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
                       //
                       // 因为前一次的save超时，tcaplus版本其实已经更新，这里用的新的版本号立即保存一次
                       self->dump_mutable(child_ctx, *tmp_db_table->mutable_order_detail_unstable());
+                      saved_final_state = self->is_final_finished();
                       res = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::partly_save_mutable_data(
                           child_ctx, deployment_environment, self->get_area_code(), self->get_order_ticket_id(),
                           tmp_db_table, db_record_version));
-                      if (res != 0) {
+                      if (is_record_missing(res)) {
+                        self->clear_data(object_state::kNotFound);
+                        need_reset_timer = true;
+                      } else if (res != 0) {
                         // 保存失败，这里强制覆盖本地的版本号，等待下一次save，不做其他的处理
                         self->db_record_version_ = db_record_version;
                         self->db_save_interval_dirty_ = true;
@@ -1030,8 +1039,7 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
                     }
                   } else {
                     res = tmp_res;
-                    if (res == PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND ||
-                        res == PROJECT_NAMESPACE_ID::err::EN_DB_RECORD_NOT_FOUND) {
+                    if (is_record_missing(res)) {
                       self->clear_data(object_state::kNotFound);
                       need_reset_timer = true;
                     } else if (self->is_db_dirty()) {
@@ -1070,27 +1078,25 @@ rpc::result_code_type order_ticket::save(rpc::context& ctx) {
 
             if (res != 0) {
               RPC_RETURN_CODE(res);
-            } else {
-              // old version错误已纠正，继续后面的逻辑
-              // 如果订单已结束，刷新TTL
-              if (self->is_final_finished()) {
-                auto ttl = protobuf_to_system_clock(excel::get_const_config().trade_order_detail_ttl());
-                if (ttl < std::chrono::seconds(1)) {
-                  ttl = std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::hours(7 * 24));
-                }
-                RPC_AWAIT_IGNORE_RESULT(rpc::db::table_trade_order_ticket_detail::set_ttl(
-                    child_ctx, deployment_environment, self->get_area_code(), self->get_order_ticket_id(),
-                    static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(ttl).count())));
-              }
             }
           }
           if (!skip_save_overflow) {
+            // 按本次落库时的订单状态刷新 TTL。
+            if (saved_final_state) {
+              auto ttl = protobuf_to_system_clock(excel::get_const_config().trade_order_detail_ttl());
+              if (ttl < std::chrono::seconds(1)) {
+                ttl = std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::hours(7 * 24));
+              }
+              RPC_AWAIT_IGNORE_RESULT(rpc::db::table_trade_order_ticket_detail::set_ttl(
+                  child_ctx, deployment_environment, self->get_area_code(), self->get_order_ticket_id(),
+                  static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(ttl).count())));
+            }
             self->db_save_previous_failed_ = false;
             self->db_overflow_count_ = 0;
           }
 
           self->is_last_save_timeout_ = false;
-          // 移除之后由gamesvr负责删除，要确保挂单方获取到了数据后才能TTL删除
+          // gamesvr 负责主动删除，TTL 为挂单方保留领取结果的时间。
           if (skip_save_overflow) {
             FCTXLOGINFO(child_ctx, "{} skip save to DB because db_overflow, version={}", *self, db_record_version);
           } else {
@@ -1750,11 +1756,11 @@ bool order_ticket::unlock(rpc::context& ctx, uint64_t expected_server_id, gsl::s
   }
 
   if (allowed) {
-    if (lock_.lock_by_server_id() != 0 || !lock_.lock_by_server_name().empty()) {
+    const bool had_lock = lock_.lock_by_server_id() != 0 || !lock_.lock_by_server_name().empty();
+    lock_.Clear();
+    if (had_lock) {
       make_db_new_dirty(ctx);
     }
-
-    lock_.Clear();
 
     auto_confirm_trading(ctx);
   }
@@ -3026,6 +3032,16 @@ rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_INVAILD_DATA);
   }
 
+  // 在加锁前拒绝重复成交单 ID，避免影响同一撮合节点已持有的锁。
+  if (transaction_data.event_data_size() > 1) {
+    std::unordered_set<int64_t> settlement_ids;
+    for (const auto& event : transaction_data.event_data()) {
+      if (event.has_confirmation() && !settlement_ids.insert(event.confirmation().confirmation_key()).second) {
+        RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_CONFIRMATION);
+      }
+    }
+  }
+
   rpc::result_code_type::value_type ret = lock(ctx, transaction_data);
   if (ret < 0) {
     RPC_RETURN_CODE(ret);
@@ -3272,16 +3288,17 @@ const atfw::trade::DTradeAuctionMeta& order_ticket::get_auction_meta() const noe
 
 namespace {
 static int64_t auction_price_cal(int32_t bid_price_percentage, int64_t price) {
-  int64_t ret = (price * (100 + bid_price_percentage)) / 10;
-  int64_t left = ret % 10;
-  ret = ret / 10;
-  if (left >= 5) {
-    ++ret;
+  constexpr int64_t max_price = std::numeric_limits<int64_t>::max();
+  constexpr int64_t percentage_scale = 100;
+  const auto base_price = std::max<int64_t>(price, 0);
+  const auto multiplier = percentage_scale + std::max<int64_t>(bid_price_percentage, 0);
+  // Split price before multiplying to compute round(price * multiplier / 100) in int64_t.
+  const auto whole = base_price / percentage_scale;
+  const auto rounded_remainder = (base_price % percentage_scale * multiplier + percentage_scale / 2) / percentage_scale;
+  if (base_price == max_price || whole > (max_price - rounded_remainder) / multiplier) {
+    return max_price;
   }
-  if (ret == price) {
-    ++ret;
-  }
-  return static_cast<int32_t>(ret);
+  return std::max(base_price + 1, whole * multiplier + rounded_remainder);
 }
 }  // namespace
 
@@ -3339,7 +3356,7 @@ int32_t order_ticket::auction_bid(rpc::context& ctx, const atfw::trade::DTradeBi
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_ALREADY_FINISHED;
   }
 
-  if (bid_data.price() < meta_.auction_order().auction_order_meta().origin_price()) {
+  if (bid_data.price() < 0 || bid_data.price() < meta_.auction_order().auction_order_meta().origin_price()) {
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_PRICE_INVAILD;
   }
 
@@ -3370,14 +3387,15 @@ int32_t order_ticket::auction_bid(rpc::context& ctx, const atfw::trade::DTradeBi
 
   if (old_price == 0) {
     // 没人出过价
-    min_bid_price = meta_.auction_order().auction_order_meta().origin_price();  // 最低允许价格是原始价格
+    min_bid_price = std::max<int64_t>(meta_.auction_order().auction_order_meta().origin_price(), 0);
   } else {
-    min_bid_price = auction_price_cal(bid_price_percentage, old_current_price);  // 最低允许价是上次成交价抬价
+    // 最低允许价是上次成交价抬价
+    min_bid_price = auction_price_cal(bid_price_percentage, old_current_price);
   }
 
   if (fixed_price != 0) {
     // 可以直接出一口价 无视提价
-    min_bid_price = std::min(min_bid_price, fixed_price);
+    min_bid_price = std::min(min_bid_price, std::max<int64_t>(fixed_price, 0));
   }
 
   if (bid_data.price() < min_bid_price) {
@@ -3392,8 +3410,7 @@ int32_t order_ticket::auction_bid(rpc::context& ctx, const atfw::trade::DTradeBi
     ret = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_BID_FAILED;
 
     // 自己出价抬价
-    int64_t new_price = auction_price_cal(bid_price_percentage, bid_data.price());
-    new_price = new_price > old_price ? old_price : new_price;
+    const auto new_price = std::min(auction_price_cal(bid_price_percentage, bid_data.price()), old_price);
 
     if (new_price > old_current_price) {
       // 抬价成功
@@ -3451,8 +3468,7 @@ int32_t order_ticket::auction_bid(rpc::context& ctx, const atfw::trade::DTradeBi
         new_price = meta_.auction_order().auction_order_meta().origin_price();
       } else {
         // 抬价历史最高价
-        new_price = auction_price_cal(bid_price_percentage, old_price);
-        new_price = new_price > bid_data.price() ? bid_data.price() : new_price;
+        new_price = std::min(auction_price_cal(bid_price_percentage, old_price), bid_data.price());
       }
     }
 
@@ -3627,13 +3643,12 @@ bool order_ticket::fetch_unlock(rpc::context& ctx, uint64_t expected_server_id, 
   }
 
   if (allowed) {
-    if (tradesvr_order_get_service_cfg().order_ticket_fetch_lock_save_db() &&
-        (fetch_lock_.lock_by_server_id() != 0 || !fetch_lock_.lock_by_server_name().empty())) {
+    const bool save_unlock = tradesvr_order_get_service_cfg().order_ticket_fetch_lock_save_db() &&
+                             (fetch_lock_.lock_by_server_id() != 0 || !fetch_lock_.lock_by_server_name().empty());
+    fetch_lock_.Clear();
+    if (save_unlock) {
       make_db_new_dirty(ctx);
     }
-
-    fetch_lock_.set_lock_type(0);
-    fetch_lock_.Clear();
   }
 
   return allowed;

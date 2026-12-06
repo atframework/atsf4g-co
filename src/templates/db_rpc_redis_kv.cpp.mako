@@ -545,6 +545,9 @@ SERVER_FRAME_API result_type batch_partly_get_${partly_field_name}(rpc::context 
         for field in partly_save.fields:
             partly_save_field_name += field
     partly_save_field_count = len(partly_save.fields) + len(key_fields)
+    if partly_save.require_existing and not index_kv.enable_cas:
+        raise ValueError("partly_save.require_existing needs enable_cas: " + index.name)
+    partly_set_function = "partly_set_existing" if partly_save.require_existing else "partly_set"
 %>
 SERVER_FRAME_API result_type partly_save_${partly_save_field_name}(rpc::context &ctx
 %     for key_field in key_fields:
@@ -598,11 +601,13 @@ SERVER_FRAME_API result_type partly_save_${partly_save_field_name}(rpc::context 
   field_index = field_index + 1
 %>
 %     endfor
-  auto res = RPC_AWAIT_CODE_RESULT(rpc::db::hash_table::key_value::partly_set(
+  auto res = RPC_AWAIT_CODE_RESULT(rpc::db::hash_table::key_value::${partly_set_function}(
       __trace.child_context, db_msg_dispatcher::me()->get_db_channel_type(), gsl::string_view{db_key, keylen},
       gsl::span<const ::google::protobuf::FieldDescriptor *>{partly_save_field, ${partly_save_field_count}},
       shared_abstract_message<google::protobuf::Message>{store},
-%     if index_kv.enable_cas:
+%     if partly_save.require_existing:
+      version));
+%     elif index_kv.enable_cas:
       &version));
 %     else:
       nullptr));

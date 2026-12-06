@@ -820,6 +820,9 @@ int32_t mock_db::write_kv(const rpc::db::hash_table::unit_test_request &req, con
   const absl::string_view store_full_name = store.GetDescriptor()->full_name();
   const std::string type_name{store_full_name.data(), store_full_name.size()};
   kv_record *record = find_live_kv(req.key);
+  if (req.partly_set_require_existing && record == nullptr) {
+    return PROJECT_NAMESPACE_ID::err::EN_DB_RECORD_NOT_FOUND;
+  }
 
   if (nullptr == req.version) {
     // Plain HSET: merge the present fields and keep the CAS version untouched.

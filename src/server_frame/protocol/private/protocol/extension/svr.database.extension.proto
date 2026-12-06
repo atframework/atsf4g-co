@@ -15,6 +15,7 @@ package atframework;
 message database_partly_field {
   string name = 1;
   repeated string fields = 2;
+  bool require_existing = 3;  // 仅用于启用 CAS 的 partly_save，记录不存在时返回 EN_DB_RECORD_NOT_FOUND。
 }
 
 message database_table_index_kv {

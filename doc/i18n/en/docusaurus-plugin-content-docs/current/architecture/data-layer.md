@@ -56,6 +56,11 @@ This generates `rpc::db::user::partly_save_async_jobs(ctx, zone_id, user_id, sto
 fields plus the declared fields; the descriptor array is a fixed stack array in the generated code. `partly_save` only
 exists in the `kv` index options, so declaring it under `kl` / `km` does not compile.
 
+With `enable_cas` enabled on a KV index, an individual `partly_save` declaration can set `require_existing: true`.
+Redis checks the key as part of the same write and returns `EN_DB_RECORD_NOT_FOUND` when it is absent. Order detail
+updates use this option so a save retry cannot recreate a terminal record after the player collects the result and the
+record is deleted.
+
 ### Map Indexes (km)
 
 `km` keeps several sub-records of one Redis key inside a single hash: the key follows the same

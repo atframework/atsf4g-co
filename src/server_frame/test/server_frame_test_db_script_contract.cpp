@@ -58,7 +58,7 @@ const PROJECT_NAMESPACE_ID::table_login_auth &cast_login_auth(
 }
 
 // Minimal redis.call simulator covering exactly the commands the db_msg_dispatcher scripts use
-// (HGET/HSET/HDEL/HINCRBY/HKEYS). Values are stored as strings like Redis does; a missing key or
+// (EXISTS/HGET/HSET/HDEL/HINCRBY/HKEYS). Values are stored as strings like Redis does; a missing key or
 // field reads back as false (the Redis nil bulk reply), so tonumber() in the scripts keeps a
 // missing version at 0. The __test_* globals expose the simulated hashes to the assertions.
 // (Array type: the constructor feeds sizeof(*this) - 1 bytes to the Lua reader.)
@@ -76,7 +76,10 @@ end
 redis = {}
 function redis.call(cmd, ...)
   local args = {...}
-  if cmd == 'HGET' then
+  if cmd == 'EXISTS' then
+    local hash = __hashes[args[1]]
+    return (nil ~= hash and nil ~= next(hash)) and 1 or 0
+  elseif cmd == 'HGET' then
     local hash = __hashes[args[1]]
     if nil == hash or nil == hash[args[2]] then
       return false
@@ -398,8 +401,7 @@ bool run_script_checked(lua_script_engine &lua, const char *script, const std::s
 }
 }  // namespace
 
-// The Lua scripts embedded in db_msg_dispatcher (kCompareAndSetHashTable, kInsertHashTable,
-// kAddListIndexHashTable) are the authoritative write contract of the hash-table backend. The
+// The Lua scripts embedded in db_msg_dispatcher are the authoritative write contract of the hash-table backend. The
 // db_lua_script_* cases below execute the real scripts in an embedded interpreter against a
 // redis.call simulator, with KEYS/ARGV shaped exactly like the production commands; the
 // db_script_* cases pin the same contract through the rpc::db::hash_table primitives, and mock_db
@@ -508,6 +510,49 @@ CASE_TEST(server_frame_unit_test, db_lua_script_cas_and_insert_behavior) {
                                       make_versioned_argv(0, {{"user_id", "3001"}}), reply));
   CASE_EXPECT_TRUE(reply.is_ok);
   CASE_EXPECT_EQ("1", reply.value);
+}
+
+CASE_TEST(server_frame_unit_test, db_lua_script_cas_existing_preserves_missing_and_legacy_records) {
+  const char *script =
+      db_msg_dispatcher::get_db_script_source(db_msg_dispatcher::script_type::kCompareAndSetExistingHashTable);
+  CASE_EXPECT_TRUE(script != nullptr);
+  if (script == nullptr) return;
+
+  lua_script_engine lua;
+  if (!lua.is_available()) {
+    CASE_MSG_INFO() << "lua engine unavailable: " << lua.get_last_error() << '\n';
+    CASE_EXPECT_TRUE(false);
+    return;
+  }
+
+  const std::string key = "unit-test:lua:cas-existing";
+  lua_script_engine::script_reply reply;
+  for (uint64_t expected_version : {0U, 7U}) {
+    CASE_EXPECT_TRUE(run_script_checked(lua, script, key, make_versioned_argv(expected_version, {{"user_id", "42"}}),
+                                        reply));
+    CASE_EXPECT_TRUE(reply.is_ok);
+    CASE_EXPECT_EQ("0", reply.value);
+    CASE_EXPECT_EQ(0, lua.hfield_count(key));
+  }
+
+  CASE_EXPECT_TRUE(lua.hset_direct(key, "open_id", "&legacy"));
+  CASE_EXPECT_TRUE(run_script_checked(lua, script, key, make_versioned_argv(7, {{"user_id", "42"}}), reply));
+  CASE_EXPECT_TRUE(reply.is_ok);
+  CASE_EXPECT_EQ("1", reply.value);
+  CASE_EXPECT_TRUE(run_script_checked(lua, script, key, make_versioned_argv(7, {{"user_id", "43"}}), reply));
+  CASE_EXPECT_FALSE(reply.is_ok);
+  CASE_EXPECT_EQ("CAS_FAILED|1", reply.value);
+  std::string value;
+  CASE_EXPECT_TRUE(lua.hget(key, "user_id", value));
+  CASE_EXPECT_EQ("42", value);
+
+  CASE_EXPECT_TRUE(run_script_checked(lua, script, key, make_versioned_argv(1, {{"user_id", "44"}}), reply));
+  CASE_EXPECT_TRUE(reply.is_ok);
+  CASE_EXPECT_EQ("2", reply.value);
+  CASE_EXPECT_TRUE(lua.hget(key, "user_id", value));
+  CASE_EXPECT_EQ("44", value);
+  CASE_EXPECT_TRUE(lua.hget(key, "open_id", value));
+  CASE_EXPECT_EQ("&legacy", value);
 }
 
 // server_frame component: kAddListIndexHashTable script behavior. Indexes are 1-based (HINCRBY on

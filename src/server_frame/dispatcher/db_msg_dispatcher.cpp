@@ -461,6 +461,13 @@ SERVER_FRAME_API const char *db_msg_dispatcher::get_db_script_source(script_type
   switch (type) {
     case script_type::kCompareAndSetHashTable:
       return kDbScriptCompareAndSetHashTable;
+    case script_type::kCompareAndSetExistingHashTable: {
+      static const std::string script = std::string{R"(if redis.call('EXISTS', KEYS[1]) == 0 then
+  return { ok = '0' }
+end
+)"} + kDbScriptCompareAndSetHashTable;
+      return script.c_str();
+    }
     case script_type::kInsertHashTable:
       return kDbScriptInsertHashTable;
     case script_type::kAddListIndexHashTable:
@@ -483,21 +490,7 @@ void db_msg_dispatcher::log_debug_fn(const char *content) { WCLOGDEBUG(log_categ
 void db_msg_dispatcher::log_info_fn(const char *content) { WCLOGINFO(log_categorize_t::DB_INNER, "%s", content); }
 
 int db_msg_dispatcher::script_load(redisAsyncContext *c, script_type type) {
-  // load lua script
-  const char *script = nullptr;
-  switch (type) {
-    case script_type::kCompareAndSetHashTable:
-      script = kDbScriptCompareAndSetHashTable;
-      break;
-    case script_type::kInsertHashTable:
-      script = kDbScriptInsertHashTable;
-      break;
-    case script_type::kAddListIndexHashTable:
-      script = kDbScriptAddListIndexHashTable;
-      break;
-    default:
-      break;
-  }
+  const char *script = get_db_script_source(type);
   if (nullptr == script) {
     return 0;
   }
@@ -668,6 +661,7 @@ void db_msg_dispatcher::cluster_on_connected(hiredis::happ::cluster *clu, hiredi
   FWLOGINFO("connect to db host {} success", conn->get_key().name);
   // 注入redis的lua脚本
   me()->script_load(conn->get_context(), script_type::kCompareAndSetHashTable);
+  me()->script_load(conn->get_context(), script_type::kCompareAndSetExistingHashTable);
   me()->script_load(conn->get_context(), script_type::kInsertHashTable);
   me()->script_load(conn->get_context(), script_type::kAddListIndexHashTable);
 
@@ -829,6 +823,7 @@ void db_msg_dispatcher::raw_on_connected(hiredis::happ::raw *raw_conn, hiredis::
   FWLOGINFO("connect to db host {} success", conn->get_key().name);
   // 注入redis的lua脚本
   me()->script_load(conn->get_context(), script_type::kCompareAndSetHashTable);
+  me()->script_load(conn->get_context(), script_type::kCompareAndSetExistingHashTable);
   me()->script_load(conn->get_context(), script_type::kInsertHashTable);
   me()->script_load(conn->get_context(), script_type::kAddListIndexHashTable);
 

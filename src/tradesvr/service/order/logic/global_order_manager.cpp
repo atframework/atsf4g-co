@@ -612,6 +612,8 @@ void global_order_manager::stop() {
   }
 
   closing_ = true;
+  // 停服改变本机的 slot 归属，旧分配结果需要重新检查。
+  ++slot_distribute_version_;
 
   // 立即触发Slot重算
   if (last_process_slot_index_ >= atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE) {
@@ -2078,33 +2080,20 @@ rpc::result_code_type::value_type global_order_manager::mutable_order_ticket(
     return PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
   }
 
-  auto iter = slot_data->slot_order_ticket_id_index.find(key.trade_order_ticket_id());
-  if (iter != slot_data->slot_order_ticket_id_index.end()) {
-    output = iter->second;
-    if (output) {
-      if (output->is_readable() && !output->check_cache(key)) {
-        output.reset();
-        return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_NOT_FOUND;
-      }
-      return 0;
+  output = slot_data->find_indexed_ticket(key.trade_order_ticket_id(), &from_recycle_bin);
+  // A failed detail load can leave an unreadable entry under the earlier request's order type.
+  if (output && !output->is_readable() && output->get_order_type() != key.order_type() && !output->is_io_task_running()) {
+    output.reset();
+  }
+  if (output) {
+    if (output->is_readable() && !output->check_cache(key)) {
+      output.reset();
+      return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_NOT_FOUND;
     }
+    return 0;
   }
 
-  auto iter_recycle = slot_data->slot_order_ticket_recycle_id_index.find(key.trade_order_ticket_id());
-  if (iter_recycle != slot_data->slot_order_ticket_recycle_id_index.end()) {
-    output = iter_recycle->second.second;
-    if (output) {
-      from_recycle_bin = true;
-
-      if (output->is_readable() && !output->check_cache(key)) {
-        output.reset();
-        return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_NOT_FOUND;
-      }
-
-      return 0;
-    }
-  }
-
+  from_recycle_bin = false;
   output = order_ticket::create(key);
   if (!output) {
     FWLOGERROR("malloc order_ticket {} failed", key.trade_order_ticket_id());
@@ -5911,8 +5900,9 @@ void global_order_manager::setup_order_ticket_timer_and_price_index(
         }
         order_ticket::manager_accessor::set_db_operation_protect_timepoint(*order_ticket_ptr, now_sec + retry_interval);
       } else if (db_is_dirty || !could_make_writable) {  // 有数据脏或要move out则必须保存
-        async_save_order_ticket(ctx, order_ticket_ptr);
+        // 保存任务可能立即失败并重新触发定时器。
         order_ticket::manager_accessor::set_db_operation_protect_timepoint(*order_ticket_ptr, now_sec + retry_interval);
+        async_save_order_ticket(ctx, order_ticket_ptr);
       }
       if (!has_timer || (now_sec + retry_interval) < timeout.first) {
         // 数据库重试定时器
@@ -9347,11 +9337,7 @@ void global_order_manager::handle_pending_product_stat_info(rpc::context& ctx) {
       key_it = pending_product_key_list.erase(key_it);
     }
 
-    if (pending_product_key_list.capacity() >= 2 * pending_product_key_list.size()) {
-      pending_product_key_list.shrink_to_fit();
-    }
-
-    ++iter;
+    iter = global_pending_sync_product_stat_by_slot_.erase(iter);
   }
 
   // 发送剩余包

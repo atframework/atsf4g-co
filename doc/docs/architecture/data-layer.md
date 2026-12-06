@@ -53,6 +53,10 @@ index: {
 字段描述符数组在生成代码里固定为栈数组，不动态分配。`partly_save` 只定义在 `kv` 索引选项里，声明在 `kl` / `km`
 下无法通过 proto 编译。
 
+在启用了 `enable_cas` 的 KV 索引上，可以为某个 `partly_save` 声明设置 `require_existing: true`。Redis 会在同一次写入中
+检查键是否存在，并在键缺失时返回 `EN_DB_RECORD_NOT_FOUND`。订单详情的 `partly_save_mutable_data` 使用这个选项，防止
+保存重试重建玩家已领取并删除的终态详情。
+
 ### Map 索引（km）
 
 `km` 把同一条 Redis 记录的多个子记录放在一个 hash 里：key 和其他类型一样是 `"{前缀}-{索引名}:{key 字段}"`，

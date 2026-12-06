@@ -524,6 +524,7 @@ message table_trade_order_ticket_detail {
         partly_save: {
           name: "mutable_data"
           fields: "order_detail_unstable"
+          require_existing: true
         }
       }
     }

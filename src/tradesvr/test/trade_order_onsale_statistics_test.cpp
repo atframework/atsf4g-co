@@ -78,6 +78,52 @@ CASE_TEST(trade_order, onsale_price_boundaries) {
   CASE_EXPECT_EQ(3, snapshot.price_ranges(3).item_count());
 }
 
+CASE_TEST(trade_order, onsale_repair_resumes_after_erasing_and_repricing_tickets) {
+  const auto levels = order_onsale_price_statistics::make_price_rules({{100, 160, 20}});
+  const auto lookup = lookup_in(levels);
+  order_onsale_price_statistics stats;
+  CASE_EXPECT_TRUE(stats.update_ticket(lookup, 11, 100, 4));
+  CASE_EXPECT_TRUE(stats.update_ticket(lookup, 12, 119, 3));
+  CASE_EXPECT_TRUE(stats.update_ticket(lookup, 13, 120, 2));
+
+  const auto quote = [](int64_t id) -> std::pair<int64_t, int64_t> {
+    if (id == 12) return {141, 6};
+    if (id == 13) return {120, 2};
+    return {0, 0};
+  };
+  auto cursor = std::numeric_limits<int64_t>::min();
+  size_t budget = 1;
+  bool changed = false;
+  CASE_EXPECT_FALSE(stats.repair_tickets(cursor, budget, lookup, quote, changed));
+  CASE_EXPECT_TRUE(changed);
+  CASE_EXPECT_EQ(0U, budget);
+  CASE_EXPECT_EQ(2U, stats.ticket_count());
+
+  budget = 1;
+  changed = false;
+  CASE_EXPECT_FALSE(stats.repair_tickets(cursor, budget, lookup, quote, changed));
+  CASE_EXPECT_TRUE(changed);
+  CASE_EXPECT_EQ(0U, budget);
+
+  budget = 1;
+  changed = false;
+  CASE_EXPECT_TRUE(stats.repair_tickets(cursor, budget, lookup, quote, changed));
+  CASE_EXPECT_FALSE(changed);
+  CASE_EXPECT_EQ(0U, budget);
+
+  atfw::trade::trade_product_order_price_statistics_info snapshot;
+  stats.write_ranges(*snapshot.mutable_price_ranges());
+  CASE_EXPECT_EQ(2, snapshot.price_ranges_size());
+  if (snapshot.price_ranges_size() == 2) {
+    CASE_EXPECT_EQ(120, snapshot.price_ranges(0).lowest_price());
+    CASE_EXPECT_EQ(1, snapshot.price_ranges(0).order_ticket_count());
+    CASE_EXPECT_EQ(2, snapshot.price_ranges(0).item_count());
+    CASE_EXPECT_EQ(140, snapshot.price_ranges(1).lowest_price());
+    CASE_EXPECT_EQ(1, snapshot.price_ranges(1).order_ticket_count());
+    CASE_EXPECT_EQ(6, snapshot.price_ranges(1).item_count());
+  }
+}
+
 CASE_TEST(trade_order, onsale_saturated_quantity_changes) {
   const auto rules = order_onsale_price_statistics::make_price_rules({{100, 140, 20}});
   const auto lookup = lookup_in(rules);

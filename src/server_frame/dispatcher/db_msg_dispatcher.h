@@ -116,6 +116,7 @@ class db_msg_dispatcher : public dispatcher_implement {
     kCompareAndSetHashTable = 1,
     kInsertHashTable = 2,
     kAddListIndexHashTable = 3,
+    kCompareAndSetExistingHashTable = 4,
     kMax  // Unused
   };
 
