@@ -481,6 +481,9 @@ message DTradeProductSearchRule {
   int32 min_rarity = 4;
   int32 max_rarity = 5;
 
+  // 使用自定义索引加速检索
+  repeated DTradeIndexCustomTypeKey custom_index_type = 6;
+
   // Tag型标签(Has检查)(不限制则不需要填入该Type)(多个Type && 关系 一个Type多个值 || 关系)
   repeated DTradeOrderTicketSearchTag item_tag = 8;
 
@@ -505,17 +508,12 @@ message DTradeIndexHotSaleSearchRule {
   int64 count = 2;
 }
 
-message DTradeIndexRarityCustomIndexTypeSearchRule {
-  DTradeIndexSearchBasicRule filter_rule = 1;
-  int64 count = 2;
-
-  // 自定义索引类型
-  repeated DTradeIndexCustomTypeKey custom_index_type = 5;
-}
-
 message DTradeIndexCustomSearchRule {
   DTradeIndexSearchBasicRule filter_rule = 1;
   int64 count = 2;
+
+  uint64 sequence = 3;
+  google.protobuf.Any private_data = 4;
 }
 
 message DTradeRecommendProductRule {
@@ -528,11 +526,8 @@ message DTradeRecommendProductRule {
   // 基于热销的搜索
   DTradeIndexHotSaleSearchRule hot_sale_rule = 5;
 
-  // 玩家手动搜索行为
-  DTradeIndexCustomSearchRule custom_search_rule = 6;
-
-  // (批量)基于稀有度及自定义索引的搜索
-  repeated DTradeIndexRarityCustomIndexTypeSearchRule batch_rarity_custom_type_rule = 7;
+  // (批量)玩家手动搜索行为
+  repeated DTradeIndexCustomSearchRule custom_search_rule = 6;
 }
 
 message DTradeIndexSearchStandardPriceRule {
@@ -559,20 +554,16 @@ message DTradeIndexRecommendIndexInfo {
 }
 
 message DTradeIndexRecommendHotSaleResult {
-  DTradeIndexRecommendIndexInfo info = 1;
+  repeated DTradeIndexRecommendIndexInfo info = 1;
+
+  bool more_info = 5;
 }
 
 message DTradeIndexCustomSearchResult {
-  DTradeIndexRecommendIndexInfo info = 1;
-}
-
-message DTradeIndexRecommendRarityCustomIndexTypeResult {
   repeated DTradeIndexRecommendIndexInfo info = 1;
 
-  int32 min_rarity = 2;
-  int32 max_rarity = 3;
-
-  DTradeIndexCustomTypeKey custom_index_type = 4;
+  uint64 sequence = 3;
+  google.protobuf.Any private_data = 4;
 
   bool more_info = 5;
 }
@@ -582,15 +573,10 @@ message DTradeRecommendProductResult {
   int32 trade_market_id = 2;
 
   // 基于热销的搜索结果
-  repeated DTradeIndexRecommendHotSaleResult hot_sale_result = 5;
-  bool hot_sale_more_info = 6;
-
-  // 基于装备稀有度及自定义索引的搜索结果
-  repeated DTradeIndexRecommendRarityCustomIndexTypeResult rarity_custom_index_result = 7;
+  DTradeIndexRecommendHotSaleResult hot_sale_result = 5;
 
   // 玩家手动搜索行为
-  repeated DTradeIndexCustomSearchResult custom_search_result = 8;
-  bool custom_search_more_info = 9;
+  repeated DTradeIndexCustomSearchResult custom_search_result = 6;
 }
 
 message DTradeIndexStandardPriceResult {
@@ -691,19 +677,8 @@ message DTradeRecommendOrderTicketBasicRule {
 }
 
 message DTradeRecommendOrderTicketBasicResult {
-  repeated DTradeOrderTicketMeta order_ticket = 6;
-  bool has_more = 7;
-}
-
-message DTradeRecommendOrderTicketRarityCustomIndexTypeRule {
-  DTradeOrderTicketSearchRule filter_rule = 1;
-  int64 count = 2;
-}
-
-message DTradeRecommendOrderTicketRarityCustomIndexTypeResult {
   int32 min_rarity = 3;
   int32 max_rarity = 4;
-  DTradeIndexCustomTypeKey custom_index_type = 5;
 
   repeated DTradeOrderTicketMeta order_ticket = 6;
   bool has_more = 7;
@@ -732,11 +707,8 @@ message DTradeRecommendOrderTicketRule {
   // 基于畅销（提价）的拉取数量
   DTradeRecommendOrderTicketBasicRule best_selling_price_increase_rule = 14;
 
-  // 基于稀有度和自定义索引的拉取规则
-  DTradeRecommendOrderTicketRarityCustomIndexTypeRule rarity_custom_index_rule = 15;
-
   // 批量拉取(Batch)
-  repeated DTradeRecommendOrderTicketBatchRule batch_rule = 16;
+  repeated DTradeRecommendOrderTicketBatchRule batch_rule = 15;
 
   // 是否限制返回的数量（slot向main_slot请求时，不限制数量，全部返回）
   bool no_limit_count = 21;
@@ -765,11 +737,8 @@ message DTradeRecommendOrderTicketResult {
   // 基于畅销（提价）的拉取结果
   DTradeRecommendOrderTicketBasicResult best_selling_price_increase_result = 14;
 
-  // 基于稀有度和自定义索引的拉取结果
-  repeated DTradeRecommendOrderTicketRarityCustomIndexTypeResult rarity_custom_index_result = 15;
-
   // 批量拉取的结果(Batch)
-  repeated DTradeRecommendOrderTicketBatchResult batch_result = 16;
+  repeated DTradeRecommendOrderTicketBatchResult batch_result = 15;
 }
 
 enum EnTradeIndexUpdateReasonType {

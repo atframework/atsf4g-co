@@ -470,6 +470,8 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
                                              const make_confirmation_options& options);
 
   int32_t close_trading(rpc::context& ctx, atfw::trade::EnTradeOrderTicketState to_state, bool force);
+  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type reject_invalid_purchase_settlement(
+      rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data);
 
   void switch_state_to(rpc::context& ctx, atfw::trade::EnTradeOrderTicketState to_state);
 

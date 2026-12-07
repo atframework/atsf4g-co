@@ -156,8 +156,6 @@ message CSTradeAuctionRecommendOrderTicketReq {
   atframework.trade.DTradeRecommendOrderTicketBasicRule best_selling_amount_rule = 13;
   // 基于畅销（提价）
   atframework.trade.DTradeRecommendOrderTicketBasicRule best_selling_price_increase_rule = 14;
-  // 基于稀有度和二级分类的拉取规则
-  atframework.trade.DTradeRecommendOrderTicketRarityCustomIndexTypeRule rarity_custom_index_rule = 15;
 
   // 基于装备强度的拉取数量(Batch)
   repeated atframework.trade.DTradeRecommendOrderTicketBatchRule batch_rule = 16;
@@ -177,7 +175,7 @@ message CSTradeProductRecommendOrderTicketReq {
   atframework.trade.DTradeIndexHotSaleSearchRule hot_sale_rule = 11;
 
   // (批量)基于装备稀有度及穿戴类型的搜索
-  repeated atframework.trade.DTradeIndexRarityCustomIndexTypeSearchRule batch_rarity_custom_index_rule = 12;
+  repeated atframework.trade.DTradeIndexCustomSearchRule custom_search_rule = 12;
 }
 
 message SCTradeProductRecommendOrderTicketRsp {

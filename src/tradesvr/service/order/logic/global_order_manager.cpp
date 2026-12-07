@@ -1691,10 +1691,12 @@ int32_t global_order_manager::recommend(rpc::context& ctx, const atfw::trade::DT
   }
 
   // 指定稀有度和自定义索引推荐
-  if (query.has_rarity_custom_index_rule()) {
-    internal_algorithm_for_order_ticket_recommend_score::recommend_by_rarity_custom_index(
-        ctx, *this, *market_index_ptr, query.trade_market_id(), query.rarity_custom_index_rule(),
-        *output.mutable_rarity_custom_index_result(), metrics_data);
+  if (query.batch_rule_size() > 0) {
+    for (const auto& batch_rule : query.batch_rule()) {
+      internal_algorithm_for_order_ticket_recommend_score::recommend_by_batch_rule(
+          ctx, *this, *market_index_ptr, query.trade_market_id(), batch_rule, *output.mutable_batch_result(),
+          metrics_data);
+    }
   }
 
   auto metric_end_timepoint = std::chrono::steady_clock::now();

@@ -3107,10 +3107,48 @@ time_t order_ticket::get_next_finished_transaction_expiration() const noexcept {
          (std::chrono::system_clock::from_time_t(seconds) < first_expired_transaction_uuid_timepoint_ ? 1 : 0);
 }
 
+namespace {
+static bool has_nonpositive_settlement_item_count(const atfw::trade::trade_order_transaction_data& transaction_data) {
+  for (const auto& event : transaction_data.event_data()) {
+    if (event.has_confirmation() && event.confirmation().sales_item_data().item_basic().count() <= 0) {
+      return true;
+    }
+  }
+  return false;
+}
+}  // namespace
+
+rpc::result_code_type order_ticket::reject_invalid_purchase_settlement(
+    rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data) {
+  if (!is_finished()) {
+    close_trading(ctx, atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION_ERROR, true);
+    if (transaction_data.lock_by_server_id() != 0 && !transaction_data.lock_by_server_name().empty()) {
+      unlock(ctx, transaction_data.lock_by_server_id(), transaction_data.lock_by_server_name());
+    }
+  }
+
+  // 成交异常需要在返回前立即保存，包括已有待确认成交时的延迟关闭状态。
+  if (delay_delay_ticket_state_ == atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION_ERROR && is_db_dirty()) {
+    const auto ret = RPC_AWAIT_CODE_RESULT(save(ctx));
+    if (ret < 0) {
+      RPC_RETURN_CODE(ret);
+    }
+  }
+
+  RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM);
+}
+
 rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
                                                     const atfw::trade::trade_order_transaction_data& transaction_data) {
   if (!is_purchase_order() && !is_sales_order()) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_INVAILD_DATA);
+  }
+
+  if (is_purchase_order() && is_finished()) {
+    if (has_nonpositive_settlement_item_count(transaction_data)) {
+      RPC_RETURN_CODE(RPC_AWAIT_CODE_RESULT(reject_invalid_purchase_settlement(ctx, transaction_data)));
+    }
+    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_ALREADY_FINISHED);
   }
 
   // 在加锁前拒绝重复成交单 ID，避免影响同一撮合节点已持有的锁。
@@ -3126,6 +3164,10 @@ rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
   rpc::result_code_type::value_type ret = lock(ctx, transaction_data);
   if (ret < 0) {
     RPC_RETURN_CODE(ret);
+  }
+
+  if (is_purchase_order() && has_nonpositive_settlement_item_count(transaction_data)) {
+    RPC_RETURN_CODE(RPC_AWAIT_CODE_RESULT(reject_invalid_purchase_settlement(ctx, transaction_data)));
   }
 
   do {
@@ -3236,6 +3278,17 @@ rpc::result_code_type order_ticket::do_transcation_event(
     const atfw::distributed_system::transaction_metadata& metadata) {
   if (!is_purchase_order() && !is_sales_order()) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_INVAILD_DATA);
+  }
+
+  if (is_purchase_order()) {
+    // 重载的已准备交易会直接进入提交，先检查整批以免只应用了部分成交。
+    if (has_nonpositive_settlement_item_count(transaction_data)) {
+      RPC_RETURN_CODE(RPC_AWAIT_CODE_RESULT(reject_invalid_purchase_settlement(ctx, transaction_data)));
+    }
+    if (get_state() == atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION_ERROR ||
+        delay_delay_ticket_state_ == atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION_ERROR) {
+      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_ALREADY_FINISHED);
+    }
   }
 
   bool should_finish = false;
@@ -3438,8 +3491,12 @@ int32_t order_ticket::auction_bid(rpc::context& ctx, const atfw::trade::DTradeBi
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_SLOT_MOVED;
   }
 
-  if (std::chrono::system_clock::to_time_t(ctx.logical_now()) > get_expire_timepoint().first) {
+  if (std::chrono::system_clock::to_time_t(ctx.logical_now()) >= get_expire_timepoint().first) {
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_ALREADY_FINISHED;
+  }
+
+  if (is_pending()) {
+    return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_UNAVAILABLE;
   }
 
   if (bid_data.price() < 0 || bid_data.price() < meta_.auction_order().auction_order_meta().origin_price()) {

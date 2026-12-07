@@ -21,9 +21,9 @@
 
 #include <rpc/rpc_context.h>
 
+#include <memory>
 #include <utility>
 #include <vector>
-#include <memory>
 
 #include "data/order_utility.h"
 #include "logic/global_order_manager.h"
@@ -100,6 +100,8 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_recommend
   if (rule.count() <= output.order_ticket_size()) {
     return;
   }
+  output.set_min_rarity(rule.filter_rule().min_rarity());
+  output.set_max_rarity(rule.filter_rule().max_rarity());
 
   atfw::trade::EnTradePriceMode price_mode = atfw::trade::EN_TRADE_PRICE_MODE_CURRENT;
   int64_t search_min_price = 0;
@@ -381,7 +383,7 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
 
       // 视图规则必须匹配
       if (!view_key->match(recommend_score_iter->second->get_label(),
-                         recommend_score_iter->second->get_label_custom_indexes())) {
+                           recommend_score_iter->second->get_label_custom_indexes())) {
 #if PROJECT_TRADE_DEBUG_TRACE_ORDER
         FCTXLOGDEBUG(ctx, "[OWenT Debug]: search from new view: {} not match label:\n{}",
                      recommend_score_iter->second->get_order_ticket_id(),
@@ -548,7 +550,7 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
 
     // 视图规则必须匹配
     if (nullptr != view_key && !view_key->match(recommend_score_iter->second->get_label(),
-                         recommend_score_iter->second->get_label_custom_indexes())) {
+                                                recommend_score_iter->second->get_label_custom_indexes())) {
 #if PROJECT_TRADE_DEBUG_TRACE_ORDER
       FCTXLOGDEBUG(ctx, "[OWenT Debug]: search from global index: {} not match label:\n{}",
                    recommend_score_iter->second->get_order_ticket_id(),
@@ -583,6 +585,8 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_publish_n
   if (rule.count() <= output.order_ticket_size()) {
     return;
   }
+  output.set_min_rarity(rule.filter_rule().min_rarity());
+  output.set_max_rarity(rule.filter_rule().max_rarity());
 
   std::unique_ptr<atfw::trade_api::product_label_view_key> view_key{nullptr};
   const atfw::trade::DTradeOrderTicketSearchBound* previous_page_bound = nullptr;
@@ -627,6 +631,8 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_sell
     atfw::trade::DTradeRecommendOrderTicketBasicResult& output) {
   const int64_t count = rule.count();
   output.set_has_more(false);
+  output.set_min_rarity(rule.filter_rule().min_rarity());
+  output.set_max_rarity(rule.filter_rule().max_rarity());
   if (count <= 0) {
     return;
   }
@@ -687,25 +693,23 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_sell
   }
 }
 
-void internal_algorithm_for_order_ticket_recommend_score::recommend_by_rarity_custom_index(
+void internal_algorithm_for_order_ticket_recommend_score::recommend_by_batch_rule(
     rpc::context& ctx, global_order_manager& /*mgr*/, const global_market_index_data_type& market_index_set,
-    int32_t trade_market_id, const atfw::trade::DTradeRecommendOrderTicketRarityCustomIndexTypeRule& rule,
-    ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeRecommendOrderTicketRarityCustomIndexTypeResult>& output,
+    int32_t trade_market_id, const atfw::trade::DTradeRecommendOrderTicketBatchRule& rule,
+    ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeRecommendOrderTicketBatchResult>& output,
     const std::shared_ptr<metrics_market_data>& metrics_data) {
-  if (!rule.has_filter_rule() || rule.filter_rule().custom_index_type_size() == 0) {
-    return;
-  }
-
   atfw::trade_api::product_label_view_key::ctor_reset_options ctor_options;
   ctor_options.trade_market_id = trade_market_id;
-  atfw::trade_api::product_label_view_key view_key{ctor_options, rule.filter_rule()};
+  atfw::trade_api::product_label_view_key view_key{ctor_options, rule.rule().filter_rule()};
   const auto& filter_rule = view_key.get_search_rule();
-  const auto& first_custom_index = filter_rule.custom_index_type(0);
 
   auto& output_group = *output.Add();
-  output_group.set_min_rarity(filter_rule.min_rarity());
-  output_group.set_max_rarity(filter_rule.max_rarity());
-  *output_group.mutable_custom_index_type() = first_custom_index;
+  output_group.set_sequence(rule.sequence());
+  if (rule.has_private_data()) {
+    protobuf_copy_message(*output_group.mutable_private_data(), rule.private_data());
+  }
+  output_group.mutable_result()->set_min_rarity(filter_rule.min_rarity());
+  output_group.mutable_result()->set_max_rarity(filter_rule.max_rarity());
 
   int64_t start_rarity = filter_rule.max_rarity();
   int64_t end_rarity = filter_rule.min_rarity();
@@ -732,34 +736,43 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_rarity_cu
       return;
     }
     auto output_bound = initial_output_bound;
-    search_recommend_with_index_view(ctx, *index_set, &view_key, rule.count(), *output_group.mutable_order_ticket(),
-                                     output_bound, more_data, metrics_data);
+    search_recommend_with_index_view(ctx, *index_set, &view_key, rule.rule().count(),
+                                     *output_group.mutable_result()->mutable_order_ticket(), output_bound, more_data,
+                                     metrics_data);
   };
 
   // 不同类型的自定义索引是 AND 关系。首个单值索引只用于缩小候选集,其余条件仍由 view_key 完整检查。
-  if (first_custom_index.type_value_size() == 1) {
+  // 如果有只有一个value的自定义索引，则可以走单独的索引查询，以减少检索量
+  const atfw::trade::DTradeIndexCustomTypeKey* custon_index_with_one_value = nullptr;
+  for (const auto& custom_index : rule.rule().filter_rule().custom_index_type()) {
+    if (custom_index.type_value_size() == 1) {
+      custon_index_with_one_value = &custom_index;
+      break;
+    }
+  }
+  if (custon_index_with_one_value != nullptr) {
     auto iter_custom_type =
-        market_index_set.recommend_rarity_custom_recommend_score_index.find(first_custom_index.type_id());
+        market_index_set.recommend_rarity_custom_recommend_score_index.find(custon_index_with_one_value->type_id());
     if (iter_custom_type != market_index_set.recommend_rarity_custom_recommend_score_index.end()) {
       for (int64_t select_rarity = start_rarity;
-           (!more_data || output_group.order_ticket_size() < rule.count()) && select_rarity >= end_rarity &&
-           select_rarity > 0;
+           (!more_data || output_group.result().order_ticket_size() < rule.rule().count()) &&
+           select_rarity >= end_rarity && select_rarity > 0;
            --select_rarity) {
         search_index(internal_find_index_l2(iter_custom_type->second, static_cast<int32_t>(select_rarity),
-                                            first_custom_index.type_value(0)));
+                                            custon_index_with_one_value->type_value(0)));
       }
     }
   } else {
     // 同类型多个值是 OR 关系,不能只用其中一个值作为候选集。
     for (int64_t select_rarity = start_rarity;
-         (!more_data || output_group.order_ticket_size() < rule.count()) && select_rarity >= end_rarity &&
-         select_rarity > 0;
+         (!more_data || output_group.result().order_ticket_size() < rule.rule().count()) &&
+         select_rarity >= end_rarity && select_rarity > 0;
          --select_rarity) {
       search_index(internal_find_index_l1(market_index_set.recommend_rarity_recommend_score_index, select_rarity));
     }
   }
 
-  output_group.set_has_more(more_data);
+  output_group.mutable_result()->set_has_more(more_data);
 }
 
 const internal_algorithm_for_order_ticket_recommend_score::order_ticket_recommend_score_map_type*
