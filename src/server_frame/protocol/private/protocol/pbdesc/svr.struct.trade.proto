@@ -323,6 +323,11 @@ message table_trade_order_ticket_detail_immutable_blob_data {
 }
 
 message table_trade_order_ticket_detail_mutable_blob_data {
+  message finished_transaction {
+    bytes uuid = 1;
+    google.protobuf.Timestamp expire_timepoint = 2;
+  }
+
   DTradeOrderTicketDetailMutable order_ticket_data_mutable = 1;
 
   int64 event_id_allocator = 2;
@@ -342,6 +347,8 @@ message table_trade_order_ticket_detail_mutable_blob_data {
   map<int64, trade_order_confirmation> unchecked_confirmation = 23;
 
   uint64 last_process_order_server_id = 24;
+  // 订单侧的事务幂等记录，保留到事务原始截止时间。
+  repeated finished_transaction finished_transactions = 25;
 }
 
 // ======================== 交易行撮合协调数据 ========================

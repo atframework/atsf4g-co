@@ -48,13 +48,18 @@ create_trade_transaction_vtable() {
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_UNKNOWN);
     }
 
+    if (order_ticket_ptr->has_finished_transaction(ctx, storage.metadata().transaction_uuid())) {
+      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SUCCESS);
+    }
+
     auto event_data = order_ticket_ptr->mutable_transaction_participator_data(storage.metadata().transaction_uuid(),
                                                                               storage.participator_data());
     if (!event_data) {
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_UNPACK);
     }
 
-    RPC_RETURN_CODE(RPC_AWAIT_CODE_RESULT(order_ticket_ptr->do_transcation_event(ctx, *event_data)));
+    RPC_RETURN_CODE(
+        RPC_AWAIT_CODE_RESULT(order_ticket_ptr->do_transcation_event(ctx, *event_data, storage.metadata())));
   };
 
   ret->check_prepare = [](rpc::context& ctx, atframework::distributed_system::transaction_participator_handle& handle,
@@ -100,6 +105,16 @@ create_trade_transaction_vtable() {
     }
 
     order_ticket_ptr->remove_transaction_data(ctx, storage.metadata().transaction_uuid(), storage.participator_data());
+    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SUCCESS);
+  };
+
+  ret->on_rejected = [](rpc::context& ctx, order_transaction_participator_handle& handle,
+                        const order_transaction_participator_handle::storage_type& storage) -> rpc::result_code_type {
+    auto* ticket = static_cast<order_ticket*>(handle.get_private_data());
+    if (nullptr == ticket) {
+      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_UNKNOWN);
+    }
+    ticket->remember_finished_transaction(ctx, storage.metadata());
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SUCCESS);
   };
 

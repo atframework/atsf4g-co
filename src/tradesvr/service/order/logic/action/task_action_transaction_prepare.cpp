@@ -26,13 +26,21 @@ task_action_transaction_prepare::result_type task_action_transaction_prepare::op
     TASK_ACTION_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SUCCESS);
   }
 
-  if (!obj_ptr->get_transaction_handle()) {
+  const auto& handle = obj_ptr->get_transaction_handle();
+  if (!handle) {
     set_response_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_UNAVAILABLE);
     TASK_ACTION_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SUCCESS);
   }
 
+  const auto& uuid = req_body.transaction_request().storage().metadata().transaction_uuid();
+  if (obj_ptr->has_finished_transaction(get_shared_context(), uuid) ||
+      handle->get_finished_transactions().count(uuid) != 0) {
+    set_response_code(PROJECT_NAMESPACE_ID::err::EN_SUCCESS);
+    TASK_ACTION_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SUCCESS);
+  }
+
   order_transaction_participator_handle::storage_ptr_type transaction_ptr;
-  set_response_code(RPC_AWAIT_CODE_RESULT(obj_ptr->get_transaction_handle()->prepare(
+  set_response_code(RPC_AWAIT_CODE_RESULT(handle->prepare(
       get_shared_context(), std::move(*req_body.mutable_transaction_request()),
       *rsp_body.mutable_transaction_response(), transaction_ptr)));
 

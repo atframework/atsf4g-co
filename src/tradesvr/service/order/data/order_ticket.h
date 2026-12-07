@@ -31,12 +31,12 @@
 
 #include <trade/trade_index_ulility.h>
 
-#include <string>
-#include <utility>
 #include <atomic>
 #include <chrono>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "data/order_ticket_participator_handle.h"
@@ -392,11 +392,16 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   void remove_transaction_data(rpc::context& ctx, const std::string& transaction_uuid,
                                const google::protobuf::Any& stored_data);
 
+  bool has_finished_transaction(rpc::context& ctx, const std::string& uuid) const;
+  void remember_finished_transaction(rpc::context& ctx, const atfw::distributed_system::transaction_metadata& metadata);
+  time_t get_next_finished_transaction_expiration() const noexcept;
+
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type try_transcation(
       rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type do_transcation_event(
-      rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data);
+      rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data,
+      const atfw::distributed_system::transaction_metadata& metadata);
 
   const atfw::util::memory::strong_rc_ptr<atframework::distributed_system::transaction_participator_handle>&
   get_transaction_handle() const noexcept;
@@ -588,6 +593,8 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
       transaction_participator_data_cache_;
   absl::btree_multimap<std::chrono::system_clock::time_point, std::string>
       transaction_participator_data_cache_expire_timepoint_;
+  std::unordered_map<std::string, std::chrono::system_clock::time_point> finished_transactions_;
+  std::chrono::system_clock::time_point first_expired_transaction_uuid_timepoint_;
 
   // 异步任务通知
   std::unordered_set<PROJECT_NAMESPACE_ID::DUserIDKey, user_key_hash_t, user_key_equal_t> notify_async_job_snapshot_;

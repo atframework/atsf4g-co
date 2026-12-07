@@ -268,7 +268,7 @@ bool internal_algorithm_for_order_ticket_price::is_valid_index_price_and_bound(
   // order_index_info数据需要大于search_bound_info
   int64_t bound_price = static_cast<int64_t>(search_bound_info.price());
   int64_t bound_order_id = search_bound_info.trade_order_ticket_id();
-  if (order_index_info < trade_order_ticket_price_index_key{price_mode, bound_price, bound_order_id}) {
+  if (order_index_info <= trade_order_ticket_price_index_key{price_mode, bound_price, bound_order_id}) {
     return false;
   }
 
@@ -303,9 +303,10 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
   // 记录一下搜索点，减少重复查找
   trade_order_ticket_price_index_key searched_key = {
       price_mode, std::max(view_key.get_search_rule().min_price(), search_min_price), 0};
-  if (previous_page_bound.price() > searched_key.price) {
-    searched_key.price = previous_page_bound.price();
-    searched_key.order_ticket_id = previous_page_bound.trade_order_ticket_id();
+  const trade_order_ticket_price_index_key previous_page_key{price_mode, previous_page_bound.price(),
+                                                             previous_page_bound.trade_order_ticket_id()};
+  if (previous_page_key > searched_key) {
+    searched_key = previous_page_key;
   }
   // 优先从视图索引中查找
   do {
@@ -318,9 +319,7 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
 
     // 从已有视图里搜索要考虑分页，从搜索规则最小价格开始
     auto iter = index_view_cache->view_index.lower_bound(searched_key);
-    if (iter != index_view_cache->view_index.end() &&
-        iter->first == trade_order_ticket_price_index_key{iter->first.price_type, previous_page_bound.price(),
-                                                          previous_page_bound.trade_order_ticket_id()}) {
+    if (iter != index_view_cache->view_index.end() && iter->first == previous_page_key) {
       ++iter;
     }
 
@@ -407,11 +406,11 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
       return true;
     }
 
-    query_has_more_data = true;
+    query_has_more_data = count_limit_extend;
   } while (false);
 
-  // 已找到对应数量
-  if (output.size() >= count) {
+  // 已确认下一页还有符合当前请求的订单。
+  if (query_has_more_data) {
     if (metrics_data) {
       ++metrics_data->index_view_hit_count;
       if (!allow_out_of_index_view) {
@@ -457,9 +456,11 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
   }
 
   // 先补全视图
-  auto price_iter = price_index->lower_bound(searched_key);
   do {
-    int32_t index_count = 0;
+    // 当前页已满时只需判断是否还有下一页。
+    if (output.size() >= count) {
+      break;
+    }
     auto new_index_view_cache = global_order_manager::mutable_index_view_price_index(
         global_index, view_key, next_expired_timepoint, metrics_data);
     if (!new_index_view_cache.second) {
@@ -476,7 +477,15 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
     } else {
       new_index_view_cache.second->more_data = false;
     }
-    order_ticket_price_map_type::size_type before_cached_order_count = new_index_view_cache.second->view_index.size();
+    const auto& cached_orders = new_index_view_cache.second->view_index;
+    const auto before_cached_order_count = cached_orders.size();
+    const auto& view_bound = view_key.get_search_rule().bound_exclude();
+    const auto view_begin = std::max(
+        trade_order_ticket_price_index_key{price_mode, view_key.get_search_rule().min_price(), 0},
+        trade_order_ticket_price_index_key{price_mode, view_bound.price(), view_bound.trade_order_ticket_id()});
+    // 已有缓存从前缀尾项之后续扫，空缓存从视图下界开始。
+    auto price_iter = cached_orders.empty() ? price_index->lower_bound(view_begin)
+                                            : price_index->upper_bound(cached_orders.rbegin()->first);
     bool count_limit_extend = false;
     for (; price_iter != price_index->end(); ++price_iter) {
       // 迭代到最后一个，标记为全量索引
@@ -530,10 +539,11 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
         continue;
       }
 
-      if (index_count >= index_view_cache_max_order_count) {
+      if (cached_orders.size() >=
+          static_cast<order_ticket_price_map_type::size_type>(index_view_cache_max_order_count)) {
         new_index_view_cache.second->more_data = true;
 #if PROJECT_TRADE_DEBUG_TRACE_ORDER
-        FCTXLOGDEBUG(ctx, "[OWenT Debug]: search from new view: {} index_count >= index_view_cache_max_order_count",
+        FCTXLOGDEBUG(ctx, "[OWenT Debug]: search from new view: {} cache capacity reached",
                      price_iter->second->get_order_ticket_id());
 #endif
         break;
@@ -543,7 +553,7 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
                                             ? price_iter->second->get_stored_global_fixed_price_index()
                                             : price_iter->second->get_stored_global_current_price_index();
       new_index_view_cache.second->view_index[use_stored_price_index_key] = price_iter->second;
-      ++index_count;
+      searched_key = std::max(searched_key, price_iter->first);
 
       // 如果之前的索引添加过这个商品，则跳过打包输出
       if (is_valid_index_price_and_bound(price_iter->first, previous_page_bound, output_bound, price_mode,
@@ -563,12 +573,6 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
                      price_iter->second->get_order_ticket_id(), price_iter->first, previous_page_bound.price(),
                      previous_page_bound.trade_order_ticket_id(), output_bound, search_min_price, search_max_price);
 #endif
-      }
-
-      if (output.size() >= count &&
-          new_index_view_cache.second->view_index.size() >
-              static_cast<order_ticket_price_map_type::size_type>(index_view_cache_max_order_count)) {
-        break;
       }
     }
 
@@ -625,7 +629,7 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
     }
   } while (false);
 
-  if (output.size() >= count) {
+  if (query_has_more_data) {
     if (metrics_data) {
       auto metric_end_timepoint = std::chrono::steady_clock::now();
       metrics_data->search_fallback_index_cost_cpu_time_us += static_cast<int64_t>(
@@ -660,13 +664,11 @@ bool internal_algorithm_for_order_ticket_price::search_price_with_index_view(
     searched_key.price = search_min_price;
     searched_key.order_ticket_id = 0;
   }
-  // 按最分页参数调整搜索范围
-  if (trade_order_ticket_price_index_key{searched_key.price_type, previous_page_bound.price(),
-                                         previous_page_bound.trade_order_ticket_id()} > searched_key) {
-    searched_key = {searched_key.price_type, previous_page_bound.price(), previous_page_bound.trade_order_ticket_id()};
+  // 按分页参数调整搜索范围
+  if (previous_page_key > searched_key) {
+    searched_key = previous_page_key;
   }
-  price_iter = price_index->lower_bound(searched_key);
-  for (; price_iter != price_index->end(); ++price_iter) {
+  for (auto price_iter = price_index->lower_bound(searched_key); price_iter != price_index->end(); ++price_iter) {
     // 迭代到最后一个
     if (!price_iter->second) {
       continue;
@@ -938,10 +940,18 @@ void internal_algorithm_for_order_ticket_price::add_global_price_index_internal(
           price_index_key.price > index_view_cache.first.get_search_rule().max_price()) {
         continue;
       }
+      const auto& bound = index_view_cache.first.get_search_rule().bound_exclude();
+      if (price_index_key < trade_order_ticket_price_index_key{price_index_key.price_type, bound.price(),
+                                                               bound.trade_order_ticket_id()}) {
+        continue;
+      }
 
       if (index_view_cache.first.match(order_ticket_ptr->get_label(), order_ticket_ptr->get_label_custom_indexes())) {
-        if (index_view_cache.second) {
-          index_view_cache.second->view_index[price_index_key] = order_ticket_ptr;
+        auto& cache = index_view_cache.second;
+        // 部分缓存只接收前缀内的变更。尾项之后的订单按价格顺序续扫。
+        if (cache && (!cache->more_data ||
+                      (!cache->view_index.empty() && price_index_key <= cache->view_index.rbegin()->first))) {
+          cache->view_index[price_index_key] = order_ticket_ptr;
           ++view_count;
         }
       }

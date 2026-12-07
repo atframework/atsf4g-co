@@ -1183,17 +1183,21 @@ void global_order_manager::fetch_purchase_order(rpc::context& ctx,
   // 从后向前搜，增加匹配命中率
   std::sort(prices.begin(), prices.end(),
             [](const atfw::trade::SSTradeOrderPriceIdBoundUnit* l, const atfw::trade::SSTradeOrderPriceIdBoundUnit* r) {
-              return l->bound_min().price() > r->bound_min().price();
+              const auto& left = l->bound_min();
+              const auto& right = r->bound_min();
+              return std::make_pair(left.price(), left.trade_order_ticket_id()) >
+                     std::make_pair(right.price(), right.trade_order_ticket_id());
             });
 
   int32_t order_type = static_cast<int32_t>(atfw::trade::DTradeOrderTicketMeta::kPurchaseOrder);
+  std::unordered_set<int32_t> visited_slots;
 
   for (const auto& slot_id : req.slot_ids()) {
     if (slot_id <= 0) {
       rsp.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_AREA_CODE);
       continue;
     }
-    if (slot_id > atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE) {
+    if (slot_id > atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE || !visited_slots.insert(slot_id).second) {
       continue;
     }
 
@@ -1236,9 +1240,7 @@ void global_order_manager::fetch_purchase_order(rpc::context& ctx,
       continue;
     }
 
-    std::unordered_set<int64_t> select_order_ids;
-    select_order_ids.reserve(static_cast<size_t>(256));
-
+    trade_order_ticket_price_index_key last_returned;
     for (const auto& price_unit : prices) {
       if (price_unit == nullptr) {
         continue;
@@ -1252,10 +1254,16 @@ void global_order_manager::fetch_purchase_order(rpc::context& ctx,
 
       int32_t count = 0;
       fetch_lock_foreach_backward(
-          ctx, *product_iter->second, *price_unit, req.check_fetch_lock(), true, &select_order_ids,
-          [price_unit, &count, &rsp, &ctx](const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
+          // 按价格和订单 ID 倒序匹配，遇到已返回的边界就结束当前区间。
+          ctx, *product_iter->second, *price_unit, req.check_fetch_lock(), true, nullptr,
+          [&](const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
             if (!order_ticket_ptr) {
               return true;
+            }
+
+            const auto index = order_ticket_ptr->get_stored_slot_price_index();
+            if (last_returned.is_valid() && index >= last_returned) {
+              return false;
             }
 
             if (count >= price_unit->count()) {
@@ -1264,6 +1272,7 @@ void global_order_manager::fetch_purchase_order(rpc::context& ctx,
             }
 
             order_ticket_ptr->dump_meta(ctx, *rsp.add_orders());
+            last_returned = index;
             ++count;
 
             return true;
@@ -1283,6 +1292,7 @@ int32_t global_order_manager::fetch_lock(rpc::context& ctx, const atfw::trade::S
 
   int64_t lock_failed_counter = 0;
   int64_t lock_success_counter = 0;
+  std::unordered_set<int64_t> locked_order_ids;
 
   for (const auto& lock_product : req.try_lock()) {
     if (!is_valid_area_code(lock_product.product_key().area_code())) {
@@ -1327,15 +1337,18 @@ int32_t global_order_manager::fetch_lock(rpc::context& ctx, const atfw::trade::S
       prices.push_back(&price_unit);
     }
 
-    // 反向则从后向前搜，增加匹配命中率
-    if (lock_product.reverse_order()) {
-      std::sort(
-          prices.begin(), prices.end(),
-          [](const atfw::trade::SSTradeOrderPriceIdBoundUnit* l, const atfw::trade::SSTradeOrderPriceIdBoundUnit* r) {
-            return l->bound_min().price() > r->bound_min().price();
-          });
-    }
+    const bool reverse_order = lock_product.reverse_order();
+    std::sort(prices.begin(), prices.end(),
+              [reverse_order](const atfw::trade::SSTradeOrderPriceIdBoundUnit* left,
+                              const atfw::trade::SSTradeOrderPriceIdBoundUnit* right) {
+                const auto left_bound =
+                    std::make_pair(left->bound_min().price(), left->bound_min().trade_order_ticket_id());
+                const auto right_bound =
+                    std::make_pair(right->bound_min().price(), right->bound_min().trade_order_ticket_id());
+                return reverse_order ? right_bound < left_bound : left_bound < right_bound;
+              });
 
+    trade_order_ticket_price_index_key last_returned;
     for (auto& lock_bound : prices) {
       auto* result_unit = result_product->add_lock_unit();
       auto area_code = lock_product.product_key().area_code();
@@ -1351,61 +1364,45 @@ int32_t global_order_manager::fetch_lock(rpc::context& ctx, const atfw::trade::S
 
       metrics_data_.order_ticket_fetch_lock_req_counter.fetch_add(lock_bound->count(), std::memory_order_release);
 
-      if (lock_product.reverse_order()) {
-        fetch_lock_foreach_backward(
-            // For format
-            ctx, *iter_product->second, *lock_bound, req.fetch_lock_data(), true, nullptr,
-            [&result_unit, &lock_bound, &lock_failed_counter, &lock_success_counter, &ctx,
-             &req](const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
-              if (!order_ticket_ptr) {
-                return true;
-              }
+      const auto lock_order = [&](const order_ticket::ptr_type& order_ticket_ptr) {
+        if (!order_ticket_ptr) {
+          return true;
+        }
 
-              if (result_unit->order_tickets_size() >= lock_bound->count()) {
-                // 获取对应count数量的订单后，iter都没有达到order_upper_bound(默认为end)，则认为还有余下的订单
-                result_unit->set_has_more_data(true);
-                return false;
-              }
+        const auto index = order_ticket_ptr->get_stored_global_current_price_index();
+        if (last_returned.is_valid() && (reverse_order ? index >= last_returned : index <= last_returned)) {
+          return false;
+        }
 
-              auto ret = order_ticket_ptr->fetch_lock(ctx, req.fetch_lock_data());
-              if (ret < 0) {
-                FWLOGWARNING("fetch_lock fail ret {} req {}", ret, req.DebugString());
-                ++lock_failed_counter;
-                return true;
-              }
+        // 同一请求可以包含多个商品条目，按请求去重。
+        if (locked_order_ids.count(index.order_ticket_id) != 0) {
+          return true;
+        }
 
-              ++lock_success_counter;
-              order_ticket_ptr->dump_meta(ctx, *result_unit->add_order_tickets());
+        if (result_unit->order_tickets_size() >= lock_bound->count()) {
+          result_unit->set_has_more_data(true);
+          return false;
+        }
 
-              return true;
-            });
+        const auto ret = order_ticket_ptr->fetch_lock(ctx, req.fetch_lock_data());
+        if (ret < 0) {
+          FWLOGWARNING("fetch_lock fail ret {} req {}", ret, req.DebugString());
+          ++lock_failed_counter;
+          return true;
+        }
+
+        ++lock_success_counter;
+        order_ticket_ptr->dump_meta(ctx, *result_unit->add_order_tickets());
+        last_returned = index;
+        locked_order_ids.insert(index.order_ticket_id);
+        return true;
+      };
+      if (reverse_order) {
+        fetch_lock_foreach_backward(ctx, *iter_product->second, *lock_bound, req.fetch_lock_data(), true, nullptr,
+                                    lock_order);
       } else {
-        fetch_lock_foreach_forward(  // For format
-            ctx, *iter_product->second, *lock_bound, req.fetch_lock_data(), true, nullptr,
-            [&result_unit, &lock_bound, &lock_failed_counter, &lock_success_counter, &ctx,
-             &req](const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
-              if (!order_ticket_ptr) {
-                return true;
-              }
-
-              if (result_unit->order_tickets_size() >= lock_bound->count()) {
-                // 获取对应count数量的订单后，iter都没有达到order_upper_bound(默认为end)，则认为还有余下的订单
-                result_unit->set_has_more_data(true);
-                return false;
-              }
-
-              auto ret = order_ticket_ptr->fetch_lock(ctx, req.fetch_lock_data());
-              if (ret < 0) {
-                FWLOGWARNING("fetch_lock fail ret {} req {}", ret, req.DebugString());
-                ++lock_failed_counter;
-                return true;
-              }
-
-              ++lock_success_counter;
-              order_ticket_ptr->dump_meta(ctx, *result_unit->add_order_tickets());
-
-              return true;
-            });
+        fetch_lock_foreach_forward(ctx, *iter_product->second, *lock_bound, req.fetch_lock_data(), true, nullptr,
+                                   lock_order);
       }
     }
   }
@@ -1567,7 +1564,7 @@ int32_t global_order_manager::search(rpc::context& ctx, int32_t area_code,
                  view_key.get_search_rule().bound_exclude().trade_order_ticket_id(), output_bound);
 #endif
   }
-  if (!is_finished && output.size() < count) {
+  if (!is_finished) {
     internal_algorithm_for_order_ticket_price::search_price_with_index_view(
         ctx, *this, type_iter->second, area_code, static_cast<int32_t>(order_type), view_key,
         view_key.get_search_rule().price_mode(), view_key.get_search_rule().min_price(),
@@ -5824,6 +5821,10 @@ void global_order_manager::setup_order_ticket_timer_and_price_index(
   if (!order_ticket_ptr->is_final_finished() && !order_ticket_ptr->is_not_found() && could_make_writable) {
     need_next_timer = true;
   }
+  const auto finished_transaction_expiration = order_ticket_ptr->get_next_finished_transaction_expiration();
+  if (could_make_writable && order_ticket_ptr->is_writeable() && finished_transaction_expiration > now_sec) {
+    need_next_timer = true;
+  }
 
   // 如果未结束则需要插入下一个定时器
   bool has_timer = false;
@@ -5857,6 +5858,11 @@ void global_order_manager::setup_order_ticket_timer_and_price_index(
       has_timer = true;
       timeout = {auction_key_retry, order_ticket_ptr->get_order_ticket_id()};
       timer_type_name = "auction_confirmation_key_retry";
+    }
+    if (finished_transaction_expiration > now_sec && (!has_timer || finished_transaction_expiration < timeout.first)) {
+      has_timer = true;
+      timeout = {finished_transaction_expiration, order_ticket_ptr->get_order_ticket_id()};
+      timer_type_name = "finished_transaction_expiration";
     }
   }
 

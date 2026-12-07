@@ -204,7 +204,9 @@ order_ticket::order_ticket(order_ticket_ctor_helper_type&, const atfw::trade::tr
       stored_global_recommend_rarity_index_{-1},
       delay_delay_ticket_state_{atfw::trade::EN_TRADE_ORDER_TICKET_STATE_UNKNOWN},
       final_finish_timepoint_{atfw::util::time::time_utility::now()},
-      memory_created_timepoint_{atfw::util::time::time_utility::now()} {
+      memory_created_timepoint_{atfw::util::time::time_utility::now()},
+      first_expired_transaction_uuid_timepoint_{std::chrono::system_clock::from_time_t(0)},
+      is_last_save_timeout_{false} {
   meta_.mutable_trade_product_key()->set_area_code(key.area_code());
   meta_.set_slot_id(key.slot_id());
   meta_.set_trade_order_ticket_id(key.trade_order_ticket_id());
@@ -265,7 +267,9 @@ order_ticket::order_ticket(order_ticket_ctor_helper_type&, atfw::trade::DTradeOr
       stored_global_recommend_rarity_index_{-1},
       delay_delay_ticket_state_{atfw::trade::EN_TRADE_ORDER_TICKET_STATE_UNKNOWN},
       final_finish_timepoint_{atfw::util::time::time_utility::now()},
-      memory_created_timepoint_{atfw::util::time::time_utility::now()} {
+      memory_created_timepoint_{atfw::util::time::time_utility::now()},
+      first_expired_transaction_uuid_timepoint_{std::chrono::system_clock::from_time_t(0)},
+      is_last_save_timeout_{false} {
   protobuf_copy_message(meta_, meta);
 
   wal_publisher_ = create_order_ticket_publisher(*this);
@@ -605,6 +609,21 @@ int32_t order_ticket::load(rpc::context& ctx,
   }
 
   // 事务 Load
+  finished_transactions_.clear();
+  const auto transaction_load_time = ctx.logical_now();
+  auto zero_ts = std::chrono::system_clock::from_time_t(0);
+  first_expired_transaction_uuid_timepoint_ = zero_ts;
+  for (const auto& transaction : mutable_db_data.finished_transactions()) {
+    auto timeout_ts = protobuf_to_system_clock(transaction.expire_timepoint());
+    if (transaction_load_time >= timeout_ts) {
+      continue;
+    }
+    finished_transactions_.emplace(transaction.uuid(), timeout_ts);
+    if (first_expired_transaction_uuid_timepoint_ == zero_ts ||
+        timeout_ts < first_expired_transaction_uuid_timepoint_) {
+      first_expired_transaction_uuid_timepoint_ = timeout_ts;
+    }
+  }
   if (transaction_participator_handle_) {
     transaction_participator_handle_->load(transaction_storage);
   }
@@ -846,6 +865,28 @@ int32_t order_ticket::dump(rpc::context& ctx,
 
   protobuf_copy_message(*mutable_db_data.mutable_lock(), lock_);
   protobuf_copy_message(*mutable_db_data.mutable_fetch_lock(), fetch_lock_);
+  const auto now = ctx.logical_now();
+  mutable_db_data.clear_finished_transactions();
+  std::unordered_set<std::string> expired_transaction_uuid;
+  auto zero_ts = std::chrono::system_clock::from_time_t(0);
+  first_expired_transaction_uuid_timepoint_ = zero_ts;
+  for (const auto& transaction : finished_transactions_) {
+    if (transaction.second > now) {
+      auto* stored = mutable_db_data.add_finished_transactions();
+      stored->set_uuid(transaction.first);
+      *stored->mutable_expire_timepoint() = protobuf_from_system_clock(transaction.second);
+
+      if (first_expired_transaction_uuid_timepoint_ == zero_ts ||
+          transaction.second < first_expired_transaction_uuid_timepoint_) {
+        first_expired_transaction_uuid_timepoint_ = transaction.second;
+      }
+    } else {
+      expired_transaction_uuid.insert(transaction.first);
+    }
+  }
+  for (const auto& expired_uuid : expired_transaction_uuid) {
+    finished_transactions_.erase(expired_uuid);
+  }
 
   // Dump subscribers
   if (wal_publisher_) {
@@ -1202,6 +1243,13 @@ void order_ticket::refresh_feature_limit(rpc::context& ctx) {
     transaction_participator_data_cache_.erase(transaction_participator_data_cache_expire_timepoint_.begin()->second);
     transaction_participator_data_cache_expire_timepoint_.erase(
         transaction_participator_data_cache_expire_timepoint_.begin());
+  }
+
+  // 有事务UUID过期，触发保存和清理(触发一次即可)
+  auto zero_ts = std::chrono::system_clock::from_time_t(0);
+  if (first_expired_transaction_uuid_timepoint_ != zero_ts && now >= first_expired_transaction_uuid_timepoint_) {
+    first_expired_transaction_uuid_timepoint_ = zero_ts;
+    make_db_new_dirty(ctx);
   }
 }
 
@@ -2965,6 +3013,10 @@ void order_ticket::clear_data(object_state target_state) {
   db_save_next_inverval_time_ = atfw::util::time::time_utility::get_now();
 
   // 重置影响定时器和索引的数据
+  finished_transactions_.clear();
+  auto zero_ts = std::chrono::system_clock::from_time_t(0);
+  first_expired_transaction_uuid_timepoint_ = zero_ts;
+
   meta_.set_ticket_state(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_UNKNOWN);
   delay_delay_ticket_state_ = atfw::trade::EN_TRADE_ORDER_TICKET_STATE_UNKNOWN;
   auction_confirmation_key_retry_timepoint_ = 0;
@@ -3018,8 +3070,41 @@ void order_ticket::remove_transaction_data(rpc::context& ctx, const std::string&
     data = &recovered_data;
   }
   if (data != nullptr && (data->lock_by_server_id() != 0 || !data->lock_by_server_name().empty())) {
-    unlock(ctx, data->lock_by_server_id(), data->lock_by_server_name());
+    // 事务锁释放后立即检查等待中的订单到期事件。
+    if (unlock(ctx, data->lock_by_server_id(), data->lock_by_server_name()) && !is_finished() &&
+        get_expire_timepoint().first <= std::chrono::system_clock::to_time_t(ctx.logical_now())) {
+      global_order_manager::me()->force_trigger_order_ticket_timer(ctx, shared_from_this());
+    }
   }
+}
+
+bool order_ticket::has_finished_transaction(rpc::context& ctx, const std::string& uuid) const {
+  const auto iter = finished_transactions_.find(uuid);
+  return iter != finished_transactions_.end() && iter->second > ctx.logical_now();
+}
+
+void order_ticket::remember_finished_transaction(rpc::context& ctx,
+                                                 const atfw::distributed_system::transaction_metadata& metadata) {
+  const auto expires = protobuf_to_system_clock(metadata.expire_timepoint());
+  if (expires > ctx.logical_now() && finished_transactions_.emplace(metadata.transaction_uuid(), expires).second) {
+    make_db_new_dirty(ctx);
+
+    auto zero_ts = std::chrono::system_clock::from_time_t(0);
+    if (first_expired_transaction_uuid_timepoint_ == zero_ts || expires < first_expired_transaction_uuid_timepoint_) {
+      first_expired_transaction_uuid_timepoint_ = expires;
+    }
+  }
+}
+
+time_t order_ticket::get_next_finished_transaction_expiration() const noexcept {
+  if (finished_transactions_.empty() ||
+      first_expired_transaction_uuid_timepoint_ <= std::chrono::system_clock::from_time_t(0)) {
+    return 0;
+  }
+
+  const auto seconds = std::chrono::system_clock::to_time_t(first_expired_transaction_uuid_timepoint_);
+  return seconds +
+         (std::chrono::system_clock::from_time_t(seconds) < first_expired_transaction_uuid_timepoint_ ? 1 : 0);
 }
 
 rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
@@ -3147,7 +3232,8 @@ rpc::result_code_type order_ticket::try_transcation(rpc::context& ctx,
 }
 
 rpc::result_code_type order_ticket::do_transcation_event(
-    rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data) {
+    rpc::context& ctx, const atfw::trade::trade_order_transaction_data& transaction_data,
+    const atfw::distributed_system::transaction_metadata& metadata) {
   if (!is_purchase_order() && !is_sales_order()) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_INVAILD_DATA);
   }
@@ -3245,6 +3331,8 @@ rpc::result_code_type order_ticket::do_transcation_event(
       }
     }
   } while (false);
+
+  remember_finished_transaction(ctx, metadata);
 
   // 订单执行完毕则要转入已完成转态
   if (should_finish) {
@@ -3617,8 +3705,8 @@ bool order_ticket::fetch_lockable(rpc::context& ctx, uint64_t ignore_server_id, 
   if (timeout >= ctx.logical_now()) {
     return false;
   }
-    const_cast<atfw::trade::trade_order_fetch_lock_data*>(&fetch_lock_)->Clear();
-    return true;
+  const_cast<atfw::trade::trade_order_fetch_lock_data*>(&fetch_lock_)->Clear();
+  return true;
 }
 
 bool order_ticket::fetch_unlock(rpc::context& ctx, uint64_t expected_server_id, gsl::string_view expected_server_name,
