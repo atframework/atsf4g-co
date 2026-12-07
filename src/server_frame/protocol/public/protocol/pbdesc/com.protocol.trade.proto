@@ -174,7 +174,7 @@ message CSTradeProductRecommendOrderTicketReq {
   // 基于热销的搜索
   atframework.trade.DTradeIndexHotSaleSearchRule hot_sale_rule = 11;
 
-  // (批量)基于装备稀有度及穿戴类型的搜索
+  // 批量按自定义条件搜索
   repeated atframework.trade.DTradeIndexCustomSearchRule custom_search_rule = 12;
 }
 

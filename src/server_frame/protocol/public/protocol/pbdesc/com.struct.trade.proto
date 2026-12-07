@@ -708,7 +708,7 @@ message DTradeRecommendOrderTicketRule {
   DTradeRecommendOrderTicketBasicRule best_selling_price_increase_rule = 14;
 
   // 批量拉取(Batch)
-  repeated DTradeRecommendOrderTicketBatchRule batch_rule = 15;
+  repeated DTradeRecommendOrderTicketBatchRule batch_rule = 16;
 
   // 是否限制返回的数量（slot向main_slot请求时，不限制数量，全部返回）
   bool no_limit_count = 21;
@@ -738,7 +738,7 @@ message DTradeRecommendOrderTicketResult {
   DTradeRecommendOrderTicketBasicResult best_selling_price_increase_result = 14;
 
   // 批量拉取的结果(Batch)
-  repeated DTradeRecommendOrderTicketBatchResult batch_result = 15;
+  repeated DTradeRecommendOrderTicketBatchResult batch_result = 16;
 }
 
 enum EnTradeIndexUpdateReasonType {

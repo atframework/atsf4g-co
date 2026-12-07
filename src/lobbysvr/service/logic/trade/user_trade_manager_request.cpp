@@ -1357,8 +1357,7 @@ rpc::result_code_type user_trade_manager::trade_auction_recommend_order_ticket(
   if (!search_rule_has_bound(req.recommend_score_rule().filter_rule()) &&
       !search_rule_has_bound(req.publish_new_rule().filter_rule()) &&
       !search_rule_has_bound(req.best_selling_amount_rule().filter_rule()) &&
-      !search_rule_has_bound(req.best_selling_price_increase_rule().filter_rule()) &&
-      !search_rule_has_bound(req.rarity_custom_index_rule().filter_rule()) && !is_batch_rule_has_bound) {
+      !search_rule_has_bound(req.best_selling_price_increase_rule().filter_rule()) && !is_batch_rule_has_bound) {
     random_seed();
   }
 
@@ -1371,7 +1370,6 @@ rpc::result_code_type user_trade_manager::trade_auction_recommend_order_ticket(
   protobuf_copy_message(*rpc_req_body->mutable_best_selling_amount_rule(), req.best_selling_amount_rule());
   protobuf_copy_message(*rpc_req_body->mutable_best_selling_price_increase_rule(),
                         req.best_selling_price_increase_rule());
-  protobuf_copy_message(*rpc_req_body->mutable_rarity_custom_index_rule(), req.rarity_custom_index_rule());
   protobuf_copy_message(*rpc_req_body->mutable_batch_rule(), req.batch_rule());
 
   rpc_req_body->mutable_recommend_score_rule()->set_count(static_cast<int64_t>(
@@ -1382,8 +1380,6 @@ rpc::result_code_type user_trade_manager::trade_auction_recommend_order_ticket(
       std::min<int64_t>(rpc_req_body->best_selling_amount_rule().count(), trade_auction_recommend_max_count)));
   rpc_req_body->mutable_best_selling_price_increase_rule()->set_count(static_cast<int64_t>(
       std::min<int64_t>(rpc_req_body->best_selling_price_increase_rule().count(), trade_auction_recommend_max_count)));
-  rpc_req_body->mutable_rarity_custom_index_rule()->set_count(static_cast<int64_t>(
-      std::min<int64_t>(rpc_req_body->rarity_custom_index_rule().count(), trade_auction_recommend_max_count)));
   for (auto& batch_rule : *rpc_req_body->mutable_batch_rule()) {
     batch_rule.mutable_rule()->set_count(
         static_cast<int64_t>(std::min<int64_t>(batch_rule.rule().count(), trade_auction_recommend_max_count)));
@@ -1402,11 +1398,6 @@ rpc::result_code_type user_trade_manager::trade_auction_recommend_order_ticket(
   }
   for (auto& order : *rsp.mutable_result()->mutable_best_selling_price_increase_result()->mutable_order_ticket()) {
     clear_client_meta_data(owner_, order);
-  }
-  for (auto& result : *rsp.mutable_result()->mutable_rarity_custom_index_result()) {
-    for (auto& order : *result.mutable_order_ticket()) {
-      clear_client_meta_data(owner_, order);
-    }
   }
   for (auto& batch_cache : *rsp.mutable_result()->mutable_batch_result()) {
     for (auto& order : *batch_cache.mutable_result()->mutable_order_ticket()) {
@@ -1453,12 +1444,14 @@ rpc::result_code_type user_trade_manager::trade_product_recommend_order_ticket(
   rpc_req_body->set_trade_market_id(req.trade_market_id());
   rpc_req_body->set_order_type(req.order_type());
 
-  protobuf_copy_message(*rpc_req_body->mutable_hot_sale_rule(), req.hot_sale_rule());
-  protobuf_copy_message(*rpc_req_body->mutable_batch_rarity_custom_type_rule(), req.batch_rarity_custom_index_rule());
+  if (req.has_hot_sale_rule()) {
+    auto* hot_sale_rule = rpc_req_body->mutable_hot_sale_rule();
+    protobuf_copy_message(*hot_sale_rule, req.hot_sale_rule());
+    hot_sale_rule->set_count(std::min<int64_t>(hot_sale_rule->count(), trade_product_recommend_max_count));
+  }
+  protobuf_copy_message(*rpc_req_body->mutable_custom_search_rule(), req.custom_search_rule());
 
-  rpc_req_body->mutable_hot_sale_rule()->set_count(static_cast<int64_t>(
-      std::min<int64_t>(rpc_req_body->hot_sale_rule().count(), trade_product_recommend_max_count)));
-  for (auto& normalize_req : *rpc_req_body->mutable_batch_rarity_custom_type_rule()) {
+  for (auto& normalize_req : *rpc_req_body->mutable_custom_search_rule()) {
     normalize_req.set_count(
         static_cast<int64_t>(std::min<int64_t>(normalize_req.count(), trade_product_recommend_max_count)));
   }
@@ -1496,12 +1489,12 @@ rpc::result_code_type user_trade_manager::trade_product_search_order_ticket(
   rpc_req_body->set_trade_market_id(req.trade_market_id());
   rpc_req_body->set_order_type(req.order_type());
 
-  protobuf_copy_message(*rpc_req_body->mutable_custom_search_rule(), req.custom_search_rule());
-
-  rpc_req_body->mutable_custom_search_rule()->set_count(static_cast<int64_t>(
-      std::min<int64_t>(rpc_req_body->custom_search_rule().count(), trade_product_search_max_count)));
-
-  search_rule_log(ctx, req);
+  if (req.has_custom_search_rule()) {
+    auto* custom_search_rule = rpc_req_body->add_custom_search_rule();
+    protobuf_copy_message(*custom_search_rule, req.custom_search_rule());
+    custom_search_rule->set_count(std::min<int64_t>(custom_search_rule->count(), trade_product_search_max_count));
+    search_rule_log(ctx, req);
+  }
 
   ret = RPC_AWAIT_CODE_RESULT(atframework::trade::get_recommend_product(ctx, *rpc_req_body, *rpc_rsp_body));
 

@@ -1594,6 +1594,16 @@ int32_t global_order_manager::recommend(rpc::context& ctx, const atfw::trade::DT
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_AREA_CODE;
   }
 
+  // 空市场也要返回与每条查询对应的结果，以便调用方按序号关联。
+  const int batch_result_offset = output.batch_result_size();
+  for (const auto& batch_query : query.batch_rule()) {
+    auto* batch_result = output.add_batch_result();
+    batch_result->set_sequence(batch_query.sequence());
+    if (batch_query.has_private_data()) {
+      protobuf_copy_message(*batch_result->mutable_private_data(), batch_query.private_data());
+    }
+  }
+
   auto next_index_view_expire = ctx.logical_now();
   {
     auto expire_duration = tradesvr_order_get_service_cfg().index_view_cache_timeout();
@@ -1630,20 +1640,12 @@ int32_t global_order_manager::recommend(rpc::context& ctx, const atfw::trade::DT
   }
 
   // 推荐分推荐（Batch）
-  for (const auto& batch_query : query.batch_rule()) {
-    auto* batch_result = output.add_batch_result();
-    if (nullptr == batch_result) {
-      FCTXLOGERROR(ctx, "malloc DTradeRecommendOrderTicketBasicResult for {} failed", batch_query.ShortDebugString());
-      continue;
-    }
-    batch_result->set_sequence(batch_query.sequence());
-    if (batch_query.has_private_data()) {
-      protobuf_copy_message(*batch_result->mutable_private_data(), batch_query.private_data());
-    }
-
+  for (int batch_index = 0; batch_index < query.batch_rule_size(); ++batch_index) {
+    auto* batch_result = output.mutable_batch_result(batch_result_offset + batch_index);
     internal_algorithm_for_order_ticket_recommend_score::recommend_by_recommend_score(
         ctx, *this, query.area_code(), query.order_ticket_type(), query.trade_market_id(), *type_index_ptr,
-        *market_index_ptr, batch_query.rule(), next_index_view_expire, *batch_result->mutable_result(), metrics_data);
+        *market_index_ptr, query.batch_rule(batch_index).rule(), next_index_view_expire,
+        *batch_result->mutable_result(), metrics_data);
   }
 
   // 新上架推荐
@@ -1688,15 +1690,6 @@ int32_t global_order_manager::recommend(rpc::context& ctx, const atfw::trade::DT
     internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_selling(
         ctx, best_selling_set, query.trade_market_id(), *type_index_ptr, query.best_selling_price_increase_rule(),
         *output.mutable_best_selling_price_increase_result());
-  }
-
-  // 指定稀有度和自定义索引推荐
-  if (query.batch_rule_size() > 0) {
-    for (const auto& batch_rule : query.batch_rule()) {
-      internal_algorithm_for_order_ticket_recommend_score::recommend_by_batch_rule(
-          ctx, *this, *market_index_ptr, query.trade_market_id(), batch_rule, *output.mutable_batch_result(),
-          metrics_data);
-    }
   }
 
   auto metric_end_timepoint = std::chrono::steady_clock::now();

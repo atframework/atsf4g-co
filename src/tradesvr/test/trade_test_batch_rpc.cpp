@@ -125,16 +125,22 @@ CASE_TEST(trade_sdk, custom_index_view_key_match) {
   required_custom_index->add_type_value(900);
 
   atfw::trade_api::product_label_view_key view_key{rule};
+  atfw::trade::DTradeProductSearchRule product_rule;
+  product_rule.set_major_index_type(11);
+  product_rule.mutable_custom_index_type()->CopyFrom(rule.custom_index_type());
+  atfw::trade_api::product_label_view_key product_view_key{9, product_rule};
   atfw::trade::DTradeOrderTicketLabel label;
   label.set_major_index_type(11);
   std::unordered_map<int32_t, std::vector<int64_t>> custom_indexes{{42, {202, 303}}, {7, {900}}};
   CASE_EXPECT_TRUE(view_key.match(label, custom_indexes));
+  CASE_EXPECT_TRUE(product_view_key.match(label, custom_indexes));
 
   custom_indexes[42] = {303};
   CASE_EXPECT_FALSE(view_key.match(label, custom_indexes));
   custom_indexes[42] = {202};
   custom_indexes[7] = {901};
   CASE_EXPECT_FALSE(view_key.match(label, custom_indexes));
+  CASE_EXPECT_FALSE(product_view_key.match(label, custom_indexes));
   custom_indexes.clear();
   CASE_EXPECT_FALSE(view_key.match(label, custom_indexes));
 
@@ -338,6 +344,68 @@ CASE_TEST(trade_sdk, get_orders_across_areas) {
     CASE_EXPECT_TRUE((missing == std::set<int64_t>{12, 22, 32}));
     RPC_RETURN_CODE(0);
   });
+  CASE_EXPECT_FALSE(task.empty());
+  auto result = test.wait(task, std::chrono::seconds{6});
+  CASE_EXPECT_TRUE(result.task_exited);
+  CASE_EXPECT_EQ(0, result.result_code);
+  CASE_EXPECT_EQ(0, test.stop());
+}
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_sdk, recommend_product_routes_custom_search_without_hot_sale) {
+  atfw::testing::runtime test;
+  atfw::testing::runtime_options options;
+  options.features = {atfw::testing::feature::ss};
+  CASE_EXPECT_EQ(0, test.start(options));
+  if (!test.is_running()) {
+    return;
+  }
+  if (!add_node(test, kFirstServer, "search",
+                PROJECT_NAMESPACE_ID::config::logic_discovery_selector_cfg::kTradesvrSearchFieldNumber,
+                "tradesvr-search")) {
+    CASE_EXPECT_EQ(0, test.stop());
+    return;
+  }
+  logic_server_last_common_module()->reload();
+  auto rule = rpc::trade_search::mock::get_recommend_product(
+      [](rpc::context&, const SSTradeSearchGetRecommendProductReq& request,
+         SSTradeSearchGetRecommendProductRsp& response) -> rpc::result_code_type {
+        CASE_EXPECT_FALSE(request.query().has_hot_sale_rule());
+        CASE_EXPECT_EQ(DTradeOrderTicketMeta::kSalesOrder, request.query().order_type());
+        CASE_EXPECT_EQ(2, request.query().custom_search_rule_size());
+        for (const auto& search_rule : request.query().custom_search_rule()) {
+          auto* page = response.mutable_result()->add_custom_search_result();
+          page->set_sequence(search_rule.sequence());
+          page->add_info()->mutable_basic_info()->set_lowest_price(search_rule.count() * 10);
+        }
+        RPC_RETURN_CODE(0);
+      });
+  CASE_EXPECT_TRUE(!!rule);
+  auto task =
+      test.run_task("custom product search", std::chrono::seconds{3}, [](rpc::context& ctx) -> rpc::result_code_type {
+        DTradeRecommendProductRule query;
+        query.set_area_code(1);
+        query.set_trade_market_id(2);
+        auto* first = query.add_custom_search_rule();
+        first->set_sequence(51);
+        first->set_count(3);
+        auto* second = query.add_custom_search_rule();
+        second->set_sequence(17);
+        second->set_count(5);
+
+        DTradeRecommendProductResult response;
+        const auto result = RPC_AWAIT_CODE_RESULT(get_recommend_product(ctx, query, response));
+        CASE_EXPECT_EQ(0, result);
+        CASE_EXPECT_EQ(2, response.custom_search_result_size());
+        if (response.custom_search_result_size() == 2) {
+          CASE_EXPECT_EQ(51U, response.custom_search_result(0).sequence());
+          CASE_EXPECT_EQ(17U, response.custom_search_result(1).sequence());
+          CASE_EXPECT_EQ(1, response.custom_search_result(1).info_size());
+          if (response.custom_search_result(1).info_size() == 1) {
+            CASE_EXPECT_EQ(50, response.custom_search_result(1).info(0).basic_info().lowest_price());
+          }
+        }
+        RPC_RETURN_CODE(result);
+      });
   CASE_EXPECT_FALSE(task.empty());
   auto result = test.wait(task, std::chrono::seconds{6});
   CASE_EXPECT_TRUE(result.task_exited);

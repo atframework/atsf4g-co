@@ -104,21 +104,6 @@ class internal_algorithm_for_order_ticket_recommend_score {
       const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
       atfw::trade::DTradeRecommendOrderTicketBasicResult& output);
 
-  /**
-   * @brief 批量通用规则推荐
-   *
-   * @param ctx 上下文
-   * @param market_index_set 交易行索引数据集
-   * @param rule 推荐规则
-   * @param output 输出数据
-   * @param metrics_data 指标统计
-   */
-  static void recommend_by_batch_rule(
-      rpc::context& ctx, global_order_manager& mgr, const global_market_index_data_type& market_index_set,
-      int32_t trade_market_id, const atfw::trade::DTradeRecommendOrderTicketBatchRule& rule,
-      ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeRecommendOrderTicketBatchResult>& output,
-      const std::shared_ptr<metrics_market_data>& metrics_data);
-
   static const order_ticket_recommend_score_map_type* internal_find_index_l1(
       const order_ticket_label_one_type_recommend_score_map_type& source, int64_t l1_key);
 

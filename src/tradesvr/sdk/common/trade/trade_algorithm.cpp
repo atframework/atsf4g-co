@@ -463,6 +463,10 @@ TRADE_SDK_COMMON_API product_label_view_key::product_label_view_key(int32_t trad
   rule_->set_min_rarity(origin.min_rarity());
   rule_->set_max_rarity(origin.max_rarity());
 
+  if (origin.custom_index_type_size() > 0) {
+    protobuf_copy_message(*rule_->mutable_custom_index_type(), origin.custom_index_type());
+  }
+
   if (origin.item_tag_size() > 0) {
     protobuf_copy_message(*rule_->mutable_item_tag(), origin.item_tag());
   }
