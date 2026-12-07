@@ -30,19 +30,18 @@
 #include <memory>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "log/log_wrapper.h"
+#include "trade/common.h"
 #include "utility/protobuf_mini_dumper.h"
 
 namespace atframework {
 namespace trade_api {
 
 namespace {
-template <class T>
-inline static void copy_buffer_into(char *start, size_t offset, T value) {
-  memcpy(start + offset, &value, sizeof(value));
-}
 
 static uint64_t make_area_order_hash_key(int32_t area_code,
                                          atfw::trade::DTradeOrderTicketMeta::TypeCase order_type) noexcept {

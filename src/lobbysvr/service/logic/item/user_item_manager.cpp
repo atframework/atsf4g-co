@@ -147,6 +147,11 @@ item_operation_checked_add_request user_item_manager::check_add(
   return item_operation_checked_add_request(owner_, std::move(checked_request));
 }
 
+item_operation_checked_sub_request user_item_manager::make_check_sub_failed(user& owner, int32_t error_code,
+                                                                            int32_t failed_type_id) {
+  return item_operation_checked_sub_request(&owner, error_code, failed_type_id);
+}
+
 item_operation_checked_sub_request user_item_manager::check_sub(
     rpc::context& ctx, google::protobuf::RepeatedPtrField<PROJECT_NAMESPACE_ID::DItemBasic>&& input,
     const item_algorithm::ItemOperationSource& source) const {

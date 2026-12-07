@@ -86,8 +86,8 @@ project_service_declare_instance(
   "rank-logic-sdk"
   "dtmq-proxy-sdk"
   "compliance-sdk"
-  "ItemAlgorithmSDK"
   "BattleUtilitySDK"
+  "ItemAlgorithmSDK"
   USE_SERVICE_SDK
   "lobbysvr-sdk"
   "cachesvr-sdk"
@@ -96,8 +96,17 @@ project_service_declare_instance(
   "team-common-sdk"
   "team-sdk-room"
   "friend-sdk-management"
+  "trade-common-sdk"
+  "trade-sdk-order"
+  "trade-sdk-index"
+  "trade-sdk-search"
+  "trade-sdk-matchmaking"
   USE_SERVICE_PROTOCOL
   "lobbysvr-config"
+  "trade-protocol-order-pbdesc"
+  "trade-protocol-index-pbdesc"
+  "trade-protocol-search-pbdesc"
+  "trade-protocol-matchmaking-pbdesc"
   GENERATED_FLOW_NAMES
   "${PROJECT_NAMESPACE}.MatchsvrNotifyService.lobbysvr"
   "atframework.dtmq.DtmqProxysvrNotifyService.lobbysvr"

@@ -27,15 +27,15 @@ message user_trade_ticket_detail {
   repeated atframework.shared.DItemBasicOffset auto_receive = 7;
 }
 
-message user_trade_ticket_blob_detail {
+message user_trade_ticket_table_detail {
   // 仅用于数据恢复
   user_trade_ticket_detail ticket_detail = 1;
   repeated atframework.shared.DItemBasic origin_cost_item = 2;
   string bill_no = 3;
 }
 
-message table_user_trade_blob_data {
-  repeated user_trade_ticket_blob_detail orders = 1;
+message user_trade_data {
+  repeated user_trade_ticket_table_detail orders = 1;
   int32 data_version = 11;
 }
 
@@ -67,7 +67,7 @@ message user_trade_order_update_pending {
   bool async_job = 2;
 }
 
-message table_user_trade_confirm_blob_data {
+message user_trade_confirm_data {
   repeated user_trade_ticket_detail orders = 1;
   repeated user_trade_order_update_pending pending_order_update = 2;
   int64 last_time_clear_op_lock_count = 3;

@@ -16,7 +16,9 @@ project_game_shared_component_declare_sdk(
   "${CMAKE_CURRENT_LIST_DIR}/include/BattleUtility/BattleUtilityConfig.h"
   "${CMAKE_CURRENT_LIST_DIR}/include/Random/Random.h"
   "${CMAKE_CURRENT_LIST_DIR}/include/ItemInitialize/ItemInitialize.h"
+  "${CMAKE_CURRENT_LIST_DIR}/include/Trade/Trade.h"
   SOURCES
   "${CMAKE_CURRENT_LIST_DIR}/src/Random/Random.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/src/ItemInitialize/ItemInitialize.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/src/Trade/Trade.cpp"
 )

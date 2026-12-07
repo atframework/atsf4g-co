@@ -48,6 +48,7 @@
 #include <rpc/trade/order.h>
 #include <trade/sharding.h>
 #include <trade/trade_algorithm.h>
+#include <trade/trade_rpc.h>
 
 #include <algorithm>
 #include <chrono>
@@ -1694,8 +1695,7 @@ void order_ticket::allocate_auction_confirmation_key(rpc::context& ctx) {
       ctx, "order_ticket.allocate_auction_confirmation_key",
       [self = shared_from_this()](rpc::context& child_ctx) -> rpc::result_code_type {
         auto reset = gsl::finally([&] { self->auction_confirmation_key_allocating_ = false; });
-        const auto key = RPC_AWAIT_TYPE_RESULT(rpc::db::uuid::generate_global_unique_id(
-            child_ctx, PROJECT_NAMESPACE_ID::EN_GLOBAL_UUID_MAT_TRADE_ORDER, 0, 0));
+        const auto key = RPC_AWAIT_TYPE_RESULT(rpc::trade_common_api::alloc_ticket_id(child_ctx));
         if (key <= 0) {
           FCTXLOGWARNING(child_ctx, "{} allocate auction confirmation key failed, result {}", *self, key);
           RPC_RETURN_CODE(static_cast<int32_t>(key));
@@ -2217,7 +2217,7 @@ rpc::result_code_type order_ticket::check_confirmation(
   }
 
   if (0 == prealloc_uuid &&
-      unchecked_confirmation_ptr->confirmation_type() == atfw::trade::EN_TRADE_CONFIRMATION_TYPE_ACE_CLONE) {
+      unchecked_confirmation_ptr->confirmation_type() == atfw::trade::EN_TRADE_CONFIRMATION_TYPE_CLONE) {
     if (is_purchase_order() && unchecked_confirmation_ptr->sales_item_data().item_basic().guid() != 0) {
       prealloc_uuid = 1;
     } else if (is_auction_order() && unchecked_confirmation_ptr->sales_item_data().item_basic().guid() != 0) {
@@ -2240,9 +2240,8 @@ rpc::result_code_type order_ticket::check_confirmation(
       if (reset_confirmation_key) {
         // 第一个订单不用重置key
         if (i > 0) {
-          reset_option.confirmation_key = RPC_AWAIT_TYPE_RESULT(rpc::db::uuid::generate_global_unique_id(
-              ctx, PROJECT_NAMESPACE_ID::EN_GLOBAL_UUID_MAT_TRADE_ORDER, 0, 0));
-          if (reset_option.confirmation_key < 0) {
+          reset_option.confirmation_key = RPC_AWAIT_TYPE_RESULT(rpc::trade_common_api::alloc_ticket_id(ctx));
+          if (reset_option.confirmation_key <= 0) {
             FWLOGWARNING("rpc allocate ticket_id fail");
             RPC_RETURN_CODE(static_cast<rpc::result_code_type::value_type>(reset_option.confirmation_key));
           }
@@ -2849,13 +2848,12 @@ rpc::result_code_type order_ticket::make_writeable(rpc::context& ctx, bool for_r
         // Preallocate before the detail becomes writable and can start settlement.
         int64_t allocated_confirmation_key = 0;
         if (ticket_data.meta().has_auction_order() && ticket_data.auction_confirmation_key() == 0) {
-          allocated_confirmation_key = RPC_AWAIT_TYPE_RESULT(rpc::db::uuid::generate_global_unique_id(
-              child_ctx, PROJECT_NAMESPACE_ID::EN_GLOBAL_UUID_MAT_TRADE_ORDER, 0, 0));
+          allocated_confirmation_key = RPC_AWAIT_TYPE_RESULT(rpc::trade_common_api::alloc_ticket_id(child_ctx));
           ownership_result = global_order_manager::me()->check_order_ticket_load_ownership(self);
           if (ownership_result < 0) {
             RPC_RETURN_CODE(ownership_result);
           }
-          if (allocated_confirmation_key < 0) {
+          if (allocated_confirmation_key <= 0) {
             FCTXLOGINFO(child_ctx, "{} allocate auction confirmation key failed, DB version {}, result {}", *self,
                         db_record_version, allocated_confirmation_key);
           }

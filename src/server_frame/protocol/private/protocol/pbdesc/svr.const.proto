@@ -34,6 +34,8 @@ enum EnGlobalUUIDMajorType {
   EN_GLOBAL_UUID_MAT_MATCHING_UNIT = 7;      // 匹配 Unit ID分配器
   EN_GLOBAL_UUID_MAT_ITEM_GUID = 8;          // Item GUID分配器
   EN_GLOBAL_UUID_MAT_TRADE_ORDER = 9;        // 交易行订单
+
+  // 业务逻辑开始
 }
 
 enum EnGlobalUUIDMinorType {

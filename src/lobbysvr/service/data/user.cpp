@@ -29,6 +29,7 @@
 #include <logic/orbit/user_orbit_manager.h>
 #include <logic/rank/user_rank_manager.h>
 #include <logic/team/user_team_manager.h>
+#include <logic/trade/user_trade_manager.h>
 
 ////////////////// 业务Manager开始 ////////////////////
 
@@ -122,7 +123,8 @@ user::user(fake_constructor &ctor)
       user_item_manager_(atfw::component::memory::stl::make_strong_rc<user_item_manager>(*this)),
       user_item_container_manager_(atfw::component::memory::stl::make_strong_rc<user_item_container_manager>(*this)),
       user_mail_manager_(atfw::component::memory::stl::make_strong_rc<user_mail_manager>(*this)),
-      user_friend_api_manager_(atfw::component::memory::stl::make_strong_rc<user_friend_api_manager>(*this))
+      user_friend_api_manager_(atfw::component::memory::stl::make_strong_rc<user_friend_api_manager>(*this)),
+      user_trade_manager_(atfw::component::memory::stl::make_strong_rc<user_trade_manager>(*this))
 ////////////////// 业务Manager开始 ////////////////////
 
 ////////////////// 业务Manager结束 ////////////////////
@@ -195,6 +197,7 @@ rpc::result_code_type user::create_init(rpc::context &parent_ctx) {
   user_friend_api_manager_->create_init(ctx);
   RPC_AWAIT_IGNORE_VOID(user_item_container_manager_->create_init(ctx));
   user_mail_manager_->create_init(ctx);
+  RPC_AWAIT_IGNORE_VOID(user_trade_manager_->create_init(ctx));
   ////////////////// 业务Manager开始 ////////////////////
   // TODO(all) init all interval checkpoint
 
@@ -260,6 +263,8 @@ rpc::result_code_type user::login_init(rpc::context &parent_ctx) {
 
   user_mail_manager_->login_init(ctx);
 
+  user_trade_manager_->login_init(ctx);
+
   ////////////////// 业务Manager开始 ////////////////////
 
   set_inited();
@@ -286,6 +291,7 @@ bool user::is_dirty() const {
   USER_CHECK_RET_DIRTY(ret, user_friend_api_manager_->is_dirty());
   // USER_CHECK_RET_DIRTY(ret, user_item_container_manager_->is_dirty());
   USER_CHECK_RET_DIRTY(ret, user_mail_manager_->is_dirty());
+  USER_CHECK_RET_DIRTY(ret, user_trade_manager_->is_dirty());
 
 #undef USER_CHECK_RET_DIRTY
 
@@ -302,6 +308,7 @@ void user::clear_dirty() {
   user_friend_api_manager_->clear_dirty();
   // user_item_container_manager_->clear_dirty();
   user_mail_manager_->clear_dirty();
+  user_trade_manager_->clear_dirty();
 }
 
 void user::refresh_feature_limit(rpc::context &ctx) {
@@ -311,6 +318,7 @@ void user::refresh_feature_limit(rpc::context &ctx) {
   // all modules refresh limit
   user_async_jobs_manager_->refresh_feature_limit(ctx);
   // user_rank_manager_->refresh_feature_limit(ctx);
+  user_trade_manager_->refresh_feature_limit(ctx);
 
   time_t now = atfw::util::time::time_utility::get_now();
   if (now != cache_data_.refresh_feature_limit_second) {
@@ -323,6 +331,7 @@ void user::refresh_feature_limit(rpc::context &ctx) {
     user_matching_manager_->refresh_feature_limit_second(ctx);
     user_friend_api_manager_->refresh_feature_limit_second(ctx);
     user_mail_manager_->refresh_feature_limit_second(ctx);
+    user_trade_manager_->refresh_feature_limit_second(ctx);
 
     ////////////////// 业务Manager开始 ////////////////////
   }
@@ -402,6 +411,7 @@ void user::on_saved(rpc::context &ctx) {
   base_type::on_saved(ctx);
 
   user_cache_manager_->on_saved(ctx);
+  user_trade_manager_->on_saved(ctx);
 }
 
 void user::on_update_session(rpc::context &ctx, const std::shared_ptr<session> &from,
@@ -463,6 +473,10 @@ void user::init_from_table_data(rpc::context &parent_ctx, const PROJECT_NAMESPAC
 
   if (tb_user.has_mail_data()) {
     user_mail_manager_->init_from_table_data(ctx, tb_user);
+  }
+
+  if (tb_user.has_trade_blob_data() || tb_user.has_trade_confirm_blob_data()) {
+    user_trade_manager_->init_from_table_data(ctx, tb_user);
   }
 
   ////////////////// 业务Manager开始 ////////////////////
@@ -534,6 +548,12 @@ int user::dump(rpc::context &parent_ctx, PROJECT_NAMESPACE_ID::table_user &table
   if (ret < 0) {
     FWLOGERROR("{} dump user_item_container_manager_ failed, res: {}({})", *this, ret,
                protobuf_mini_dumper_get_error_msg(ret));
+    return trace.finish({ret, {}});
+  }
+
+  ret = user_trade_manager_->dump(ctx, table);
+  if (ret < 0) {
+    FWLOGERROR("{} dump user_trade_manager_ failed, res: {}({})", *this, ret, protobuf_mini_dumper_get_error_msg(ret));
     return trace.finish({ret, {}});
   }
 

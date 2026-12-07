@@ -60,6 +60,9 @@ class user_item_manager : public atfw::util::design_pattern::noncopyable {
   item_operation_checked_sub_request check_sub(
       rpc::context&, const google::protobuf::RepeatedPtrField<PROJECT_NAMESPACE_ID::DItemOffset>&,
       const item_algorithm::ItemOperationSource& source, int32_t multiple = 1) const;
+  // 构造带预设失败码的扣减请求：调用方前置校验不通过时，直接把错误透出给上层
+  static item_operation_checked_sub_request make_check_sub_failed(user& owner, int32_t error_code,
+                                                                 int32_t failed_type_id = 0);
   item_operation_result check_has(rpc::context&,
                                   google::protobuf::RepeatedPtrField<PROJECT_NAMESPACE_ID::DItemBasic>&&);
   int32_t on_item_not_enough(rpc::context&, int32_t type_id);

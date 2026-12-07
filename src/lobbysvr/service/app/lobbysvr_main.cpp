@@ -56,6 +56,7 @@
 #include "logic/mail/global_mail_manager.h"
 #include "logic/mail/task_action_mail_update_global_mails.h"
 #include "logic/orbit/user_orbit_manager.h"
+#include "logic/trade/global_trade_cache_manager.h"
 #include "rpc/rpc_context.h"
 
 namespace {
@@ -135,6 +136,7 @@ class main_service_module : public atfw::atapp::module_impl {
     INIT_CALL_FN(handle::matching::register_handles_for_matchsvrnotifyservice);
     INIT_CALL_FN(handle::friend_api::register_handles_for_friendmanagementnotifyservice);
     INIT_CALL(session_manager);
+    INIT_CALL(global_trade_cache_manager);
 
     // reload will be triggered before init, so reload again here
 
@@ -165,6 +167,7 @@ class main_service_module : public atfw::atapp::module_impl {
     ret += rpc::dtmq::client_subscriber::global_tick(ctx);
     ret += user_chat_manager::global_tick(ctx);
     ret += global_mail_manager::me()->tick(ctx);
+    global_trade_cache_manager::me()->tick();
 
     return ret;
   }

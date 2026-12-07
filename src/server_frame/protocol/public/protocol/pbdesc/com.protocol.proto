@@ -20,6 +20,7 @@ import "protocol/pbdesc/com.protocol.match.proto";
 import "protocol/pbdesc/com.protocol.mail.proto";
 import "protocol/pbdesc/com.protocol.friend_api.proto";
 import "protocol/pbdesc/com.protocol.item.proto";
+import "protocol/pbdesc/com.protocol.trade.proto";
 
 option go_package = "github.com/atframework/atsf4g-co/component/public/protocol/pbdesc";
 
@@ -455,6 +456,142 @@ service LobbysvrClientService {
     option (atframework.rpc_options) = {
       module_name: "item"
       api_name: "移动物品"
+    };
+  };
+
+  // ================= 交易行RPC =================
+  rpc trade_product_price_basic_info(atframework.trade.CSTradeProductPriceBasicInfoReq) returns (atframework.trade.SCTradeProductPriceBasicInfoRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "交易行 全商品基准价格信息"
+      frequency_limit: { frequency_limit_ms: 2000 frequency_limit_count: 10 }
+    };
+  };
+
+  rpc trade_product_price_info(atframework.trade.CSTradeProductPriceInfoReq) returns (atframework.trade.SCTradeProductPriceInfoRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "同质化 物品基准价格及历史曲线"
+      frequency_limit: { frequency_limit_ms: 2000 frequency_limit_count: 10 }
+    };
+  };
+
+  rpc trade_product_percentage_info(atframework.trade.CSTradeProductPermilleInfoReq) returns (atframework.trade.SCTradeProductPermilleInfoRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "同质化 商品价格百分比信息"
+    };
+  };
+
+  rpc trade_purchase_order_publish(atframework.trade.CSTradePurchaseOrderPublishReq) returns (atframework.trade.SCTradePurchaseOrderPublishRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "同质化 买物品发布"
+      frequency_limit: { frequency_limit_ms: 5000 frequency_limit_count: 5 }
+    };
+  };
+
+  rpc trade_sales_order_publish(atframework.trade.CSTradeSalesOrderPublishReq) returns (atframework.trade.SCTradeSalesOrderPublishRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "同质化 卖物品发布"
+      frequency_limit: { frequency_limit_ms: 5000 frequency_limit_count: 50 }
+    };
+  };
+
+  rpc trade_bid_order_publish(atframework.trade.CSTradeBidOrderPublishReq) returns (atframework.trade.SCTradeBidOrderPublishRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "拍卖 买物品发布"
+      frequency_limit: { frequency_limit_ms: 3000 frequency_limit_count: 3 }
+      disable: true
+    };
+  };
+
+  rpc trade_auction_order_publish(atframework.trade.CSTradeAuctionOrderPublishReq) returns (atframework.trade.SCTradeAuctionOrderPublishRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "拍卖 卖物品发布"
+      frequency_limit: { frequency_limit_ms: 3000 frequency_limit_count: 3 }
+      disable: true
+    };
+  };
+
+  rpc trade_auction_fetch_order_info(atframework.trade.CSTradeAuctionFetchOrderInfoReq) returns (atframework.trade.SCTradeAuctionFetchOrderInfoRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "拍卖 拉取订单详情"
+      frequency_limit: { frequency_limit_ms: 1000 frequency_limit_count: 10 }
+      disable: true
+    };
+  };
+
+  rpc trade_auction_index(atframework.trade.CSTradeAuctionIndexReq) returns (atframework.trade.SCTradeAuctionIndexRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "拍卖 索引订单"
+      frequency_limit: { frequency_limit_ms: 20000 frequency_limit_count: 60 }
+      disable: true
+    };
+  };
+
+  rpc trade_order_cancel(atframework.trade.CSTradeOrderCancelReq) returns (atframework.trade.SCTradeOrderCancelRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "撤销订单"
+      mark_fast_save: true
+    };
+  };
+
+  rpc trade_order_history(atframework.trade.CSTradeOrderHistoryReq) returns (atframework.trade.SCTradeOrderHistoryRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "买卖单历史"
+      frequency_limit: { frequency_limit_ms: 1000 frequency_limit_count: 5 }
+    };
+  };
+
+  rpc trade_order_delete(atframework.trade.CSTradeOrderDeleteReq) returns (atframework.trade.SCTradeOrderDeleteRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "已关闭订单删除"
+    };
+  };
+
+  rpc trade_receive_confirmation_product(atframework.trade.CSTradeReceiveConfirmationProductReq)
+      returns (atframework.trade.SCTradeReceiveConfirmationProductRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "领取成交单物品"
+      mark_fast_save: true
+    };
+  };
+
+  rpc trade_auction_recommend_order_ticket(atframework.trade.CSTradeAuctionRecommendOrderTicketReq)
+      returns (atframework.trade.SCTradeAuctionRecommendOrderTicketRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "拍卖 推荐"
+      frequency_limit: { frequency_limit_ms: 10000 frequency_limit_count: 20 }
+      disable: true
+    };
+  };
+
+  rpc trade_product_recommend_order_ticket(atframework.trade.CSTradeProductRecommendOrderTicketReq)
+      returns (atframework.trade.SCTradeProductRecommendOrderTicketRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "同质化 推荐"
+      frequency_limit: { frequency_limit_ms: 10000 frequency_limit_count: 20 }
+    };
+  };
+
+  rpc trade_product_search_order_ticket(atframework.trade.CSTradeProductSearchOrderTicketReq)
+      returns (atframework.trade.SCTradeProductSearchOrderTicketRsp) {
+    option (atframework.rpc_options) = {
+      module_name: "trade"
+      api_name: "同质化 搜索"
+      frequency_limit: { frequency_limit_ms: 10000 frequency_limit_count: 20 }
     };
   };
 }

@@ -1,10 +1,14 @@
 // Copyright 2026 atframework
 
+#include <atframe/atapp.h>
 #include <atframework/testing/mock_db.h>
 #include <atframework/testing/runtime.h>
 #include <common/file_system.h>
 
 #include <chrono>
+#include <cstdlib>
+#include <memory>
+#include <new>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,8 +16,85 @@
 #include "frame/test_macros.h"
 #include "rpc/db/local_db_interface.atfw.gen.h"
 #include "rpc/rpc_context.h"
+#include "rpc/telemetry/exporter/prometheus_file_exporter.h"
+
+#if defined(ATFRAMEWORK_UTILS_ENABLE_EXCEPTION) && ATFRAMEWORK_UTILS_ENABLE_EXCEPTION
+#  include <opentelemetry/sdk/metrics/export/metric_producer.h>
+#  include <opentelemetry/sdk/resource/resource.h>
+#endif
 
 namespace {
+#if defined(ATFRAMEWORK_UTILS_ENABLE_EXCEPTION) && ATFRAMEWORK_UTILS_ENABLE_EXCEPTION
+constexpr char kTelemetrySinkName[] = "telemetry-test";
+constexpr char kFileExportLog[] = "[Prometheus File] Generate file path";
+
+class scoped_log_environment {
+ public:
+  ~scoped_log_environment() {
+    for (const auto &entry : entries_) {
+      set_value(entry.first, entry.second.empty() ? nullptr : entry.second.c_str());
+    }
+  }
+
+  bool set(const char *name, const char *value) {
+    entries_.emplace_back(name, atfw::util::file_system::getenv(name));
+    return set_value(name, value) == 0;
+  }
+
+ private:
+  static int set_value(const char *name, const char *value) {
+#  if defined(_WIN32)
+    return _putenv_s(name, value ? value : "");
+#  else
+    return value ? setenv(name, value, 1) : unsetenv(name);
+#  endif
+  }
+
+  std::vector<std::pair<const char *, std::string>> entries_;
+};
+
+struct telemetry_log_observations {
+  int32_t allocation_failures = 0;
+  std::string received_message;
+};
+
+static int install_telemetry_test_sink(atfw::testing::runtime &test,
+                                       const std::shared_ptr<telemetry_log_observations> &observations) {
+  const bool registered =
+      test.get_app()->add_log_sink_maker(kTelemetrySinkName,
+                                         [observations](auto &, int32_t, const auto &, const auto &,
+                                                        const auto &) -> atfw::util::log::log_wrapper::log_handler_t {
+                                           return [observations](const atfw::util::log::log_wrapper::caller_info_t &,
+                                                                 atfw::util::nostd::string_view content) {
+                                             if (content.find(kFileExportLog) == atfw::util::nostd::string_view::npos) {
+                                               return;
+                                             }
+                                             if (observations->allocation_failures == 0) {
+                                               ++observations->allocation_failures;
+                                               throw std::bad_alloc{};
+                                             }
+                                             observations->received_message.assign(content.data(), content.size());
+                                           };
+                                         });
+  return registered ? 0 : -1;
+}
+
+static void expect_telemetry_logging_survives_bad_alloc(const telemetry_log_observations &observations) {
+  // The exporter logs through the same OpenTelemetry singleton as server_frame.dll.
+  // An empty path makes it report a file error without opening a file or using the network.
+  rpc::telemetry::exporter::metrics::PrometheusFileExporterOptions options;
+  options.file_pattern.clear();
+  options.flush_interval = std::chrono::microseconds{0};
+  rpc::telemetry::exporter::metrics::PrometheusFileExporter exporter{options};
+  opentelemetry::sdk::metrics::ResourceMetrics metrics{};
+  metrics.resource_ = &opentelemetry::sdk::resource::Resource::GetEmpty();
+  const auto result = exporter.Export(metrics);
+  CASE_EXPECT_TRUE(result == opentelemetry::sdk::common::ExportResult::kSuccess);
+  CASE_EXPECT_EQ(1, observations.allocation_failures);
+  CASE_EXPECT_TRUE(observations.received_message.find(kFileExportLog) != std::string::npos);
+}
+#endif
+
 int32_t run_tracer_task(atfw::testing::runtime &test, gsl::string_view name) {
   auto task = test.run_task(name, std::chrono::seconds{2}, [name](rpc::context &ctx) -> rpc::result_code_type {
     // A tracer can always be started in a fixture: with no exporter configured it is a noop span, with
@@ -79,13 +160,33 @@ CASE_TEST(server_frame_unit_test, telemetry_file_only_export) {
   atfw::testing::runtime_options options;
   options.features = {atfw::testing::feature::db};
   options.telemetry_otlp_file_pattern = "telemetry-export-test";
-  if (0 != test.start(options) || !test.is_running()) {
+#if defined(ATFRAMEWORK_UTILS_ENABLE_EXCEPTION) && ATFRAMEWORK_UTILS_ENABLE_EXCEPTION
+  scoped_log_environment environment;
+  const bool configured =
+      environment.set("ATAPP_LOGIC_TELEMETRY_OPENTELEMETRY_LOG_LEVEL", "debug") &&
+      environment.set("ATAPP_LOGIC_TELEMETRY_OPENTELEMETRY_LOG_CATEGORY_0_NAME", "internal") &&
+      environment.set("ATAPP_LOGIC_TELEMETRY_OPENTELEMETRY_LOG_INTERNAL_0_TYPE", kTelemetrySinkName);
+  CASE_EXPECT_TRUE(configured);
+  if (!configured) {
+    return;
+  }
+  auto observations = std::make_shared<telemetry_log_observations>();
+  options.setup_callback = [observations](atfw::testing::runtime &runtime) {
+    return install_telemetry_test_sink(runtime, observations);
+  };
+#endif
+  const int start_result = test.start(options);
+  CASE_EXPECT_EQ(0, start_result);
+  if (start_result != 0 || !test.is_running()) {
     CASE_MSG_INFO() << "runtime start failed: " << test.get_diagnostic() << '\n';
     return;
   }
   test.db().register_message_type<PROJECT_NAMESPACE_ID::table_login_auth>();
   test.db().register_message_type<PROJECT_NAMESPACE_ID::table_user_async_jobs>();
 
+#if defined(ATFRAMEWORK_UTILS_ENABLE_EXCEPTION) && ATFRAMEWORK_UTILS_ENABLE_EXCEPTION
+  expect_telemetry_logging_survives_bad_alloc(*observations);
+#endif
   CASE_EXPECT_EQ(0, static_cast<int>(run_tracer_task(test, "rpc-unit-test/file-only")));
   CASE_EXPECT_EQ(0, static_cast<int>(run_generated_db_tracer_task(test)));
   CASE_EXPECT_EQ(0, test.stop());

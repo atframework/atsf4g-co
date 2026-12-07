@@ -239,10 +239,10 @@ message ExcelTradeAuctionRecommend {
 message ExcelTradeHomogeneousRecommendRule {
   option (org.xresloader.msg_separator) = ",";
   // 索引一级大类
-  int32 major_index_type = 1;
+  int32 major_index_type = 1; // see EnItemMajorType
 
   // 索引二级大类
-  int32 minor_index_type = 2;
+  int32 minor_index_type = 2; // see EnItemMinorType
 
   int32 count = 3;
   int32 weight = 4;

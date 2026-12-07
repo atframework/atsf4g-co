@@ -62,7 +62,14 @@ message DItemBasic {
   DItemPosition position = 4;
 }
 
-message DItemData {}
+enum EnItemLockType {
+  EN_ITEM_LOCK_TYPE_NORMAL = 0 [(org.xresloader.enum_alias) = "普通"];
+}
+
+message DItemData {
+  // 基础数据
+  EnItemLockType lock_type = 1;  // 锁定类型
+}
 
 // 道具数据实例
 message DItemInstance {
@@ -124,8 +131,27 @@ enum EnItemRarity {
 
 enum EnItemFlowReasonMajorType {
   EN_ITEM_FLOW_REASON_MAJOR_INVALID = 0;
+  EN_ITEM_FLOW_REASON_MAJOR_TRADE = 1 [(org.xresloader.enum_alias) = "交易行"];  // 交易行
 }
 
 enum EnItemFlowReasonMinorType {
   EN_ITEM_FLOW_REASON_MINOR_INVALID = 0;
+  // ---- 交易行 ----
+  EN_ITEM_FLOW_REASON_MINOR_TRADE_PURCHASE_COST = 101 [(org.xresloader.enum_alias) = "交易行购买支出"];
+  EN_ITEM_FLOW_REASON_MINOR_TRADE_SALES_COST = 102 [(org.xresloader.enum_alias) = "交易行上架支出"];
+  EN_ITEM_FLOW_REASON_MINOR_TRADE_RECEIVED = 103 [(org.xresloader.enum_alias) = "交易行成交收货"];
+  EN_ITEM_FLOW_REASON_MINOR_TRADE_AUTO_REFUND = 104 [(org.xresloader.enum_alias) = "交易行自动退款"];
+  EN_ITEM_FLOW_REASON_MINOR_TRADE_AUCTION_COST = 105 [(org.xresloader.enum_alias) = "交易行拍卖支出"];
+  EN_ITEM_FLOW_REASON_MINOR_TRADE_BID_COST = 106 [(org.xresloader.enum_alias) = "交易行竞拍支出"];
+  EN_ITEM_FLOW_REASON_MINOR_TRADE_AUCTION_TAX = 107 [(org.xresloader.enum_alias) = "交易行成交税"];
+  EN_ITEM_FLOW_REASON_MINOR_TRADE_LOGIN_FIX_COST = 108 [(org.xresloader.enum_alias) = "交易行登录修正"];
+}
+
+enum EnItemMajorType {
+  EN_ITEM_MAJOR_TYPE_NONE = 0;
+  EN_ITEM_MAJOR_TYPE_EQUIPMENT = 1 [(org.xresloader.enum_alias) = "Equipment"];
+}
+
+enum EnItemMinorType {
+  EN_ITEM_MINOR_TYPE_NONE = 0;
 }

@@ -93,6 +93,7 @@ message DOrbitUserFinishResultCommon {
 // 完整数据
 message DOrbitUserFinishResultFull {
   DOrbitUserFinishResultBasic common_data = 1;
+  DOrbitUserFinishResultDetail detail_data = 2;
   DOrbitUserFinishResultSelfDetail self_data = 3;
 }
 

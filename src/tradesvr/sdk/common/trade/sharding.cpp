@@ -31,6 +31,7 @@
 #include <cstring>
 #include <utility>
 
+#include "trade/common.h"
 #include "trade/trade_algorithm.h"
 
 namespace atframework {
@@ -38,11 +39,6 @@ namespace trade_api {
 
 namespace {
 constexpr size_t kShardingSize = static_cast<size_t>(atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE);
-
-template <class T>
-inline static void copy_buffer_into(char* start, size_t offset, T value) {
-  memcpy(start + offset, &value, sizeof(value));
-}
 
 inline static uint64_t make_area_hash_key(int32_t area_code, int32_t local_id) noexcept {
   // 保留负数 ID 在原有哈希输入中的符号扩展。

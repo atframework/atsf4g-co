@@ -19,7 +19,7 @@ enum EnTradeConfirmationType {
   EN_TRADE_CONFIRMATION_TYPE_USER_ELIMINATION = 2;  // 用户撤单
   EN_TRADE_CONFIRMATION_TYPE_SYSTEM_CONFIRM = 3;    // 系统成交
   EN_TRADE_CONFIRMATION_TYPE_FAILED_RETURN = 4;     // 未成交返回
-  EN_TRADE_CONFIRMATION_TYPE_ACE_CLONE = 5;         // 风控-买家克隆商品，卖家交易失败
+  EN_TRADE_CONFIRMATION_TYPE_CLONE = 5;             // 风控-买家克隆商品，卖家交易失败
 }
 
 enum EnTradeOrderTicketState {
@@ -86,10 +86,10 @@ message DTradeOrderItem {
 
 message DTradeOrderTicketLabel {
   // 索引一级大类
-  int32 major_index_type = 1;
+  int32 major_index_type = 1;  // see EnItemMajorType
 
   // 索引二级大类
-  int32 minor_index_type = 2;
+  int32 minor_index_type = 2;  // see EnItemMinorType
 
   // 稀有度
   int32 rarity = 3;
@@ -351,9 +351,9 @@ message DTradeOrderTicketSearchBound {
 message DTradeOrderTicketSearchRule {
   int32 trade_market_id = 1;
   // 索引一级大类
-  int32 major_index_type = 2;
+  int32 major_index_type = 2;  // see EnItemMajorType
   // 索引二级大类
-  int32 minor_index_type = 3;
+  int32 minor_index_type = 3;  // see EnItemMinorType
 
   int32 min_rarity = 4;
   int32 max_rarity = 5;
@@ -473,9 +473,9 @@ message DTradeIndexSearchBound {
 
 message DTradeProductSearchRule {
   // 索引一级大类
-  int32 major_index_type = 1;
+  int32 major_index_type = 1;  // see EnItemMajorType
   // 索引二级大类
-  int32 minor_index_type = 2;
+  int32 minor_index_type = 2;  // see EnItemMinorType
 
   // 稀有度
   int32 min_rarity = 4;

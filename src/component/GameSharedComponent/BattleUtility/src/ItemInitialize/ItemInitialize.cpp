@@ -1,3 +1,5 @@
+// Copyright 2026 atframework
+
 #include "ItemInitialize/ItemInitialize.h"
 
 #include <config/compiler_features.h>
@@ -14,16 +16,32 @@ PROJECT_NAMESPACE_BEGIN
 namespace battle_utility::item_initialize {
 
 BATTLE_UTILITY_API bool ItemInitialize(PROJECT_NAMESPACE_ID::DItemInstance &Item, const ItemInitializeArgs &args) {
-  return ItemInitialize(excel::config_manager::me()->get_current_config_group(), random::GetRandomGenerator(), Item,
-                        args);
+  return ItemInitializeInner(excel::config_manager::me()->get_current_config_group(), random::GetRandomGenerator(),
+                             Item, args, false, false);
 }
 
-BATTLE_UTILITY_API bool ItemInitialize(const ::excel::excel_config_type_traits::shared_ptr<::excel::config_group_t> &,
-                                       ::PROJECT_NAMESPACE_ID::battle_utility::random::RandomGenerator &,
-                                       PROJECT_NAMESPACE_ID::DItemInstance &Item, const ItemInitializeArgs &args) {
+BATTLE_UTILITY_API bool ItemInitialize(
+    const ::excel::excel_config_type_traits::shared_ptr<::excel::config_group_t> &config_group,
+    ::PROJECT_NAMESPACE_ID::battle_utility::random::RandomGenerator &random, PROJECT_NAMESPACE_ID::DItemInstance &Item,
+    const ItemInitializeArgs &args) {
+  return ItemInitializeInner(config_group, random, Item, args, false, false);
+}
+
+BATTLE_UTILITY_API bool ItemInitializeInner(PROJECT_NAMESPACE_ID::DItemInstance &Item, const ItemInitializeArgs &args,
+                                            bool skip_guid, bool skip_affix) {
+  return ItemInitializeInner(excel::config_manager::me()->get_current_config_group(), random::GetRandomGenerator(),
+                             Item, args, skip_guid, skip_affix);
+}
+
+BATTLE_UTILITY_API bool ItemInitializeInner(
+    const ::excel::excel_config_type_traits::shared_ptr<::excel::config_group_t> &,
+    ::PROJECT_NAMESPACE_ID::battle_utility::random::RandomGenerator &, PROJECT_NAMESPACE_ID::DItemInstance &Item,
+    const ItemInitializeArgs &args, bool skip_guid, bool skip_affix) {
   bool ret = true;
-  if (ItemAlgorithmTypeOption::IsNeedGuid(Item.item_basic().type_id())) {
-    // 业务功能 GUID分配在外层
+  if (!skip_guid && ItemAlgorithmTypeOption::IsNeedGuid(Item.item_basic().type_id())) {
+    Item.mutable_item_data()->set_lock_type(args.lock_type);
+    if (!skip_affix) {
+    }
   }
   Item.mutable_item_basic()->mutable_position()->set_container_guid(args.container_guid);
   return ret;

@@ -17,7 +17,10 @@ project_service_declare_sdk(
   "trade/trade_algorithm.h"
   "trade/sharding.h"
   "trade/trade_index_ulility.h"
+  "trade/trade_rpc.h"
+  "trade/common.h"
   SOURCES
   "trade/trade_algorithm.cpp"
   "trade/sharding.cpp"
-  "trade/trade_index_ulility.cpp")
+  "trade/trade_index_ulility.cpp"
+  "trade/trade_rpc.cpp")

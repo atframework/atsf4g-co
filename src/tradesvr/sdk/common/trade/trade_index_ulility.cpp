@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <limits>
 
+#include "trade/common.h"
+
 #ifdef max
 #  undef max
 #endif
@@ -18,13 +20,6 @@
 #endif
 
 namespace atframework {
-
-namespace {
-template <class T>
-inline static void copy_buffer_into(char* start, size_t offset, T value) {
-  memcpy(start + offset, &value, sizeof(value));
-}
-}  // namespace
 namespace trade_api {
 
 TRADE_SDK_COMMON_API int64_t get_order_ticket_current_price(const atfw::trade::DTradeOrderTicketMeta& meta) {

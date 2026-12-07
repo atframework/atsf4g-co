@@ -57,6 +57,47 @@ message lobbysvr_orbit_cfg {
   bool allow_faction_chat_channel = 2;
 }
 
+// 交易行（lobbysvr 侧）运行时配置 待定
+message lobbysvr_trade_cfg {
+  // ---- 缓存过期 ----
+  google.protobuf.Duration trade_index_expired_interval = 1
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "2s" min_value: "1s" }];  // 交易行索引缓存过期时长
+  google.protobuf.Duration trade_gear_standard_price_expired_interval = 2
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "30s" min_value: "1s" }];  // 装备标准价缓存时长
+
+  // ---- 数量上限 ----
+  int32 trade_auction_recommend_max_count = 3
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "16" min_value: "16" }];  // 拍卖推荐订单最大数量
+  int32 trade_product_recommend_max_count = 4
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "16" min_value: "16" }];  // 商品推荐最大数量
+  int32 trade_product_search_max_count = 5
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "16" min_value: "16" }];  // 搜索商品最大数量
+
+  // ---- 快速撮合分片 ----
+  int32 trade_product_quick_purchase_sharding_sales_count = 6
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "3000" min_value: "1600" }];  // 触发分片的卖单数量
+  int32 trade_product_quick_purchase_sharding_node_count = 7
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "8" min_value: "1" }];  // 分片默认并行数量
+  int32 trade_product_quick_purchase_max_sharding_node_count = 8
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "8" min_value: "1" }];  // 分片最大并行数量
+
+  // ---- 批量购买 ----
+  int32 trade_user_batch_purchase_max_count = 9
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "10" min_value: "1" }];  // 单次批量购买上限
+  int32 trade_user_batch_purchase_await_timeout_second = 10
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "1" min_value: "1" }];  // 批量购买等待超时(秒)
+  int32 trade_user_batch_purchase_total_max_count = 11
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "20" min_value: "1" }];  // 在途批量购买总量上限
+
+  // ---- 用户操作过频锁 ----
+  int32 order_ticket_user_op_lock_cnt = 12
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "100" min_value: "-1" }];  // 过频锁阈值，-1 表示不锁
+  google.protobuf.Duration order_ticket_user_op_lock_clear_timeout = 13
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "1h" min_value: "1m" }];  // 过频计数清除周期
+  google.protobuf.Duration order_ticket_user_op_lock_timeout = 14
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "30m" min_value: "1s" }];  // 过频锁定时长
+}
+
 message lobbysvr_cfg {
   google.protobuf.Duration rank_auto_update_interval = 101
       [(atframework.atapp.protocol.CONFIGURE) = { default_value: "3600s" min_value: "30s" }];  // 排行榜强制刷新间隔
@@ -65,4 +106,5 @@ message lobbysvr_cfg {
   lobbysvr_matching_cfg matching = 203;
   lobbysvr_friend_api_cfg friend_api = 204;
   lobbysvr_orbit_cfg orbit = 205;
+  lobbysvr_trade_cfg trade = 206;
 }
