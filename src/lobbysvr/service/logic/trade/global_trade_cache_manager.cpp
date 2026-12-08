@@ -199,6 +199,7 @@ rpc::result_code_type global_trade_cache_manager::fetch_permille_info(
   auto it = trade_price_permille_.find(product);
   if (it != trade_price_permille_.end() && !is_expired(it->second)) {
     protobuf_copy_message(info, it->second->permille_info);
+    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_SUCCESS);
   }
 
   int32_t ret = RPC_AWAIT_CODE_RESULT(get_price_permille(ctx, product));
@@ -374,7 +375,7 @@ rpc::result_code_type global_trade_cache_manager::get_index(rpc::context& ctx, i
                                                             atframework::trade::DTradeMarketProductIndexInfo& info) {
   int32_t ret = PROJECT_NAMESPACE_ID::EN_SUCCESS;
 
-  auto old_task = trade_get_index_task_[product];
+  auto old_task = trade_get_index_task_[order_type][product];
   if (old_task && !task_type_trait::is_exiting(old_task)) {
     ret = RPC_AWAIT_CODE_RESULT(rpc::wait_task(ctx, old_task));
     if (ret >= 0) {
@@ -386,9 +387,10 @@ rpc::result_code_type global_trade_cache_manager::get_index(rpc::context& ctx, i
         ctx, "global_trade_cache_manager.get_index",
         [product, order_type](rpc::context& child_ctx) -> rpc::result_code_type {
           auto reset_task = gsl::finally([&]() {
-            if (task_type_trait::get_task_id(global_trade_cache_manager::me()->trade_get_index_task_[product]) ==
+            if (task_type_trait::get_task_id(
+                    global_trade_cache_manager::me()->trade_get_index_task_[order_type][product]) ==
                 child_ctx.get_task_context().task_id) {
-              task_type_trait::reset_task(global_trade_cache_manager::me()->trade_get_index_task_[product]);
+              task_type_trait::reset_task(global_trade_cache_manager::me()->trade_get_index_task_[order_type][product]);
             }
           });
 
@@ -423,7 +425,7 @@ rpc::result_code_type global_trade_cache_manager::get_index(rpc::context& ctx, i
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_UNKNOWN);
     }
     if (invoke_result.is_success() && !task_type_trait::is_exiting(*invoke_result.get_success())) {
-      trade_get_index_task_[product] = *invoke_result.get_success();
+      trade_get_index_task_[order_type][product] = *invoke_result.get_success();
       ret = RPC_AWAIT_CODE_RESULT(rpc::wait_task(ctx, *invoke_result.get_success()));
       if (ret >= 0) {
         ret = task_type_trait::get_result(*invoke_result.get_success());
@@ -443,7 +445,7 @@ EXPLICIT_NODISCARD_ATTR rpc::result_code_type global_trade_cache_manager::batch_
   ret = RPC_AWAIT_CODE_RESULT(atframework::trade::batch_get_product_basic(ctx, order_type, products, *rpc_rsp));
   if (ret == PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INDEX_SERVICE_SLOT_NOT_READY) {
     FWLOGINFO("trade index slot is not ready");
-    // RPC_RETURN_CODE(ret);
+    RPC_RETURN_CODE(ret);
   } else if (ret != PROJECT_NAMESPACE_ID::EN_SUCCESS) {
     FWLOGERROR("[global_trade_cache_manager] rpc batch_get_basic_index failed, product_size {}, errcode {}({})",
                products.size(), ret, protobuf_mini_dumper_get_error_msg(ret));
@@ -452,7 +454,7 @@ EXPLICIT_NODISCARD_ATTR rpc::result_code_type global_trade_cache_manager::batch_
 
   if (rpc_rsp->result_code() == PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INDEX_SERVICE_SLOT_NOT_READY) {
     FWLOGINFO("trade index slot is not ready");
-    // RPC_RETURN_CODE(rpc_rsp->result_code());
+    RPC_RETURN_CODE(rpc_rsp->result_code());
   } else if (rpc_rsp->result_code() != PROJECT_NAMESPACE_ID::EN_SUCCESS) {
     FWLOGERROR("[global_trade_cache_manager] rpc batch_get_basic_index return errcode {}({})", rpc_rsp->result_code(),
                protobuf_mini_dumper_get_error_msg(rpc_rsp->result_code()));
@@ -494,14 +496,14 @@ EXPLICIT_DEPRECATED_ATTR rpc::result_code_type global_trade_cache_manager::get_p
 
   if (rsp->result_code() == PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INDEX_SERVICE_SLOT_NOT_READY) {
     FWLOGINFO("trade index slot is not ready");
-  } else if (ret != PROJECT_NAMESPACE_ID::EN_SUCCESS) {
+  } else if (rsp->result_code() != PROJECT_NAMESPACE_ID::EN_SUCCESS) {
     FWLOGERROR("rpc get_price_permille failed by product_key {}:{}:{}, result_code {}({})", product.area_code(),
                product.trade_market_id(), product.trade_product_id(), rsp->result_code(),
                protobuf_mini_dumper_get_error_msg(rsp->result_code()));
     RPC_RETURN_CODE(rsp->result_code());
   }
 
-  auto& permille_index = trade_price_permille_[rsp->info().trade_product_key()];
+  auto& permille_index = trade_price_permille_[product];
   protobuf_move_message(permille_index.permille_info, std::move(*rsp->mutable_info()));
   permille_index.permille_info_timestamp = util::time::time_utility::get_now();
 

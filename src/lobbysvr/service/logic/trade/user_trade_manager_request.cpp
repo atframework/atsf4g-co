@@ -937,6 +937,10 @@ rpc::result_code_type user_trade_manager::trade_auction_order_publish(
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_PRODUCT_NOT_FOUND_IN_TABLE);
   }
 
+  if (req.item_basic().empty()) {
+    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM);
+  }
+
   if (req.item_basic().at(0).type_id() != commodity_row->item_id()) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SALE_ITEM_INVAILD);
   }

@@ -21,9 +21,10 @@
 
 #include <dispatcher/task_type_traits.h>
 
+#include <map>
 #include <queue>
 #include <unordered_map>
-#include <map>
+
 
 #include "trade/trade_algorithm.h"
 
@@ -99,8 +100,7 @@ class global_trade_cache_manager : public util::design_pattern::singleton<global
                                                           const atframework::trade::DTradeMarketProductKey& product,
                                                           atframework::trade::DTradeMarketProductIndexInfo& info);
   EXPLICIT_NODISCARD_ATTR rpc::result_code_type batch_get_basic_index(
-      rpc::context& ctx, int32_t order_type,
-      gsl::span<const atframework::trade::DTradeMarketProductKey>& products);
+      rpc::context& ctx, int32_t order_type, gsl::span<const atframework::trade::DTradeMarketProductKey>& products);
   EXPLICIT_NODISCARD_ATTR rpc::result_code_type get_price_permille(
       rpc::context& ctx, const atframework::trade::DTradeMarketProductKey& product);
 
@@ -111,24 +111,24 @@ class global_trade_cache_manager : public util::design_pattern::singleton<global
   bool is_product_valid(const atframework::trade::DTradeMarketProductKey& product);
 
  private:
-  std::unordered_map<int32_t, atfw::memory::util::lru_map_st<atframework::trade::DTradeMarketProductKey,
-                                                             trade_market_product_basic_index_t,
-                                                             atframework::trade_api::product_key_hash_type,
-                                                             atframework::trade_api::product_key_equal_type>>
+  std::unordered_map<int32_t,
+                     atfw::memory::util::lru_map_st<
+                         atframework::trade::DTradeMarketProductKey, trade_market_product_basic_index_t,
+                         atframework::trade_api::product_key_hash_type, atframework::trade_api::product_key_equal_type>>
       trade_basic_index_;
-  std::unordered_map<int32_t, atfw::memory::util::lru_map_st<atframework::trade::DTradeMarketProductKey,
-                                                             trade_market_product_index_t,
-                                                             atframework::trade_api::product_key_hash_type,
-                                                             atframework::trade_api::product_key_equal_type>>
+  std::unordered_map<
+      int32_t, atfw::memory::util::lru_map_st<atframework::trade::DTradeMarketProductKey, trade_market_product_index_t,
+                                              atframework::trade_api::product_key_hash_type,
+                                              atframework::trade_api::product_key_equal_type>>
       trade_index_;
-  atfw::memory::util::lru_map_st<atframework::trade::DTradeMarketProductKey,
-                                 trade_market_product_price_permille_index_t,
-                                 atframework::trade_api::product_key_hash_type,
-                                 atframework::trade_api::product_key_equal_type>
+  atfw::memory::util::lru_map_st<
+      atframework::trade::DTradeMarketProductKey, trade_market_product_price_permille_index_t,
+      atframework::trade_api::product_key_hash_type, atframework::trade_api::product_key_equal_type>
       trade_price_permille_;
-  atfw::memory::stl::unordered_map<atframework::trade::DTradeMarketProductKey, task_type_trait::task_type,
-                                   atframework::trade_api::product_key_hash_type,
-                                   atframework::trade_api::product_key_equal_type>
+  atfw::memory::stl::unordered_map<
+      int32_t, atfw::memory::stl::unordered_map<atframework::trade::DTradeMarketProductKey, task_type_trait::task_type,
+                                                atframework::trade_api::product_key_hash_type,
+                                                atframework::trade_api::product_key_equal_type>>
       trade_get_index_task_;
 
   std::map<std::pair<int32_t, int32_t>, trade_market_gear_standard_price_index_t>

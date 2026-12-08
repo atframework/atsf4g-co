@@ -169,6 +169,7 @@ rpc::result_code_type user_trade_manager::update_order_heartbeat(
       dst_heartbeat_data;
   for (const auto& data : heartbeat_data) {
     atapp::etcd_discovery_node::ptr_t node = nullptr;
+    bool ignore = false;
     switch (data.ticket_key().order_type()) {
       case atframework::trade::DTradeOrderTicketMeta::kSalesOrder: {
         node = atframework::trade_api::get_server_node_of_sales_slot(data.ticket_key().area_code(),
@@ -185,6 +186,13 @@ rpc::result_code_type user_trade_manager::update_order_heartbeat(
                                                                        data.ticket_key().slot_id());
         break;
       }
+      default: {
+        ignore = true;
+        break;
+      }
+    }
+    if (ignore) {
+      continue;
     }
     if (node == nullptr) {
       mark_heartbeat_retry();
@@ -244,7 +252,6 @@ EXPLICIT_NODISCARD_ATTR rpc::result_code_type user_trade_manager::publish_fixed_
     node = atframework::trade_api::get_main_server_node_of_matchmaking(meta_data.trade_product_key());
   }
   if (node == nullptr) {
-    result_code = rpc_rsp_body->result_code();
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND);
   }
   rpc_req_body->set_sharding_count(sharding_info.second);
