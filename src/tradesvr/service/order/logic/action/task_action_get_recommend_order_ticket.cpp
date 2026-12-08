@@ -20,9 +20,8 @@ task_action_get_recommend_order_ticket::result_type task_action_get_recommend_or
   const auto& result = rsp_body.result();
   int64_t result_count = int64_t{result.best_selling_amount_result().order_ticket_size()} +
                          result.best_selling_price_increase_result().order_ticket_size() +
-                         result.publish_new_result().order_ticket_size() +
-                         result.recommend_score_result().order_ticket_size();
-  for (const auto& batch : result.batch_result()) {
+                         result.publish_new_result().order_ticket_size();
+  for (const auto& batch : result.batch_recommend_score_result()) {
     result_count += batch.result().order_ticket_size();
   }
 

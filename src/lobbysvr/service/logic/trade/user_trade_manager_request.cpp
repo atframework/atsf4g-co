@@ -1346,18 +1346,17 @@ rpc::result_code_type user_trade_manager::trade_auction_recommend_order_ticket(
     trade_auction_recommend_max_count = 16;
   }
 
-  bool is_batch_rule_has_bound = false;
-  for (auto& batch_rule : req.batch_rule()) {
+  bool batch_rule_has_bound = false;
+  for (const auto& batch_rule : req.batch_recommend_score_rule()) {
     if (search_rule_has_bound(batch_rule.rule().filter_rule())) {
-      is_batch_rule_has_bound = true;
+      batch_rule_has_bound = true;
       break;
     }
   }
 
-  if (!search_rule_has_bound(req.recommend_score_rule().filter_rule()) &&
-      !search_rule_has_bound(req.publish_new_rule().filter_rule()) &&
+  if (!search_rule_has_bound(req.publish_new_rule().filter_rule()) &&
       !search_rule_has_bound(req.best_selling_amount_rule().filter_rule()) &&
-      !search_rule_has_bound(req.best_selling_price_increase_rule().filter_rule()) && !is_batch_rule_has_bound) {
+      !search_rule_has_bound(req.best_selling_price_increase_rule().filter_rule()) && !batch_rule_has_bound) {
     random_seed();
   }
 
@@ -1365,31 +1364,25 @@ rpc::result_code_type user_trade_manager::trade_auction_recommend_order_ticket(
   rpc_req_body->set_area_code(get_area_code());
   rpc_req_body->set_order_ticket_type(atframework::trade::DTradeOrderTicketMeta::kAuctionOrder);
   rpc_req_body->set_trade_market_id(req.trade_market_id());
-  protobuf_copy_message(*rpc_req_body->mutable_recommend_score_rule(), req.recommend_score_rule());
   protobuf_copy_message(*rpc_req_body->mutable_publish_new_rule(), req.publish_new_rule());
   protobuf_copy_message(*rpc_req_body->mutable_best_selling_amount_rule(), req.best_selling_amount_rule());
   protobuf_copy_message(*rpc_req_body->mutable_best_selling_price_increase_rule(),
                         req.best_selling_price_increase_rule());
-  protobuf_copy_message(*rpc_req_body->mutable_batch_rule(), req.batch_rule());
+  protobuf_copy_message(*rpc_req_body->mutable_batch_recommend_score_rule(), req.batch_recommend_score_rule());
 
-  rpc_req_body->mutable_recommend_score_rule()->set_count(static_cast<int64_t>(
-      std::min<int64_t>(rpc_req_body->recommend_score_rule().count(), trade_auction_recommend_max_count)));
   rpc_req_body->mutable_publish_new_rule()->set_count(static_cast<int64_t>(
       std::min<int64_t>(rpc_req_body->publish_new_rule().count(), trade_auction_recommend_max_count)));
   rpc_req_body->mutable_best_selling_amount_rule()->set_count(static_cast<int64_t>(
       std::min<int64_t>(rpc_req_body->best_selling_amount_rule().count(), trade_auction_recommend_max_count)));
   rpc_req_body->mutable_best_selling_price_increase_rule()->set_count(static_cast<int64_t>(
       std::min<int64_t>(rpc_req_body->best_selling_price_increase_rule().count(), trade_auction_recommend_max_count)));
-  for (auto& batch_rule : *rpc_req_body->mutable_batch_rule()) {
+  for (auto& batch_rule : *rpc_req_body->mutable_batch_recommend_score_rule()) {
     batch_rule.mutable_rule()->set_count(
         static_cast<int64_t>(std::min<int64_t>(batch_rule.rule().count(), trade_auction_recommend_max_count)));
   }
 
   ret = RPC_AWAIT_CODE_RESULT(
       atframework::trade::get_recommend_order_ticket(ctx, *rpc_req_body, *rsp.mutable_result(), random_seed_));
-  for (auto& order : *rsp.mutable_result()->mutable_recommend_score_result()->mutable_order_ticket()) {
-    clear_client_meta_data(owner_, order);
-  }
   for (auto& order : *rsp.mutable_result()->mutable_publish_new_result()->mutable_order_ticket()) {
     clear_client_meta_data(owner_, order);
   }
@@ -1399,7 +1392,7 @@ rpc::result_code_type user_trade_manager::trade_auction_recommend_order_ticket(
   for (auto& order : *rsp.mutable_result()->mutable_best_selling_price_increase_result()->mutable_order_ticket()) {
     clear_client_meta_data(owner_, order);
   }
-  for (auto& batch_cache : *rsp.mutable_result()->mutable_batch_result()) {
+  for (auto& batch_cache : *rsp.mutable_result()->mutable_batch_recommend_score_result()) {
     for (auto& order : *batch_cache.mutable_result()->mutable_order_ticket()) {
       clear_client_meta_data(owner_, order);
     }

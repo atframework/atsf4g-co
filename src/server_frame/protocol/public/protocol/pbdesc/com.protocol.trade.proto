@@ -148,8 +148,6 @@ message SCTradeAuctionIndexRsp {
 
 message CSTradeAuctionRecommendOrderTicketReq {
   int32 trade_market_id = 1;
-  // 基于性价比
-  atframework.trade.DTradeRecommendOrderTicketBasicRule recommend_score_rule = 11;
   // 基于新上架
   atframework.trade.DTradeRecommendOrderTicketBasicRule publish_new_rule = 12;
   // 基于畅销（销量）
@@ -157,8 +155,8 @@ message CSTradeAuctionRecommendOrderTicketReq {
   // 基于畅销（提价）
   atframework.trade.DTradeRecommendOrderTicketBasicRule best_selling_price_increase_rule = 14;
 
-  // 基于装备强度的拉取数量(Batch)
-  repeated atframework.trade.DTradeRecommendOrderTicketBatchRule batch_rule = 16;
+  // 基于推荐分批量拉取
+  repeated atframework.trade.DTradeRecommendOrderTicketBatchRule batch_recommend_score_rule = 16;
 }
 
 message SCTradeAuctionRecommendOrderTicketRsp {

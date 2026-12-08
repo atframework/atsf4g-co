@@ -1595,9 +1595,9 @@ int32_t global_order_manager::recommend(rpc::context& ctx, const atfw::trade::DT
   }
 
   // 空市场也要返回与每条查询对应的结果，以便调用方按序号关联。
-  const int batch_result_offset = output.batch_result_size();
-  for (const auto& batch_query : query.batch_rule()) {
-    auto* batch_result = output.add_batch_result();
+  const int batch_result_offset = output.batch_recommend_score_result_size();
+  for (const auto& batch_query : query.batch_recommend_score_rule()) {
+    auto* batch_result = output.add_batch_recommend_score_result();
     batch_result->set_sequence(batch_query.sequence());
     if (batch_query.has_private_data()) {
       protobuf_copy_message(*batch_result->mutable_private_data(), batch_query.private_data());
@@ -1631,20 +1631,12 @@ int32_t global_order_manager::recommend(rpc::context& ctx, const atfw::trade::DT
 
   auto metric_begin_timepoint = std::chrono::steady_clock::now();
 
-  // 推荐分推荐
-  if (query.has_recommend_score_rule()) {
-    internal_algorithm_for_order_ticket_recommend_score::recommend_by_recommend_score(
-        ctx, *this, query.area_code(), query.order_ticket_type(), query.trade_market_id(), *type_index_ptr,
-        *market_index_ptr, query.recommend_score_rule(), next_index_view_expire,
-        *output.mutable_recommend_score_result(), metrics_data);
-  }
-
   // 推荐分推荐（Batch）
-  for (int batch_index = 0; batch_index < query.batch_rule_size(); ++batch_index) {
-    auto* batch_result = output.mutable_batch_result(batch_result_offset + batch_index);
+  for (int batch_index = 0; batch_index < query.batch_recommend_score_rule_size(); ++batch_index) {
+    auto* batch_result = output.mutable_batch_recommend_score_result(batch_result_offset + batch_index);
     internal_algorithm_for_order_ticket_recommend_score::recommend_by_recommend_score(
         ctx, *this, query.area_code(), query.order_ticket_type(), query.trade_market_id(), *type_index_ptr,
-        *market_index_ptr, query.batch_rule(batch_index).rule(), next_index_view_expire,
+        *market_index_ptr, query.batch_recommend_score_rule(batch_index).rule(), next_index_view_expire,
         *batch_result->mutable_result(), metrics_data);
   }
 

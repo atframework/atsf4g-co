@@ -9542,7 +9542,7 @@ CASE_TEST(trade_order, auction_recommendations_apply_custom_filters_and_remove_c
         query->set_area_code(area);
         query->set_trade_market_id(kAuctionMarket);
         query->set_order_ticket_type(atfw::trade::DTradeOrderTicketMeta::kAuctionOrder);
-        auto* batch = query->add_batch_rule();
+        auto* batch = query->add_batch_recommend_score_rule();
         batch->set_sequence(51);
         auto* rule = batch->mutable_rule();
         rule->set_count(1);
@@ -9558,7 +9558,7 @@ CASE_TEST(trade_order, auction_recommendations_apply_custom_filters_and_remove_c
         variant->set_type_id(variant_type);
         variant->add_type_value(wanted_variant);
 
-        auto* alternate_batch = query->add_batch_rule();
+        auto* alternate_batch = query->add_batch_recommend_score_rule();
         alternate_batch->set_sequence(17);
         if (!alternate_batch->mutable_private_data()->PackFrom(price_key)) {
           RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_PACK);
@@ -9570,9 +9570,6 @@ CASE_TEST(trade_order, auction_recommendations_apply_custom_filters_and_remove_c
         auto* by_new = query->mutable_publish_new_rule();
         by_new->set_count(1);
         *by_new->mutable_filter_rule() = *filter;
-        auto* by_score = query->mutable_recommend_score_rule();
-        by_score->set_count(1);
-        *by_score->mutable_filter_rule() = *filter;
 
         const auto recommend = [&](int64_t expected, bool has_more, bool alternate_available) -> rpc::result_code_type {
           atfw::trade::SSTradeOrderGetRecommendOrderTicketRsp reply;
@@ -9585,14 +9582,15 @@ CASE_TEST(trade_order, auction_recommendations_apply_custom_filters_and_remove_c
             CASE_EXPECT_EQ(has_more, page.has_more());
             if (page.order_ticket_size() == 1) CASE_EXPECT_EQ(expected, page.order_ticket(0).trade_order_ticket_id());
           };
-          CASE_EXPECT_EQ(2, output.batch_result_size());
-          if (output.batch_result_size() == 2) {
-            CASE_EXPECT_EQ(51U, output.batch_result(0).sequence());
-            CASE_EXPECT_FALSE(output.batch_result(0).has_private_data());
-            CASE_EXPECT_EQ(5, output.batch_result(0).result().min_rarity());
-            CASE_EXPECT_EQ(5, output.batch_result(0).result().max_rarity());
-            expect_order(output.batch_result(0).result());
-            const auto& alternate = output.batch_result(1);
+          CASE_EXPECT_EQ(2, output.batch_recommend_score_result_size());
+          if (output.batch_recommend_score_result_size() == 2) {
+            const auto& primary = output.batch_recommend_score_result(0);
+            CASE_EXPECT_EQ(51U, primary.sequence());
+            CASE_EXPECT_FALSE(primary.has_private_data());
+            CASE_EXPECT_EQ(5, primary.result().min_rarity());
+            CASE_EXPECT_EQ(5, primary.result().max_rarity());
+            expect_order(primary.result());
+            const auto& alternate = output.batch_recommend_score_result(1);
             CASE_EXPECT_EQ(17U, alternate.sequence());
             CASE_EXPECT_EQ(alternate_batch->private_data().SerializeAsString(),
                            alternate.private_data().SerializeAsString());
@@ -9603,14 +9601,12 @@ CASE_TEST(trade_order, auction_recommendations_apply_custom_filters_and_remove_c
             }
           }
           expect_order(output.publish_new_result());
-          expect_order(output.recommend_score_result());
           RPC_RETURN_CODE(0);
         };
         result = RPC_AWAIT_CODE_RESULT(recommend(first, false, true));
         if (result < 0) RPC_RETURN_CODE(result);
         filter->mutable_custom_index_type(0)->add_type_value(category_b);
         *by_new->mutable_filter_rule() = *filter;
-        *by_score->mutable_filter_rule() = *filter;
         result = RPC_AWAIT_CODE_RESULT(recommend(second, true, true));
         if (result < 0) RPC_RETURN_CODE(result);
 
@@ -9636,15 +9632,14 @@ CASE_TEST(trade_order, auction_recommendations_apply_custom_filters_and_remove_c
         result = RPC_AWAIT_CODE_RESULT(recommend(first, false, false));
         if (result < 0) RPC_RETURN_CODE(result);
 
-        query->clear_recommend_score_rule();
         query->clear_publish_new_rule();
         rule->clear_filter_rule();
         atfw::trade::SSTradeOrderGetRecommendOrderTicketRsp page;
         result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_recommend_order_ticket(ctx, server, request, page));
         if (result < 0) RPC_RETURN_CODE(result);
-        CASE_EXPECT_EQ(2, page.result().batch_result_size());
-        if (page.result().batch_result_size() == 2) {
-          const auto& unfiltered = page.result().batch_result(0).result();
+        CASE_EXPECT_EQ(2, page.result().batch_recommend_score_result_size());
+        if (page.result().batch_recommend_score_result_size() == 2) {
+          const auto& unfiltered = page.result().batch_recommend_score_result(0).result();
           CASE_EXPECT_TRUE(unfiltered.has_more());
           CASE_EXPECT_EQ(1, unfiltered.order_ticket_size());
           if (unfiltered.order_ticket_size() == 1) {
@@ -9664,9 +9659,9 @@ CASE_TEST(trade_order, auction_recommendations_apply_custom_filters_and_remove_c
         page.Clear();
         result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_recommend_order_ticket(ctx, server, request, page));
         if (result < 0) RPC_RETURN_CODE(result);
-        CASE_EXPECT_EQ(2, page.result().batch_result_size());
-        if (page.result().batch_result_size() == 2) {
-          const auto& paginated = page.result().batch_result(0).result();
+        CASE_EXPECT_EQ(2, page.result().batch_recommend_score_result_size());
+        if (page.result().batch_recommend_score_result_size() == 2) {
+          const auto& paginated = page.result().batch_recommend_score_result(0).result();
           CASE_EXPECT_TRUE(paginated.has_more());
           CASE_EXPECT_EQ(1, paginated.order_ticket_size());
           if (paginated.order_ticket_size() == 1) {
@@ -9678,10 +9673,10 @@ CASE_TEST(trade_order, auction_recommendations_apply_custom_filters_and_remove_c
         page.Clear();
         result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_recommend_order_ticket(ctx, server, request, page));
         if (result < 0) RPC_RETURN_CODE(result);
-        CASE_EXPECT_EQ(2, page.result().batch_result_size());
-        if (page.result().batch_result_size() == 2) {
-          CASE_EXPECT_EQ(51U, page.result().batch_result(0).sequence());
-          const auto& empty = page.result().batch_result(1);
+        CASE_EXPECT_EQ(2, page.result().batch_recommend_score_result_size());
+        if (page.result().batch_recommend_score_result_size() == 2) {
+          CASE_EXPECT_EQ(51U, page.result().batch_recommend_score_result(0).sequence());
+          const auto& empty = page.result().batch_recommend_score_result(1);
           CASE_EXPECT_EQ(17U, empty.sequence());
           CASE_EXPECT_EQ(alternate_batch->private_data().SerializeAsString(), empty.private_data().SerializeAsString());
           CASE_EXPECT_EQ(0, empty.result().order_ticket_size());

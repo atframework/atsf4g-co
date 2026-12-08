@@ -76,8 +76,8 @@ TRADE_SDK_INDEX_API bool operator<(const product_index_hot_sale_key& l, const pr
   return l.product_id < r.product_id;
 }
 
-TRADE_SDK_INDEX_API product_index_wear_part_key product_index_wear_part_key::min() noexcept {
-  product_index_wear_part_key ret;
+TRADE_SDK_INDEX_API product_index_custom_index_key product_index_custom_index_key::min() noexcept {
+  product_index_custom_index_key ret;
   ret.has_order = true;
   ret.rarity = std::numeric_limits<decltype(ret.rarity)>::max();
   ret.search_order = std::numeric_limits<decltype(ret.search_order)>::min();
@@ -85,13 +85,13 @@ TRADE_SDK_INDEX_API product_index_wear_part_key product_index_wear_part_key::min
   ret.lowest_price = std::numeric_limits<decltype(ret.lowest_price)>::min();
   ret.product_id = std::numeric_limits<decltype(ret.product_id)>::min();
 
-  assert(ret < product_index_wear_part_key{});
+  assert(ret < product_index_custom_index_key{});
 
   return ret;
 }
 
-TRADE_SDK_INDEX_API product_index_wear_part_key product_index_wear_part_key::max() noexcept {
-  product_index_wear_part_key ret;
+TRADE_SDK_INDEX_API product_index_custom_index_key product_index_custom_index_key::max() noexcept {
+  product_index_custom_index_key ret;
   ret.has_order = false;
   ret.rarity = std::numeric_limits<decltype(ret.rarity)>::min();
   ret.search_order = std::numeric_limits<decltype(ret.search_order)>::max();
@@ -99,26 +99,27 @@ TRADE_SDK_INDEX_API product_index_wear_part_key product_index_wear_part_key::max
   ret.lowest_price = std::numeric_limits<decltype(ret.lowest_price)>::max();
   ret.product_id = std::numeric_limits<decltype(ret.product_id)>::max();
 
-  assert(product_index_wear_part_key{} < ret);
+  assert(product_index_custom_index_key{} < ret);
 
   return ret;
 }
 
-TRADE_SDK_INDEX_API bool operator==(const product_index_wear_part_key& l,
-                                    const product_index_wear_part_key& r) noexcept {
+TRADE_SDK_INDEX_API bool operator==(const product_index_custom_index_key& l,
+                                    const product_index_custom_index_key& r) noexcept {
   return l.has_order == r.has_order && l.rarity == r.rarity && l.search_order == r.search_order &&
          l.recommend_score == r.recommend_score && l.lowest_price == r.lowest_price && l.product_id == r.product_id;
 }
 
-TRADE_SDK_INDEX_API bool operator<(const product_index_wear_part_key& l,
-                                   const product_index_wear_part_key& r) noexcept {
+TRADE_SDK_INDEX_API bool operator<(const product_index_custom_index_key& l,
+                                   const product_index_custom_index_key& r) noexcept {
   if (l.has_order != r.has_order) {
     return l.has_order;
   }
 
   // 注意以下几个位置算法保持一致
   //   global_search_cache_manager.cpp 中 sort_query_product_wear_part
-  //   index_algorithm.cpp(sdk)中operator<(const product_index_wear_part_key& l, const product_index_wear_part_key& r)
+  //   index_algorithm.cpp(sdk)中operator<(const product_index_custom_index_key& l, const
+  //   product_index_custom_index_key& r)
   if (l.rarity != r.rarity) {
     return l.rarity > r.rarity;
   }

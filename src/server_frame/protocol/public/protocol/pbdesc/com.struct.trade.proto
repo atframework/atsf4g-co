@@ -48,7 +48,7 @@ enum EnTradePriceMode {
 
 enum EnTradeSearchSortBy {
   // 按推荐分排序
-  EN_TRADE_SEARCH_SORT_BY_RECOMMEND_SP = 0;
+  EN_TRADE_SEARCH_SORT_BY_RECOMMEND_SCORE = 0;
 
   // 按价格排序
   EN_TRADE_SEARCH_SORT_BY_PRICE = 1;
@@ -695,20 +695,17 @@ message DTradeRecommendOrderTicketRule {
   int32 order_ticket_type = 2;  // Refer to DTradeOrderTicketMeta.type
   int32 trade_market_id = 3;
 
-  // 基于// 推荐分（业务层可以自定义推荐分的含义，比如装备强度）的拉取数量
-  DTradeRecommendOrderTicketBasicRule recommend_score_rule = 11;
-
   // 基于新上架的拉取数量
-  DTradeRecommendOrderTicketBasicRule publish_new_rule = 12;
+  DTradeRecommendOrderTicketBasicRule publish_new_rule = 10;
 
   // 基于畅销（销量）的拉取数量
-  DTradeRecommendOrderTicketBasicRule best_selling_amount_rule = 13;
+  DTradeRecommendOrderTicketBasicRule best_selling_amount_rule = 11;
 
   // 基于畅销（提价）的拉取数量
-  DTradeRecommendOrderTicketBasicRule best_selling_price_increase_rule = 14;
+  DTradeRecommendOrderTicketBasicRule best_selling_price_increase_rule = 12;
 
-  // 批量拉取(Batch)
-  repeated DTradeRecommendOrderTicketBatchRule batch_rule = 16;
+  // 基于推荐分批量拉取(Batch, 业务层可以自定义推荐分的含义，比如装备强度)
+  repeated DTradeRecommendOrderTicketBatchRule batch_recommend_score_rule = 13;
 
   // 是否限制返回的数量（slot向main_slot请求时，不限制数量，全部返回）
   bool no_limit_count = 21;
@@ -725,20 +722,17 @@ message DTradeRecommendOrderTicketResult {
   int32 order_ticket_type = 2;  // Refer to DTradeOrderTicketMeta.type
   int32 trade_market_id = 3;
 
-  // 基于推荐分的拉取结果（业务层可以自定义推荐分的含义，比如装备强度）
-  DTradeRecommendOrderTicketBasicResult recommend_score_result = 11;
-
   // 基于新上架的拉取结果
-  DTradeRecommendOrderTicketBasicResult publish_new_result = 12;
+  DTradeRecommendOrderTicketBasicResult publish_new_result = 10;
 
   // 基于畅销（销量）的拉取结果
-  DTradeRecommendOrderTicketBasicResult best_selling_amount_result = 13;
+  DTradeRecommendOrderTicketBasicResult best_selling_amount_result = 11;
 
   // 基于畅销（提价）的拉取结果
-  DTradeRecommendOrderTicketBasicResult best_selling_price_increase_result = 14;
+  DTradeRecommendOrderTicketBasicResult best_selling_price_increase_result = 12;
 
-  // 批量拉取的结果(Batch)
-  repeated DTradeRecommendOrderTicketBatchResult batch_result = 16;
+  // 基于推荐分批量拉取的结果(Batch)
+  repeated DTradeRecommendOrderTicketBatchResult batch_recommend_score_result = 13;
 }
 
 enum EnTradeIndexUpdateReasonType {

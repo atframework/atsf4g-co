@@ -218,8 +218,8 @@ ATFW_EXPLICIT_NODISCARD_ATTR TRADE_SDK_SEARCH_API rpc::result_code_type get_reco
     atfw::trade::DTradeRecommendOrderTicketResult& result, uint64_t random_seed) {
   rpc::result_code_type::value_type ret = PROJECT_NAMESPACE_ID::EN_SUCCESS;
 
-  if (!query.has_recommend_score_rule() && !query.has_publish_new_rule() && !query.has_best_selling_amount_rule() &&
-      !query.has_best_selling_price_increase_rule() && query.batch_rule_size() <= 0) {
+  if (!query.has_publish_new_rule() && !query.has_best_selling_amount_rule() &&
+      !query.has_best_selling_price_increase_rule() && query.batch_recommend_score_rule_size() == 0) {
     RPC_RETURN_CODE(ret);
   }
 

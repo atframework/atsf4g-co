@@ -53,9 +53,9 @@ inline bool operator>=(const product_index_hot_sale_key& l, const product_index_
   return !(l < r);
 }
 
-// 位置推荐排序Key: (装备位置->(有上架->稀有度(高到低)->推荐分->商品ID))
-// 这个Key比较特别，第一层采用位置推荐隔离，第二层从稀有度索引查找。查找流程为先查找有上架。
-struct product_index_wear_part_key {
+// 自定义索引推荐排序Key: ((索引类型, 索引值)->(有上架->稀有度(高到低)->推荐分->商品ID))
+// 这个Key比较特别，第一层采用(索引类型, 索引值)推荐隔离，第二层从稀有度索引查找。查找流程为先查找有上架。
+struct product_index_custom_index_key {
   bool has_order = false;
   int32_t rarity = 0;
   int64_t search_order = 0;
@@ -63,32 +63,33 @@ struct product_index_wear_part_key {
   int64_t lowest_price = 0;
   int32_t product_id = 0;
 
-  inline product_index_wear_part_key() noexcept {}
+  inline product_index_custom_index_key() noexcept {}
 
-  TRADE_SDK_INDEX_API static product_index_wear_part_key min() noexcept;
-  TRADE_SDK_INDEX_API static product_index_wear_part_key max() noexcept;
+  TRADE_SDK_INDEX_API static product_index_custom_index_key min() noexcept;
+  TRADE_SDK_INDEX_API static product_index_custom_index_key max() noexcept;
 };
 
-TRADE_SDK_INDEX_API bool operator==(const product_index_wear_part_key& l,
-                                    const product_index_wear_part_key& r) noexcept;
-inline bool operator!=(const product_index_wear_part_key& l, const product_index_wear_part_key& r) noexcept {
+TRADE_SDK_INDEX_API bool operator==(const product_index_custom_index_key& l,
+                                    const product_index_custom_index_key& r) noexcept;
+inline bool operator!=(const product_index_custom_index_key& l, const product_index_custom_index_key& r) noexcept {
   return !(l == r);
 }
 
-TRADE_SDK_INDEX_API bool operator<(const product_index_wear_part_key& l, const product_index_wear_part_key& r) noexcept;
-inline bool operator<=(const product_index_wear_part_key& l, const product_index_wear_part_key& r) noexcept {
+TRADE_SDK_INDEX_API bool operator<(const product_index_custom_index_key& l,
+                                   const product_index_custom_index_key& r) noexcept;
+inline bool operator<=(const product_index_custom_index_key& l, const product_index_custom_index_key& r) noexcept {
   return !(r < l);
 }
-inline bool operator>(const product_index_wear_part_key& l, const product_index_wear_part_key& r) noexcept {
+inline bool operator>(const product_index_custom_index_key& l, const product_index_custom_index_key& r) noexcept {
   return r < l;
 }
-inline bool operator>=(const product_index_wear_part_key& l, const product_index_wear_part_key& r) noexcept {
+inline bool operator>=(const product_index_custom_index_key& l, const product_index_custom_index_key& r) noexcept {
   return !(l < r);
 }
 
 struct product_index_wear_part_store_key {
   std::vector<int32_t> wear_parts;
-  product_index_wear_part_key index;
+  product_index_custom_index_key index;
 
   inline product_index_wear_part_store_key() noexcept {}
 };
