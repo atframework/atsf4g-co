@@ -16,6 +16,8 @@
 
 #include "app/handle_ss_rpc_tradesearchservice.atfw.gen.h"
 
+#include "logic/global_search_cache_manager.h"
+
 namespace {
 class main_module final : public atfw::atapp::module_impl {
  public:
@@ -23,8 +25,33 @@ class main_module final : public atfw::atapp::module_impl {
 
   int init() override {
     INIT_CALL_FN(handle::trade_search::register_handles_for_tradesearchservice);
+
+    is_inited_ = true;
     return 0;
   }
+
+  int tick() override {
+    int ret = 0;
+    if (!is_inited_) {
+      return ret;
+    }
+
+    {
+      int res = global_search_cache_manager::me()->tick();
+      if (res > 0) {
+        ret += res;
+      }
+    }
+
+    return ret;
+  }
+
+  void ready() override { global_search_cache_manager::me()->ready(); }
+
+  int reload() override { return global_search_cache_manager::me()->reload(); }
+
+ private:
+  bool is_inited_ = false;
 };
 }  // namespace
 
