@@ -8430,7 +8430,6 @@ CASE_TEST(trade_order, auction_rejects_all_bids_until_effective) {
   run_order_case(area, auctions, [](rpc::context& ctx, atfw::testing::runtime& runtime) -> rpc::result_code_type {
     constexpr int64_t order_id = 8601, bid_id = 8602, buyout_id = 8603;
     constexpr int64_t opening_price = 100, bid_price = 120, buyout_price = 150;
-    constexpr uint64_t bidder = 13002;
     runtime.db().register_message_type<PROJECT_NAMESPACE_ID::table_user_async_jobs>();
     const auto server = logic_config::me()->get_local_server_id();
     const auto current_second = std::chrono::system_clock::to_time_t(ctx.logical_now());
@@ -8481,10 +8480,10 @@ CASE_TEST(trade_order, auction_rejects_all_bids_until_effective) {
       auto* bid = request.mutable_bid_data();
       bid->set_bid_trade_order_ticket_id(id);
       bid->mutable_user_key()->set_zone_id(1);
-      bid->mutable_user_key()->set_user_id(bidder);
+      bid->mutable_user_key()->set_user_id(13002);
       bid->set_price(price);
       RPC_RETURN_CODE(
-          RPC_AWAIT_CODE_RESULT(rpc::trade_order::publish_bid_order(ctx, server, 1, bidder, request, response)));
+          RPC_AWAIT_CODE_RESULT(rpc::trade_order::publish_bid_order(ctx, server, 1, 13002, request, response)));
     };
 
     const std::pair<int64_t, int64_t> offers[] = {{bid_id, bid_price}, {buyout_id, buyout_price}};
