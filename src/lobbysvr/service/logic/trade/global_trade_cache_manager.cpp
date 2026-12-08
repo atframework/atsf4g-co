@@ -488,6 +488,7 @@ EXPLICIT_DEPRECATED_ATTR rpc::result_code_type global_trade_cache_manager::get_p
   ret = RPC_AWAIT_CODE_RESULT(atframework::trade::index_fetch_price_permille(ctx, product, *rsp));
   if (ret == PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INDEX_SERVICE_SLOT_NOT_READY) {
     FWLOGINFO("trade index slot is not ready");
+    RPC_RETURN_CODE(ret);
   } else if (ret != PROJECT_NAMESPACE_ID::EN_SUCCESS) {
     FWLOGERROR("rpc get_price_permille failed by product_key {}:{}:{}, errcode {}({})", product.area_code(),
                product.trade_market_id(), product.trade_product_id(), ret, protobuf_mini_dumper_get_error_msg(ret));
@@ -496,6 +497,7 @@ EXPLICIT_DEPRECATED_ATTR rpc::result_code_type global_trade_cache_manager::get_p
 
   if (rsp->result_code() == PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INDEX_SERVICE_SLOT_NOT_READY) {
     FWLOGINFO("trade index slot is not ready");
+    RPC_RETURN_CODE(rsp->result_code());
   } else if (rsp->result_code() != PROJECT_NAMESPACE_ID::EN_SUCCESS) {
     FWLOGERROR("rpc get_price_permille failed by product_key {}:{}:{}, result_code {}({})", product.area_code(),
                product.trade_market_id(), product.trade_product_id(), rsp->result_code(),
