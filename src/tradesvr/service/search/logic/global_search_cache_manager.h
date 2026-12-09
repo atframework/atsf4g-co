@@ -16,7 +16,6 @@
 
 #include <memory/object_allocator.h>
 
-#include <config/excel/config_traits.h>
 #include <config/server_frame_build_feature.h>
 
 #include <atframe/etcdcli/etcd_discovery.h>
@@ -29,10 +28,17 @@
 #include <trade/trade_algorithm.h>
 #include <trade/trade_index_ulility.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <ctime>
 #include <functional>
+#include <list>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace rpc {
 class context;
@@ -105,18 +111,18 @@ struct global_order_ticket_recommend_result_group {
 };
 
 struct global_order_ticket_recommend_batch_result {
-  int32_t count_limit = 0;
+  int64_t count_limit = 0;
   global_order_ticket_recommend_result_group result;
 
   inline global_order_ticket_recommend_batch_result() noexcept {}
 };
 
 struct global_order_ticket_recommend_result_data {
-  int32_t recommend_score_count_limit = 0;
-  int32_t publish_new_count_limit = 0;
-  int32_t best_selling_amount_count_limit = 0;
-  int32_t best_selling_price_increase_count_limit = 0;
-  int32_t rarity_custom_index_count_limit = 0;
+  int64_t recommend_score_count_limit = 0;
+  int64_t publish_new_count_limit = 0;
+  int64_t best_selling_amount_count_limit = 0;
+  int64_t best_selling_price_increase_count_limit = 0;
+  int64_t rarity_custom_index_count_limit = 0;
 
   global_order_ticket_recommend_result_group recommend_score_result;
   global_order_ticket_recommend_result_group publish_new_result;
@@ -126,7 +132,7 @@ struct global_order_ticket_recommend_result_data {
 
   atfw::memory::stl::unordered_map<uint64_t, global_order_ticket_recommend_batch_result> batch_result;
 
-  inline global_order_ticket_recommend_result_data() noexcept {}
+  global_order_ticket_recommend_result_data() = default;
 };
 
 struct global_search_cache_manager_internal_utility;
@@ -201,7 +207,7 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
   };
 
   struct recommend_order_ticket_view_batch_cache {
-    int32_t count = 0;
+    int64_t count = 0;
     atfw::util::memory::strong_rc_ptr<area_product_view_key_with_group> view_key;
     atfw::util::memory::strong_rc_ptr<recommend_order_ticket_view_cache> caches;
 
@@ -219,7 +225,7 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
 
     atfw::memory::stl::unordered_map<uint64_t, recommend_order_ticket_view_batch_cache> batch;
 
-    inline explicit recommend_order_ticket_view_group(uint64_t gid) noexcept : group_id(gid) {}
+    inline explicit recommend_order_ticket_view_group(uint64_t gid) : group_id(gid) {}
   };
 
   template <class Key, class Value>
@@ -302,19 +308,7 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
                     const area_market_order_type_product_key& r) const noexcept;
   };
 
-  // 用于自定义索引的Key: (index_type, index_value) 。
-  // 如果检索条件只带一个自定义索引，且值唯一，可以用更小范围的缓存来提高命中率。
-  // 为了统一数据结构 (0, 0) 表示无自定义索引或者有多个自定义索引，不采用自定义索引来缩小筛选范围
   using query_custom_index_key = std::tuple<int32_t, int64_t>;
-  using query_custom_index_hash = ::excel::traits::tuple_hasher<query_custom_index_key>;
-
-  // 用于稀有度索引的Key: (min_rarity, max_rarity)
-  using query_rarity_key = std::tuple<int32_t, int32_t>;
-  using query_rarity_hash = ::excel::traits::tuple_hasher<query_rarity_key>;
-
-  // 推荐的自定义索引+稀有度的key结构, Key = (index_type, index_value), (min_rarity, max_rarity)
-  using query_product_custom_index_map_key = std::tuple<query_custom_index_key, query_rarity_key>;
-  using query_product_custom_index_map_hasher = ::excel::traits::tuple_hasher<query_product_custom_index_map_key>;
 
   template <class Key, class Value>
   struct query_product_view_type_traits {
@@ -325,19 +319,6 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
 
     using default_type =
         atfw::memory::stl::unordered_map<area_market_order_type_product_key, query_product_view_bound_group<Key, Value>,
-                                         area_market_order_type_key_hash, area_market_order_type_key_equal>;
-
-    using custom_index_map_type = atfw::memory::stl::unordered_map<query_product_custom_index_map_key,
-                                                                   // Value = GROUP DATA
-                                                                   query_product_view_bound_group<Key, Value>,
-                                                                   query_product_custom_index_map_hasher>;
-    using custom_index_view_type =
-        atfw::memory::stl::unordered_map<atfw::trade_api::area_product_view_key, custom_index_map_type,
-                                         atfw::trade_api::area_product_view_key::ignore_bound_hash_type,
-                                         atfw::trade_api::area_product_view_key::ignore_bound_equal_type>;
-
-    using custom_index_default_type =
-        atfw::memory::stl::unordered_map<area_market_order_type_product_key, custom_index_map_type,
                                          area_market_order_type_key_hash, area_market_order_type_key_equal>;
   };
 
@@ -350,11 +331,9 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
                                    global_query_product_view_data_hot_sale>::default_type hot_sale_default;
 
     query_product_view_type_traits<atfw::trade_api::product_index_custom_index_key,
-                                   global_query_product_view_data_custom_index>::custom_index_view_type
-        custom_index_view;
+                                   global_query_product_view_data_custom_index>::view_type custom_index_view;
     query_product_view_type_traits<atfw::trade_api::product_index_custom_index_key,
-                                   global_query_product_view_data_custom_index>::custom_index_default_type
-        custom_index_default;
+                                   global_query_product_view_data_custom_index>::default_type custom_index_default;
 
     inline explicit product_query_group(int32_t gid) : group_id(gid) {}
   };
@@ -397,11 +376,11 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
   };
 
   struct stats_data {
-    time_t timepoint;
-    size_t add_cache_count;
-    size_t remove_cache_count;
-    std::atomic<size_t> cache_hit_count;
-    std::atomic<size_t> cache_miss_count;
+    time_t timepoint = 0;
+    size_t add_cache_count = 0;
+    size_t remove_cache_count = 0;
+    std::atomic<size_t> cache_hit_count{0};
+    std::atomic<size_t> cache_miss_count{0};
   };
   struct stats_group {
     stats_data minute;
@@ -470,26 +449,6 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
       const std::pair<global_trade_order_ticket_recommend_score_index_key, const atfw::trade::DTradeOrderTicketMeta*>&
           r);
 
-  static query_custom_index_key get_custom_index(const query_product_custom_index_map_key& custom_index_key) noexcept;
-  static int32_t get_min_rarity(const query_product_custom_index_map_key& custom_index_key) noexcept;
-  static int32_t get_max_rarity(const query_product_custom_index_map_key& custom_index_key) noexcept;
-
-  static query_product_custom_index_map_key make_product_custom_index_map_key(int32_t index_type, int64_t index_value,
-                                                                              int32_t min_rarity,
-                                                                              int32_t max_rarity) noexcept;
-  static query_product_custom_index_map_key make_product_custom_index_map_key(
-      const atfw::trade::DTradeIndexCustomSearchRule& rule) noexcept;
-
-  static int32_t get_min_rarity(const query_rarity_key& rarity_key) noexcept;
-  static int32_t get_max_rarity(const query_rarity_key& rarity_key) noexcept;
-
-  int32_t get_rarity(const query_rarity_key& rarity_key);
-
-  static query_rarity_key make_product_rarity_map_key(int32_t min_rarity, int32_t max_rarity) noexcept;
-  static query_rarity_key make_product_rarity_map_key(
-      const query_product_custom_index_map_key& custom_index_key) noexcept;
-  static query_rarity_key make_product_rarity_map_key(const atfw::trade::DTradeIndexCustomSearchRule& rule) noexcept;
-
  private:
   atfw::util::memory::strong_rc_ptr<recommend_order_ticket_view_cache> mutable_recommend_order_ticket_cache(
       recommend_order_ticket_kind kind, uint64_t group_id, int32_t area_code, int32_t trade_market_id,
@@ -500,13 +459,13 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
 
   bool check_recommend_order_tickets_cache_valid_count(
       uint32_t kind, global_order_ticket_recommend_score_map<atfw::trade::DTradeOrderTicketMeta>& basic_orders,
-      size_t count, global_trade_order_ticket_recommend_score_index_key& search_bound, time_t now,
+      int64_t count, global_trade_order_ticket_recommend_score_index_key& search_bound, time_t now,
       atfw::trade::EnTradePriceMode price_mode, const atfw::trade::DTradeOrderTicketSearchRule* search_rule,
-      std::string info, bool more_data);
+      const std::string& info, bool more_data);
 
   std::pair<bool, atfw::util::memory::strong_rc_ptr<recommend_order_ticket_view_cache>>
   check_reuse_recommend_order_tickets_bound_view_cache(
-      uint32_t kind, const area_product_view_key_with_group* with_view, size_t count,
+      uint32_t kind, const area_product_view_key_with_group* with_view, int64_t count,
       global_trade_order_ticket_recommend_score_index_key& search_bound, time_t now,
       atfw::trade::EnTradePriceMode price_mode, const atfw::trade::DTradeOrderTicketSearchRule* search_rule,
       const std::vector<query_custom_index_key>& custom_index);
@@ -543,21 +502,13 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
                                                              global_query_product_view_data_custom_index>>
   select_query_product_cache_custom_index(int32_t group_id, int32_t area_code, int32_t trade_market_id,
                                           int32_t order_ticket_type,
-                                          query_product_custom_index_map_key custom_index_key,
                                           const atfw::trade_api::product_index_custom_index_key& search_bound,
                                           const atfw::trade_api::area_product_view_key* with_view = nullptr) const;
 
   atfw::util::memory::strong_rc_ptr<query_product_view_cache_custom_index> mutable_query_product_cache_custom_index(
       int32_t group_id, int32_t area_code, int32_t trade_market_id, int32_t order_ticket_type,
-      query_product_custom_index_map_key custom_index_key,
       const atfw::trade_api::product_index_custom_index_key& search_bound,
       const atfw::trade_api::area_product_view_key* with_view = nullptr);
-  void pack_query_product_request_to_index_custom_index(
-      rpc::context& ctx, global_query_product_group_cache& cache, query_product_custom_index_map_key custom_index_key,
-      const atfw::trade::DTradeIndexCustomSearchRule* custom_index_query_rule);
-  void pack_query_product_request_to_search_custom_index(
-      rpc::context& ctx, global_query_product_group_cache& cache, query_product_custom_index_map_key custom_index_key,
-      const atfw::trade::DTradeIndexCustomSearchRule* custom_index_query_rule, int32_t average_prefect_group_count);
   void unpack_query_product_response_custom_index(global_query_product_group_cache& group_cache,
                                                   atfw::trade::DTradeRecommendProductResult& result);
 
@@ -627,14 +578,6 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
       atfw::util::memory::strong_rc_ptr<query_product_view_cache_hot_sale> use_cache,
       global_query_product_combine_existed_cache* combine_existed_cache = nullptr);
 
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_fetch_product_query_cache_custom_index(
-      rpc::context& ctx, global_query_product_group_cache& group_cache,
-      const atfw::trade::DTradeIndexCustomSearchRule& query_rule, bool from_main_slot,
-      atfw::memory::stl::unordered_map<query_product_custom_index_map_key,
-                                       atfw::util::memory::strong_rc_ptr<query_product_view_cache_custom_index>,
-                                       query_product_custom_index_map_hasher>& use_caches,
-      global_query_product_combine_existed_cache* combine_existed_cache);
-
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_fetch_product_query_cache_custom_search(
       rpc::context& ctx, global_query_product_group_cache& group_cache,
       const atfw::trade::DTradeIndexCustomSearchRule& query_rule, bool from_main_slot,
@@ -654,32 +597,32 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
       atfw::trade::DTradeRecommendProductResult& result);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_query_product_as_replicate(
-      rpc::context& ctx, const atfw::trade::SSTradeSearchQueryProductByGroupReq& req_body,
-      atfw::trade::SSTradeSearchQueryProductByGroupRsp& rsp_body);
+      rpc::context& ctx, const atfw::trade::SSTradeSearchQueryProductByGroupReq& request_body,
+      atfw::trade::SSTradeSearchQueryProductByGroupRsp& response_body);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_query_product_as_main(
-      rpc::context& ctx, const atfw::trade::SSTradeSearchQueryProductByGroupReq& req_body,
-      atfw::trade::SSTradeSearchQueryProductByGroupRsp& rsp_body);
+      rpc::context& ctx, const atfw::trade::SSTradeSearchQueryProductByGroupReq& request_body,
+      atfw::trade::SSTradeSearchQueryProductByGroupRsp& response_body);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_query_standard_price_as_replicate(
-      rpc::context& ctx, const atfw::trade::SSTradeQueryAggregationStandardPriceReq& req_body,
-      atfw::trade::SSTradeQueryAggregationStandardPriceRsp& rsp_body);
+      rpc::context& ctx, const atfw::trade::SSTradeQueryAggregationStandardPriceReq& request_body,
+      atfw::trade::SSTradeQueryAggregationStandardPriceRsp& response_body);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_query_standard_price_as_main(
-      rpc::context& ctx, const atfw::trade::SSTradeQueryStandardPriceByGroupReq& req_body,
-      atfw::trade::SSTradeQueryStandardPriceByGroupRsp& rsp_body);
+      rpc::context& ctx, const atfw::trade::SSTradeQueryStandardPriceByGroupReq& request_body,
+      atfw::trade::SSTradeQueryStandardPriceByGroupRsp& response_body);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_search_query(
-      rpc::context& ctx, const area_product_view_key_with_group& view_key, int32_t count, int32_t slot_id, int32_t ttl,
+      rpc::context& ctx, const area_product_view_key_with_group& view_key, int64_t count, int32_t slot_id, int32_t ttl,
       atfw::util::memory::strong_rc_ptr<search_index_view_cache>& index_cache, uint64_t seed, bool readonly);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_search_query_main_slot(
       rpc::context& ctx, atfw::util::memory::strong_rc_ptr<search_index_view_cache> index_cache,
-      const area_product_view_key_with_group& view_key, int32_t count, int32_t ttl, uint64_t seed);
+      const area_product_view_key_with_group& view_key, int64_t count, int32_t ttl, uint64_t seed);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_search_query_order(
       rpc::context& ctx, atfw::util::memory::strong_rc_ptr<search_index_view_cache> index_cache,
-      const area_product_view_key_with_group& view_key, int32_t count, uint64_t seed);
+      const area_product_view_key_with_group& view_key, int64_t count, uint64_t seed);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_get_orders(
       rpc::context& ctx, int32_t slot_id, int32_t ttl,
@@ -751,7 +694,7 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
       view_key_bound_;  // 价格搜索缓存
   std::atomic<size_t> lru_cache_search_count_;
 
-  atfw::util::memory::lru_map<int64_t, order_ticket_cache, std::hash<int64_t>, std::equal_to<int64_t>,
+  atfw::util::memory::lru_map<int64_t, order_ticket_cache, std::hash<int64_t>, std::equal_to<>,
                               atfw::util::memory::lru_map_option<atfw::util::memory::compat_strong_ptr_mode::kStrongRc>>
       lru_cache_order_detail_;
   // std::atomic<size_t> lru_cache_order_detail_count_;

@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -47,6 +48,26 @@ static uint64_t make_area_order_hash_key(int32_t area_code,
                                          atfw::trade::DTradeOrderTicketMeta::TypeCase order_type) noexcept {
   // 保留订单类型在原有哈希输入中的符号扩展。
   return (static_cast<uint64_t>(area_code) << 32U) | static_cast<uint64_t>(static_cast<int32_t>(order_type));
+}
+
+static XXH64_hash_t hash_search_rule_values(XXH64_hash_t seed, const atfw::trade::DTradeOrderTicketSearchRule &rule,
+                                            bool ignore_bound) noexcept {
+  const int32_t filters[] = {
+      rule.trade_market_id(), rule.major_index_type(), rule.minor_index_type(), static_cast<int32_t>(rule.price_mode()),
+      rule.min_rarity(),      rule.max_rarity(),
+  };
+  const auto &bound = rule.bound_exclude();
+  const int64_t prices_and_bound[] = {
+      rule.min_price(),
+      rule.max_price(),
+      ignore_bound ? 0 : bound.price(),
+      ignore_bound ? 0 : bound.recommend_score(),
+      ignore_bound ? 0 : bound.trade_order_ticket_id(),
+  };
+  char hash_buffer[sizeof(filters) + sizeof(prices_and_bound)];
+  std::memcpy(hash_buffer, filters, sizeof(filters));
+  std::memcpy(hash_buffer + sizeof(filters), prices_and_bound, sizeof(prices_and_bound));
+  return XXH64(hash_buffer, sizeof(hash_buffer), seed);
 }
 
 static XXH64_hash_t hash_custom_index_rules(XXH64_hash_t result,
@@ -698,24 +719,7 @@ TRADE_SDK_COMMON_API size_t product_label_view_key::hash_code() const noexcept {
     return static_cast<size_t>(result);
   }
 
-  {
-    char hash_buffer[(sizeof(int32_t) * 8) + (sizeof(int64_t) * 3)];
-    copy_buffer_into(hash_buffer, 0, rule_->trade_market_id());
-    copy_buffer_into(hash_buffer, sizeof(int32_t), rule_->major_index_type());
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 2, rule_->minor_index_type());
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 3, rule_->min_price());
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 4, rule_->max_price());
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 5, static_cast<int32_t>(rule_->price_mode()));
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 6, static_cast<int32_t>(rule_->min_rarity()));
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 7, static_cast<int32_t>(rule_->max_rarity()));
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 8, static_cast<int64_t>(rule_->bound_exclude().price()));
-    copy_buffer_into(hash_buffer, (sizeof(int32_t) * 8) + sizeof(int64_t),
-                     static_cast<int64_t>(rule_->bound_exclude().recommend_score()));
-    copy_buffer_into(hash_buffer, (sizeof(int32_t) * 8) + (sizeof(int64_t) * 2),
-                     rule_->bound_exclude().trade_order_ticket_id());
-
-    result = XXH64(hash_buffer, sizeof(hash_buffer), result);
-  }
+  result = hash_search_rule_values(result, *rule_, false);
 
   for (const auto &tag : rule_->item_tag()) {
     int32_t key = tag.label_type();
@@ -807,22 +811,7 @@ TRADE_SDK_COMMON_API size_t product_label_view_key::hash_code_ignore_bound_value
     return static_cast<size_t>(result);
   }
 
-  {
-    char hash_buffer[(sizeof(int32_t) * 8) + (sizeof(int64_t) * 3)];
-    copy_buffer_into(hash_buffer, 0, rule_->trade_market_id());
-    copy_buffer_into(hash_buffer, sizeof(int32_t), rule_->major_index_type());
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 2, rule_->minor_index_type());
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 3, rule_->min_price());
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 4, rule_->max_price());
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 5, static_cast<int32_t>(rule_->price_mode()));
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 6, static_cast<int32_t>(rule_->min_rarity()));
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 7, static_cast<int32_t>(rule_->max_rarity()));
-    copy_buffer_into(hash_buffer, sizeof(int32_t) * 8, 0);
-    copy_buffer_into(hash_buffer, (sizeof(int32_t) * 8) + sizeof(int64_t), 0);
-    copy_buffer_into(hash_buffer, (sizeof(int32_t) * 8) + (sizeof(int64_t) * 2), 0);
-
-    result = XXH64(hash_buffer, sizeof(hash_buffer), result);
-  }
+  result = hash_search_rule_values(result, *rule_, true);
 
   for (const auto &tag : rule_->item_tag()) {
     int32_t key = tag.label_type();

@@ -42,6 +42,24 @@ if(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS)
     fast
     TIMEOUT
     60)
+
+  project_add_rpc_unit_test(
+    TARGET
+    ${PROJECT_NAME}-trade-search-action-unit-test
+    COMPONENT
+    trade-search
+    CATEGORY
+    service
+    SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/trade_search_action_test.cpp"
+    LINK_LIBRARIES
+    service::tradesvr-search::private
+    FEATURES
+    SS
+    LABELS
+    fast
+    TIMEOUT
+    30)
 endif()
 
 project_add_normal_unit_test(

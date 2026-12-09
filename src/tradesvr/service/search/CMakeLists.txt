@@ -8,6 +8,7 @@ project_service_declare_instance(
   "${TRADE_SERVICE_INCLUDE_DIR}"
   HEADERS
   "logic/global_search_cache_manager.h"
+  "logic/action/trade_search_action_log.h"
   SOURCES
   "logic/global_search_cache_manager.cpp"
   MAIN_SOURCES

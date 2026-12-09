@@ -113,6 +113,33 @@ CASE_TEST(trade_sdk, custom_index_view_key_identity) {
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_sdk, search_view_hash_keeps_full_price_range) {
+  constexpr int64_t kUpperPriceBits = 4'294'967'296;
+  DTradeOrderTicketSearchRule rule;
+  rule.set_trade_market_id(9);
+  rule.set_min_price(10);
+  rule.set_max_price(kUpperPriceBits + 20);
+  const atfw::trade_api::product_label_view_key base{rule};
+
+  auto higher_minimum = rule;
+  higher_minimum.set_min_price(rule.min_price() + kUpperPriceBits);
+  const atfw::trade_api::product_label_view_key min_key{higher_minimum};
+  CASE_EXPECT_NE(base.hash_code(), min_key.hash_code());
+  CASE_EXPECT_NE(base.hash_code_ignore_bound_value(), min_key.hash_code_ignore_bound_value());
+
+  auto higher_maximum = rule;
+  higher_maximum.set_max_price(rule.max_price() + kUpperPriceBits);
+  const atfw::trade_api::product_label_view_key max_key{higher_maximum};
+  CASE_EXPECT_NE(base.hash_code(), max_key.hash_code());
+  CASE_EXPECT_NE(base.hash_code_ignore_bound_value(), max_key.hash_code_ignore_bound_value());
+
+  rule.mutable_bound_exclude()->set_price(kUpperPriceBits + 10);
+  const atfw::trade_api::product_label_view_key next_page{rule};
+  CASE_EXPECT_NE(base.hash_code(), next_page.hash_code());
+  CASE_EXPECT_EQ(base.hash_code_ignore_bound_value(), next_page.hash_code_ignore_bound_value());
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_sdk, custom_index_view_key_match) {
   atfw::trade::DTradeOrderTicketSearchRule rule;
   rule.set_major_index_type(11);
