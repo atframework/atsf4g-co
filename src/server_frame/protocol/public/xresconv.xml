@@ -69,19 +69,19 @@
       <scheme name="ProtoName" desc="协议名">atframework.shared.config.ExcelOrbitClientTemplate</scheme>
       <scheme name="OutputFile" desc="输出文件名">Both/orbit_client_template.bytes</scheme>
     </item>
-    <item name="MarketSettings" cat="trade" class="client server">
+    <item name="MarketSettings" cat="trade" class="all">
       <scheme name="DataSource" desc="数据源(文件名|表名|数据起始行号,数据起始列号)">TradeMarket.xlsx|MarketSettings|4,1</scheme>
       <scheme name="ProtoName" desc="协议名">atframework.shared.config.ExcelTradeMarket</scheme>
       <scheme name="OutputFile" desc="输出文件名">Both/trade_market.bytes</scheme>
       <scheme name="KeyRow" desc="scheme模式参数-Key行号">3</scheme>
     </item>
-    <item name="ValidTime" cat="trade" class="client server">
+    <item name="ValidTime" cat="trade" class="all">
       <scheme name="DataSource" desc="数据源(文件名|表名|数据起始行号,数据起始列号)">TradeMarket.xlsx|ValidTime|4,1</scheme>
       <scheme name="ProtoName" desc="协议名">atframework.shared.config.ExcelTradeValidTime</scheme>
       <scheme name="OutputFile" desc="输出文件名">Both/trade_valid_time.bytes</scheme>
       <scheme name="KeyRow" desc="scheme模式参数-Key行号">3</scheme>
     </item>
-    <item name="Commodity" cat="trade" class="client server">
+    <item name="Commodity" cat="trade" class="all">
       <scheme name="DataSource" desc="数据源(文件名|表名|数据起始行号,数据起始列号)">TradeMarket.xlsx|Commodity|4,1</scheme>
       <scheme name="ProtoName" desc="协议名">atframework.shared.config.ExcelTradeCommodity</scheme>
       <scheme name="OutputFile" desc="输出文件名">Both/trade_commodity.bytes</scheme>
@@ -92,12 +92,12 @@
       <scheme name="ProtoName" desc="协议名">atframework.shared.config.ExcelTradeSellDelay</scheme>
       <scheme name="OutputFile" desc="输出文件名">Both/trade_sell_delay.bytes</scheme>
     </item>
-    <item name="StandardPrice" cat="trade" class="client server">
+    <item name="StandardPrice" cat="trade" class="all">
       <scheme name="DataSource" desc="数据源(文件名|表名|数据起始行号,数据起始列号)">TradeMarket.xlsx|StandardPrice|3,1</scheme>
       <scheme name="ProtoName" desc="协议名">atframework.shared.config.ExcelTradeStandardPrice</scheme>
       <scheme name="OutputFile" desc="输出文件名">Both/trade_standard_price.bytes</scheme>
     </item>
-    <item name="ValidPrice" cat="trade" class="client server">
+    <item name="ValidPrice" cat="trade" class="all">
       <scheme name="DataSource" desc="数据源(文件名|表名|数据起始行号,数据起始列号)">TradeMarket.xlsx|ValidPrice|3,1</scheme>
       <scheme name="ProtoName" desc="协议名">atframework.shared.config.ExcelTradeValidPrice</scheme>
       <scheme name="OutputFile" desc="输出文件名">Both/trade_valid_price.bytes</scheme>

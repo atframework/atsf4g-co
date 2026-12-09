@@ -48,8 +48,7 @@ message ExcelTradeMarket {
     indexes: { fields: "calculate_pool_id" index_type: EN_INDEX_KL }
     indexes: { fields: "group_id" index_type: EN_INDEX_KL }
 
-    tags: "server"
-    tags: "client"
+    tags: "all"
   };
 
   int32 id = 1 [(org.xresloader.field_unique_tag) = "id"];
@@ -96,8 +95,7 @@ message ExcelTradeCommodity {
     indexes: { fields: "id" fields: "market_id" index_type: EN_INDEX_KV allow_not_found: true }
     indexes: { fields: "market_id" fields: "item_id" index_type: EN_INDEX_KL allow_not_found: true }
     indexes: { fields: "market_id" sort_by: "id" index_type: EN_INDEX_KL }
-    tags: "server"
-    tags: "client"
+    tags: "all"
   };
   int32 id = 1 [(org.xresloader.field_unique_tag) = "id_market_id"];
   int32 item_id = 2 [
@@ -140,8 +138,7 @@ message ExcelTradeValidTime {
     file_path: "trade_valid_time.bytes"
     indexes: { fields: "id" index_type: EN_INDEX_KV }
 
-    tags: "server"
-    tags: "client"
+    tags: "all"
   };
 
   int32 id = 1 [(org.xresloader.field_unique_tag) = "id"];
@@ -154,8 +151,7 @@ message ExcelTradeStandardPrice {
     file_path: "trade_standard_price.bytes"
     indexes: { fields: "id" index_type: EN_INDEX_KV }
 
-    tags: "server"
-    tags: "client"
+    tags: "all"
   };
 
   int32 id = 1 [(org.xresloader.field_unique_tag) = "id"];
@@ -167,8 +163,7 @@ message ExcelTradeValidPrice {
     file_path: "trade_valid_price.bytes"
     indexes: { fields: "id" index_type: EN_INDEX_KL }
 
-    tags: "server"
-    tags: "client"
+    tags: "all"
   };
 
   int32 id = 1;
@@ -230,7 +225,6 @@ message ExcelTradeAuctionRecommend {
     indexes: { fields: "group_id" index_type: EN_INDEX_KV }
 
     tags: "server"
-    tags: "client"
   };
   int32 group_id = 1 [(org.xresloader.field_unique_tag) = "group_id"];
   repeated ExcelTradeAuctionRecommendPosition position = 2 [(org.xresloader.field_separator) = ";"];
@@ -254,7 +248,6 @@ message ExcelTradeHomogeneousRecommend {
     indexes: { fields: "group_id" index_type: EN_INDEX_KV }
 
     tags: "server"
-    tags: "client"
   };
   int32 group_id = 1 [(org.xresloader.field_unique_tag) = "group_id"];
   repeated ExcelTradeHomogeneousRecommendRule recommend_rule = 2 [(org.xresloader.field_separator) = ";"];
