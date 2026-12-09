@@ -66,6 +66,11 @@
 #include "dispatcher/task_type_traits.h"
 #include "rpc/telemetry/opentelemetry_utility.h"
 
+#if defined(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS) && PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS
+#  include "testing/unit_test_case_cleanup.h"
+#  include "testing/unit_test_global_register.h"
+#endif
+
 #if defined(max)
 #  undef max
 #endif
@@ -683,6 +688,42 @@ static size_t calcute_permille(size_t a, size_t b) {
   return a * kScale / b;
 }
 
+static trade_order_ticket_price_index_key make_search_view_price_bound_key(
+    const global_search_cache_manager::area_product_view_key_with_group& view_key) noexcept {
+  return view_key.view_key.make_price_bound_key(view_key.view_key.get_label_view().get_search_rule().price_mode());
+}
+
+static global_search_cache_manager::area_product_view_key_with_group make_search_view_group_key(
+    const global_search_cache_manager::area_product_view_key_with_group& view_key) {
+  // 一级键只移除分页游标，保留 price_mode、价格范围和其他过滤条件。
+  auto search_rule = view_key.view_key.get_label_view().get_search_rule();
+  search_rule.clear_bound_exclude();
+  return global_search_cache_manager::area_product_view_key_with_group{
+      view_key.group_id, atfw::trade_api::area_product_view_key{view_key.view_key.get_area_code(),
+                                                                view_key.view_key.get_order_type(), search_rule}};
+}
+
+template <class ViewKeyBoundMap>
+static void erase_search_view_bound(ViewKeyBoundMap& view_key_bound,
+                                    const global_search_cache_manager::area_product_view_key_with_group& view_key,
+                                    const trade_order_ticket_price_index_key& bound_key) {
+  auto view_iter = view_key_bound.find(view_key);
+  if (view_iter == view_key_bound.end()) {
+    return;
+  }
+
+  view_iter->second.sort_bound_data.erase(bound_key);
+  if (view_iter->second.sort_bound_data.empty()) {
+    view_key_bound.erase(view_iter);
+  }
+}
+
+template <class ViewKeyBoundMap>
+static void erase_search_view_price_bound(
+    ViewKeyBoundMap& view_key_bound, const global_search_cache_manager::area_product_view_key_with_group& view_key) {
+  erase_search_view_bound(view_key_bound, view_key, make_search_view_price_bound_key(view_key));
+}
+
 static trade_order_ticket_price_index_key get_order_ticket_price_index(atfw::trade::EnTradePriceMode price_mode,
                                                                        const atfw::trade::DTradeOrderTicketMeta& meta) {
   return trade_order_ticket_price_index_key{price_mode, meta};
@@ -690,7 +731,7 @@ static trade_order_ticket_price_index_key get_order_ticket_price_index(atfw::tra
 
 static trade_order_ticket_recommend_score_index_key get_order_ticket_recommend_score_index_key(
     const atfw::trade::DTradeOrderTicketMeta& meta) {
-  return trade_order_ticket_recommend_score_index_key{atfw::trade::EN_TRADE_PRICE_MODE_CURRENT, meta};
+  return trade_order_ticket_recommend_score_index_key{meta.recommend_price_mode(), meta};
 }
 
 static std::string collect_order_ticket_id(
@@ -815,8 +856,8 @@ struct order_ticket_map_key_getter<global_trade_order_ticket_recommend_score_ind
   }
 
   static global_trade_order_ticket_recommend_score_index_key get_meta_index_key(
-      const atfw::trade::DTradeOrderTicketMeta& meta, atfw::trade::EnTradePriceMode price_mode) {
-    return global_trade_order_ticket_recommend_score_index_key{price_mode, meta};
+      const atfw::trade::DTradeOrderTicketMeta& meta, atfw::trade::EnTradePriceMode /*price_mode*/) {
+    return get_order_ticket_recommend_score_index_key(meta);
   }
 };
 
@@ -826,6 +867,9 @@ static bool check_order_ticket_match(std::chrono::system_clock::time_point now,
                                      const atfw::trade::DTradeOrderTicketMeta& meta,
                                      const atfw::trade::DTradeOrderTicketSearchRule* rule) {
   int64_t price = atfw::trade_api::get_order_ticket_price(price_mode, meta);
+  if (atfw::trade::EN_TRADE_PRICE_MODE_FIXED == price_mode && meta.has_auction_order() && price <= 0) {
+    return false;
+  }
   if (nullptr != rule) {
     if (rule->min_price() >= 0 && price < rule->min_price()) {
       return false;
@@ -1369,6 +1413,51 @@ struct global_search_cache_manager_internal_utility {
 
     RPC_RETURN_VOID;
   }
+
+#if defined(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS) && PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS
+  static void reset_for_unit_test(global_search_cache_manager& manager) {
+    manager.need_cleanup_index_groups_ = false;
+    manager.next_leak_checking_timepoint_ = std::chrono::system_clock::from_time_t(0);
+    manager.need_rebuild_tradesvr_order_recommend_groups_ = true;
+    manager.need_rebuild_tradesvr_order_search_groups_ = true;
+    manager.tradesvr_order_recommend_groups_.clear();
+    manager.tradesvr_order_search_groups_.clear();
+
+    manager.lru_cache_search_.clear();
+    manager.view_key_bound_.clear();
+    manager.lru_cache_search_count_.store(0, std::memory_order_release);
+
+    manager.lru_cache_order_detail_.clear();
+    manager.lru_cache_order_detail_count_second_count_.store(0, std::memory_order_release);
+    manager.lru_cache_order_detail_count_minute_count_.store(0, std::memory_order_release);
+    manager.last_second_clear_timepoint_ = 0;
+    manager.last_minute_clear_timepoint_ = 0;
+
+    manager.lru_cache_product_detail_.clear();
+    manager.lru_cache_product_detail_count_.store(0, std::memory_order_release);
+
+    for (size_t i = 0; i < static_cast<size_t>(global_search_cache_manager::recommend_order_ticket_kind::kMax); ++i) {
+      manager.lru_cache_recomend_order_ticket_default_[i].clear();
+      manager.lru_cache_recomend_order_ticket_view_[i].clear();
+      manager.recommend_order_ticket_lower_bound_view_[i].clear();
+    }
+
+    manager.product_query_expire_list_.clear();
+    manager.product_query_group_cache_.clear();
+    manager.standard_price_query_expire_list_.clear();
+    manager.standard_price_query_group_cache_.clear();
+
+    global_search_cache_manager::init_stats_group(manager.stats_search_);
+    global_search_cache_manager::init_stats_group(manager.stats_recommend_order_ticket_);
+    global_search_cache_manager::init_stats_group(manager.stats_query_product_);
+    global_search_cache_manager::init_stats_group(manager.stats_order_);
+    global_search_cache_manager::init_stats_group(manager.stats_product_);
+    global_search_cache_manager::init_stats_group(manager.stats_standard_price_);
+    manager.stats_page_zero_cache_hit_count_sum_.store(0, std::memory_order_release);
+    manager.stats_page_zero_cache_miss_count_sum_.store(0, std::memory_order_release);
+    manager.market_id_anchoring_base_rate_map_.clear();
+  }
+#endif
 };
 
 global_search_cache_manager::area_product_view_key_with_group::area_product_view_key_with_group(
@@ -1554,9 +1643,7 @@ int global_search_cache_manager::tick() {
   bool update_count = false;
   while (!lru_cache_search_.empty()) {
     if (!lru_cache_search_.front().second) {
-      view_key_bound_[lru_cache_search_.front().first].sort_bound_data.erase(
-          // TODO(owent): 一口价支持
-          lru_cache_search_.front().first.view_key.make_price_bound_key(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT));
+      erase_search_view_price_bound(view_key_bound_, lru_cache_search_.front().first);
       lru_cache_search_.pop_front();
       ++stats_search_.minute.remove_cache_count;
       ++stats_search_.hour.remove_cache_count;
@@ -1568,9 +1655,7 @@ int global_search_cache_manager::tick() {
     }
 
     if (lru_cache_search_.front().second->expired_timepoint < now) {
-      view_key_bound_[lru_cache_search_.front().first].sort_bound_data.erase(
-          // TODO(owent): 一口价支持
-          lru_cache_search_.front().first.view_key.make_price_bound_key(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT));
+      erase_search_view_price_bound(view_key_bound_, lru_cache_search_.front().first);
       lru_cache_search_.pop_front();
       ++stats_search_.minute.remove_cache_count;
       ++stats_search_.hour.remove_cache_count;
@@ -1848,22 +1933,19 @@ void global_search_cache_manager::leak_checking_global_index(rpc::context& ctx) 
   for (const auto& view_key : lru_cache_search_) {
     auto view_iter = price_view_bound_set.find(view_key.first);
     if (view_iter != price_view_bound_set.end()) {
-      view_iter->second.erase(view_key.first.view_key.make_price_bound_key(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT));
+      view_iter->second.erase(make_search_view_price_bound_key(view_key.first));
     }
   }
 
   for (auto& invalid_view_key : price_view_bound_set) {
     for (const auto& invalid_view_bound : invalid_view_key.second) {
-      view_key_bound_[invalid_view_key.first].sort_bound_data.erase(invalid_view_bound);
+      erase_search_view_bound(view_key_bound_, invalid_view_key.first, invalid_view_bound);
 
       send_index_leak_notification(ctx, invalid_view_key.first.view_key.get_area_code(),
                                    invalid_view_key.first.view_key.get_label_view().get_search_rule().trade_market_id(),
                                    static_cast<int32_t>(invalid_view_key.first.group_id),
                                    invalid_view_key.first.view_key.get_order_type(),
                                    "global_search_cache_manager::view_key_bound_");
-      if (view_key_bound_[invalid_view_key.first].sort_bound_data.empty()) {
-        view_key_bound_.erase(invalid_view_key.first);
-      }
     }
   }
 
@@ -2216,15 +2298,14 @@ rpc::result_code_type global_search_cache_manager::recommend_order_ticket(
       do {
         const atfw::trade::DTradeOrderTicketSearchRule* search_rule = nullptr;
         atfw::trade::EnTradePriceMode price_mode = atfw::trade::EN_TRADE_PRICE_MODE_CURRENT;
-        global_trade_order_ticket_recommend_score_index_key search_bound =
-            global_trade_order_ticket_recommend_score_index_key::min(price_mode);
         if (cache_group.view_keys[i]) {
           search_rule = &cache_group.view_keys[i]->view_key.get_label_view().get_search_rule();
           price_mode = search_rule->price_mode();
-          if (search_rule->has_bound_exclude()) {
-            search_bound = global_trade_order_ticket_recommend_score_index_key{search_rule->bound_exclude()};
-          }
         }
+        global_trade_order_ticket_recommend_score_index_key search_bound =
+            search_rule != nullptr && search_rule->has_bound_exclude()
+                ? global_trade_order_ticket_recommend_score_index_key{search_rule->bound_exclude()}
+                : global_trade_order_ticket_recommend_score_index_key::min(price_mode);
 
         // 2.1，判断缓存bound对应orders是否满足（包含零页索引）
         auto check_res = check_reuse_recommend_order_tickets_bound_view_cache(
@@ -2273,16 +2354,14 @@ rpc::result_code_type global_search_cache_manager::recommend_order_ticket(
       do {
         const atfw::trade::DTradeOrderTicketSearchRule* search_rule = nullptr;
         atfw::trade::EnTradePriceMode price_mode = atfw::trade::EN_TRADE_PRICE_MODE_CURRENT;
-        global_trade_order_ticket_recommend_score_index_key search_bound =
-            global_trade_order_ticket_recommend_score_index_key::min(price_mode);
         if (batch_cache.second.view_key) {
           search_rule = &batch_cache.second.view_key->view_key.get_label_view().get_search_rule();
           price_mode = search_rule->price_mode();
-
-          if (search_rule->has_bound_exclude()) {
-            search_bound = global_trade_order_ticket_recommend_score_index_key{search_rule->bound_exclude()};
-          }
         }
+        global_trade_order_ticket_recommend_score_index_key search_bound =
+            search_rule != nullptr && search_rule->has_bound_exclude()
+                ? global_trade_order_ticket_recommend_score_index_key{search_rule->bound_exclude()}
+                : global_trade_order_ticket_recommend_score_index_key::min(price_mode);
 
         // 2.1，判断缓存bound对应orders是否满足（包含零页索引）
         auto check_res = check_reuse_recommend_order_tickets_bound_view_cache(
@@ -2501,17 +2580,16 @@ rpc::result_code_type global_search_cache_manager::search_query(rpc::context& ct
       break;
     }
 
-    // 通过Bound查询最接近的区块
-    const auto& bound_data = view_key_bound_[view_key].sort_bound_data;
+    // 通过Bound查询最接近的区块，不在只读查找时创建空分组
     area_product_view_key_with_group product_view_key{view_key.group_id, view_key.view_key.make_page_start()};
     bool page_zero = true;
-    if (bound_data.empty()) {
+    auto view_bound_iter = view_key_bound_.find(view_key);
+    if (view_bound_iter == view_key_bound_.end() || view_bound_iter->second.sort_bound_data.empty()) {
       // 为空 直接从第一页开始找 make_page_start
     } else {
       // 非空 找最接近
-      // TODO(owent): 一口价支持
-      auto bound_iter =
-          bound_data.upper_bound(view_key.view_key.make_price_bound_key(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT));
+      const auto& bound_data = view_bound_iter->second.sort_bound_data;
+      auto bound_iter = bound_data.upper_bound(make_search_view_price_bound_key(view_key));
       if (bound_iter == bound_data.begin()) {
         // 先从第一页开始找 make_page_start
       } else {
@@ -3169,6 +3247,7 @@ mutable_query_product_cache_from_default_set(
 
     timer_list.push_back({
         new_cache->expired_timepoint,
+        // 这里的owner是个指针，生命周期跟随 lifetime
         [lifetime, watcher, owner, key, search_bound] {
           // remove callback from timer
           auto ptr = watcher.lock();
@@ -3278,6 +3357,7 @@ mutable_query_product_cache_from_view_set(
 
     timer_list.push_back({
         new_cache->expired_timepoint,
+        // 这里的owner是个指针，生命周期跟随 lifetime
         [lifetime, watcher, owner, with_view, search_bound] {
           // remove callback from timer
           auto ptr = watcher.lock();
@@ -3430,6 +3510,7 @@ mutable_query_standard_price_cache_from_default_set(
 
     timer_list.push_back({
         new_cache->expired_timepoint,
+        // 这里的owner是个指针，生命周期跟随 lifetime
         [lifetime, watcher, owner, key] {
           // remove callback from timer
           auto ptr = watcher.lock();
@@ -3529,6 +3610,7 @@ mutable_query_standard_price_cache_from_view_set(
 
     timer_list.push_back({
         new_cache->expired_timepoint,
+        // 这里的owner是个指针，生命周期跟随 lifetime
         [lifetime, watcher, owner, with_view] {
           // remove callback from timer
           auto ptr = watcher.lock();
@@ -5405,7 +5487,7 @@ rpc::result_code_type global_search_cache_manager::internal_query_standard_price
                               *response_body.mutable_result()->mutable_query_standard_price_result(), true);
   }
 
-  RPC_RETURN_CODE(0);
+  RPC_RETURN_CODE(rpc_rsp_body->result_code());
 }
 
 rpc::result_code_type global_search_cache_manager::internal_query_standard_price_as_main(
@@ -5596,7 +5678,7 @@ rpc::result_code_type global_search_cache_manager::internal_query_standard_price
     }
   }
 
-  RPC_RETURN_CODE(0);
+  RPC_RETURN_CODE(ret);
 }
 
 rpc::result_code_type global_search_cache_manager::internal_search_query(
@@ -5613,9 +5695,7 @@ rpc::result_code_type global_search_cache_manager::internal_search_query(
     }
 
     if (!cache_iter->second) {
-      // TODO(owent): 一口价支持
-      view_key_bound_[view_key].sort_bound_data.erase(
-          view_key.view_key.make_price_bound_key(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT));
+      erase_search_view_price_bound(view_key_bound_, view_key);
       lru_cache_search_.erase(cache_iter);
 
       lru_cache_search_count_.store(lru_cache_search_.size(), std::memory_order_release);
@@ -5631,9 +5711,8 @@ rpc::result_code_type global_search_cache_manager::internal_search_query(
   if (!index_cache) {
     index_cache = atfw::util::memory::make_strong_rc<search_index_view_cache>();
     if (index_cache) {
-      // TODO(owent): 一口价支持
-      view_key_bound_[view_key].sort_bound_data.insert(
-          {view_key.view_key.make_price_bound_key(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT), view_key});
+      view_key_bound_[make_search_view_group_key(view_key)].sort_bound_data.insert(
+          {make_search_view_price_bound_key(view_key), view_key});
       lru_cache_search_.insert_key_value(view_key, index_cache);
       index_cache->more_data = false;
 
@@ -5909,7 +5988,8 @@ rpc::result_code_type global_search_cache_manager::internal_search_query_order(
         (*index_cache->response).orders.insert_or_assign(price_key, order_meta);
         ++insert_order_count;
       }
-      if (response_body->query_has_more_data() && current_last_price_index < min_last_price_index) {
+      if (response_body->query_has_more_data() && current_last_price_index.is_valid() &&
+          current_last_price_index < min_last_price_index) {
         min_last_price_index = current_last_price_index;
       }
 
@@ -6547,9 +6627,12 @@ void global_search_cache_manager::init_stats_group(stats_group& group) {
   group.sum.cache_miss_count.store(0, std::memory_order_release);
 }
 
-void global_search_cache_manager::update_stats_group(stats_group& group, gsl::string_view group_name) {
+size_t global_search_cache_manager::update_stats_group(stats_group& group, gsl::string_view group_name) {
   time_t stats_timepoint = std::chrono::system_clock::to_time_t(logic_server_get_current_tick_context().logical_now()) /
                            atfw::util::time::time_utility::MINITE_SECONDS;
+  const size_t sum_hit_rate = calcute_permille(group.sum.cache_hit_count.load(std::memory_order_acquire),
+                                               group.sum.cache_hit_count.load(std::memory_order_acquire) +
+                                                   group.sum.cache_miss_count.load(std::memory_order_acquire));
 
   FWLOGWARNING(
       "[STATISTICS] - ({}):\n\tLast minute: add cache: {}, remove cache: {}, cache hit: {}, cache miss: {}, "
@@ -6580,18 +6663,17 @@ void global_search_cache_manager::update_stats_group(stats_group& group, gsl::st
                         group.day.cache_miss_count.load(std::memory_order_acquire))),
       group.sum.add_cache_count, group.sum.remove_cache_count,
       group.sum.cache_hit_count.load(std::memory_order_acquire),
-      group.sum.cache_miss_count.load(std::memory_order_acquire),
-      calcute_permille(group.sum.cache_hit_count.load(std::memory_order_acquire),
-                       (group.sum.cache_hit_count.load(std::memory_order_acquire) +
-                        group.day.cache_miss_count.load(std::memory_order_acquire))));
+      group.sum.cache_miss_count.load(std::memory_order_acquire), sum_hit_rate);
 
   group.minute.timepoint = stats_timepoint;
   group.minute.add_cache_count = 0;
   group.minute.remove_cache_count = 0;
   group.minute.cache_hit_count.store(0, std::memory_order_release);
   group.minute.cache_miss_count.store(0, std::memory_order_release);
-  if (stats_timepoint != group.hour.timepoint) {
-    group.hour.timepoint = stats_timepoint;
+  const time_t hour_timepoint =
+      stats_timepoint / (atfw::util::time::time_utility::HOUR_SECONDS / atfw::util::time::time_utility::MINITE_SECONDS);
+  if (hour_timepoint != group.hour.timepoint) {
+    group.hour.timepoint = hour_timepoint;
     group.hour.add_cache_count = 0;
     group.hour.remove_cache_count = 0;
     group.hour.cache_hit_count.store(0, std::memory_order_release);
@@ -6607,6 +6689,8 @@ void global_search_cache_manager::update_stats_group(stats_group& group, gsl::st
       group.day.cache_miss_count.store(0, std::memory_order_release);
     }
   }
+
+  return sum_hit_rate;
 }
 
 void global_search_cache_manager::build_recommend_order_ticket_order_group() const {
@@ -7029,3 +7113,16 @@ void global_search_cache_manager::setup_metrics() {
                         std::memory_order_acquire)));
       });
 }
+
+#if defined(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS) && PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS
+namespace {
+ATFW_SERVER_FRAME_TESTING_SETUP(tradesvr_search_global_cache_cleanup_registered) {
+  server_frame_unit_test_register_case_cleanup(
+      "tradesvr-search.global_search_cache_manager", kUnitTestCaseCleanupLevelServiceCache, [] {
+        if (!global_search_cache_manager::is_instance_destroyed()) {
+          global_search_cache_manager_internal_utility::reset_for_unit_test(*global_search_cache_manager::me());
+        }
+      });
+}
+}  // namespace
+#endif

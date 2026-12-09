@@ -52,11 +52,17 @@ static uint64_t make_area_order_hash_key(int32_t area_code,
 
 static XXH64_hash_t hash_search_rule_values(XXH64_hash_t seed, const atfw::trade::DTradeOrderTicketSearchRule &rule,
                                             bool ignore_bound) noexcept {
-  const int32_t filters[] = {
-      rule.trade_market_id(), rule.major_index_type(), rule.minor_index_type(), static_cast<int32_t>(rule.price_mode()),
-      rule.min_rarity(),      rule.max_rarity(),
-  };
   const auto &bound = rule.bound_exclude();
+  const int32_t filters[] = {
+      rule.trade_market_id(),
+      rule.major_index_type(),
+      rule.minor_index_type(),
+      static_cast<int32_t>(rule.price_mode()),
+      rule.min_rarity(),
+      rule.max_rarity(),
+      ignore_bound ? 0 : bound.rarity(),
+      ignore_bound ? 0 : static_cast<int32_t>(bound.price_mode()),
+  };
   const int64_t prices_and_bound[] = {
       rule.min_price(),
       rule.max_price(),
@@ -1096,11 +1102,11 @@ TRADE_SDK_COMMON_API bool product_label_view_key::operator==(const product_label
 TRADE_SDK_COMMON_API bool product_label_view_key::equal(const product_label_view_key &l,
                                                         const product_label_view_key &r, bool ignore_bound_exclude,
                                                         bool ignore_bound_value) noexcept {
-  if (!ignore_bound_exclude && !ignore_bound_value && l.hash_code_ != r.hash_code_) {
+  if (!ignore_bound_exclude && !ignore_bound_value && l.hash_code() != r.hash_code()) {
     return false;
   }
 
-  if (l.hash_code_ignore_bound_value_ != r.hash_code_ignore_bound_value_) {
+  if (l.hash_code_ignore_bound_value() != r.hash_code_ignore_bound_value()) {
     return false;
   }
 
@@ -1162,6 +1168,14 @@ TRADE_SDK_COMMON_API bool product_label_view_key::equal(const atfw::trade::DTrad
         }
 
         if (l.bound_exclude().trade_order_ticket_id() != r.bound_exclude().trade_order_ticket_id()) {
+          return false;
+        }
+
+        if (l.bound_exclude().rarity() != r.bound_exclude().rarity()) {
+          return false;
+        }
+
+        if (l.bound_exclude().price_mode() != r.bound_exclude().price_mode()) {
           return false;
         }
       }

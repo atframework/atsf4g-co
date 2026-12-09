@@ -170,7 +170,6 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
 
   struct search_index_view_cache {
     std::chrono::system_clock::time_point expired_timepoint;
-    // TODO(owent): 多个price_mode
     atfw::util::memory::strong_rc_ptr<global_search_index_view_data> response;
     task_type_trait::task_type io_task;
     bool io_task_main_slot = false;
@@ -180,7 +179,6 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
   };
 
   struct search_index_view_bound_group {
-    // TODO(owent): 多个price_mode
     absl::btree_map<atfw::trade_api::trade_order_ticket_price_index_key, area_product_view_key_with_group>
         sort_bound_data;
     inline search_index_view_bound_group() noexcept {}
@@ -651,7 +649,7 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
   void leak_checking_global_index(rpc::context& ctx);
   void cleanup_invalid_index_groups();
   static void init_stats_group(stats_group& group);
-  static void update_stats_group(stats_group& group, gsl::string_view group_name);
+  static size_t update_stats_group(stats_group& group, gsl::string_view group_name);
 
   void build_recommend_order_ticket_order_group() const;
   void foreach_recommend_order_ticket_order_group(
@@ -672,6 +670,9 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
   friend struct global_query_standard_price_combine_existed_cache;
   friend struct global_query_standard_price_combine_existed_group;
   friend struct global_search_cache_manager_internal_utility;
+#if defined(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS) && PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS
+  friend struct global_search_cache_manager_test_accessor;
+#endif
 
   bool need_cleanup_index_groups_;
   std::chrono::system_clock::time_point next_leak_checking_timepoint_;

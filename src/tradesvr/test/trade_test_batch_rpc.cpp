@@ -140,6 +140,42 @@ CASE_TEST(trade_sdk, search_view_hash_keeps_full_price_range) {
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_sdk, search_view_bound_exclude_distinguishes_price_mode_and_rarity) {
+  DTradeOrderTicketSearchRule rule;
+  rule.set_trade_market_id(9);
+  rule.set_price_mode(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT);
+  auto* bound = rule.mutable_bound_exclude();
+  bound->set_recommend_score(50);
+  bound->set_price(150);
+  bound->set_trade_order_ticket_id(1001);
+  bound->set_rarity(3);
+  bound->set_price_mode(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT);
+  const atfw::trade_api::product_label_view_key base{rule};
+
+  auto fixed_bound_rule = rule;
+  fixed_bound_rule.mutable_bound_exclude()->set_price_mode(atfw::trade::EN_TRADE_PRICE_MODE_FIXED);
+  const atfw::trade_api::product_label_view_key fixed_bound{fixed_bound_rule};
+  CASE_EXPECT_FALSE(atfw::trade_api::product_label_view_key::equal(base, fixed_bound));
+  CASE_EXPECT_NE(base.hash_code(), fixed_bound.hash_code());
+  CASE_EXPECT_TRUE(atfw::trade_api::product_label_view_key::equal(base, fixed_bound, true, true));
+  CASE_EXPECT_EQ(base.hash_code_ignore_bound_value(), fixed_bound.hash_code_ignore_bound_value());
+
+  auto rarity_bound_rule = rule;
+  rarity_bound_rule.mutable_bound_exclude()->set_rarity(4);
+  const atfw::trade_api::product_label_view_key rarity_bound{rarity_bound_rule};
+  CASE_EXPECT_FALSE(atfw::trade_api::product_label_view_key::equal(base, rarity_bound));
+  CASE_EXPECT_NE(base.hash_code(), rarity_bound.hash_code());
+  CASE_EXPECT_TRUE(atfw::trade_api::product_label_view_key::equal(base, rarity_bound, true, true));
+  CASE_EXPECT_EQ(base.hash_code_ignore_bound_value(), rarity_bound.hash_code_ignore_bound_value());
+
+  using recommend_key_t = atfw::trade_api::trade_order_ticket_recommend_score_index_key;
+  const recommend_key_t current_key{50, 150, 1001, 3, atfw::trade::EN_TRADE_PRICE_MODE_CURRENT};
+  const recommend_key_t fixed_key{50, 150, 1001, 3, atfw::trade::EN_TRADE_PRICE_MODE_FIXED};
+  CASE_EXPECT_FALSE(current_key == fixed_key);
+  CASE_EXPECT_NE(recommend_key_t::hash_type()(current_key), recommend_key_t::hash_type()(fixed_key));
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_sdk, custom_index_view_key_match) {
   atfw::trade::DTradeOrderTicketSearchRule rule;
   rule.set_major_index_type(11);

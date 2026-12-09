@@ -130,11 +130,12 @@ trade_order_ticket_recommend_score_index_key::get_invalid_instance() noexcept {
 
 TRADE_SDK_COMMON_API size_t trade_order_ticket_recommend_score_index_key::hash_type::operator()(
     const trade_order_ticket_recommend_score_index_key& input) const noexcept {
-  char hash_buffer[sizeof(int64_t) * 4];
+  char hash_buffer[sizeof(int64_t) * 5];
   copy_buffer_into(hash_buffer, 0, input.recommend_score);
   copy_buffer_into(hash_buffer, sizeof(int64_t), input.price);
   copy_buffer_into(hash_buffer, sizeof(int64_t) * 2, input.order_ticket_id);
   copy_buffer_into(hash_buffer, sizeof(int64_t) * 3, static_cast<int64_t>(input.rarity));
+  copy_buffer_into(hash_buffer, sizeof(int64_t) * 4, static_cast<int64_t>(input.price_mode));
   return static_cast<size_t>(XXH64(hash_buffer, sizeof(hash_buffer), 803000031));
 }
 

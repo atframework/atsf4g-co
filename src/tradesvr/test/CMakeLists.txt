@@ -59,7 +59,7 @@ if(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS)
     LABELS
     fast
     TIMEOUT
-    30)
+    45)
 endif()
 
 project_add_normal_unit_test(

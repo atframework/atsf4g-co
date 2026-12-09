@@ -4903,6 +4903,15 @@ CASE_TEST(atgateway_protocol_sdk, ml_kem_handshake_post_refresh_and_reconnect) {
     }
   }
 
+  const auto &algorithm_names = libatgw_protocol_sdk::get_all_key_exchange_algorithm_names();
+  const bool has_kem_algorithm =
+      std::any_of(algorithm_names.begin(), algorithm_names.end(),
+                  [](const std::string &name) { return name.size() >= 4 && name.compare(0, 4, "kem:") == 0; });
+  if (has_kem_algorithm) {
+    CASE_EXPECT_GT(tested_count, static_cast<size_t>(0));
+  } else {
+    CASE_MSG_INFO() << "No ML-KEM algorithm is supported by the active crypto backend, skipping coverage assertion\n";
+  }
   CASE_MSG_INFO() << "atgateway ML-KEM end-to-end tests passed for " << tested_count << " algorithm(s)\n";
 }
 
