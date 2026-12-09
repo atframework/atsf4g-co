@@ -25,7 +25,7 @@ namespace metrics {
 
 class PrometheusFileBackend;
 
-class PrometheusFileExporter : public ::opentelemetry::sdk::metrics::PushMetricExporter {
+class ATFW_UTIL_SYMBOL_VISIBLE PrometheusFileExporter : public ::opentelemetry::sdk::metrics::PushMetricExporter {
  public:
   /**
    * Constructor - binds an exposer and collector to the exporter

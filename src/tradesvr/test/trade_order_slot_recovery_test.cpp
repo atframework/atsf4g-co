@@ -5604,8 +5604,8 @@ CASE_TEST(trade_order, finished_transaction_records_survive_reload_and_expire_in
     CASE_EXPECT_TRUE(ticket->has_finished_transaction(ctx, first_uuid));
     CASE_EXPECT_TRUE(ticket->has_finished_transaction(ctx, second_uuid));
     CASE_EXPECT_EQ(0U, ticket->get_transaction_handle()->get_finished_transactions().count(second_uuid));
-    CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(prepare_order_settlement(ctx, sale, second_uuid, worker, worker_name,
-                                                                     second, true)));
+    CASE_EXPECT_EQ(
+        0, RPC_AWAIT_CODE_RESULT(prepare_order_settlement(ctx, sale, second_uuid, worker, worker_name, second, true)));
 
     // Recovery may replay the Commit callback from a snapshot taken before the SDK moved it to finished.
     ticket->get_transaction_handle()->load(prepared);
@@ -5636,9 +5636,9 @@ CASE_TEST(trade_order, finished_transaction_records_survive_reload_and_expire_in
     }
     detail_table stored;
     uint64_t version = 0;
-    result = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::get_all(
-        ctx, logic_config::me()->get_deployment_environment_name(), area, sale.trade_order_ticket_id(), stored,
-        version));
+    result = RPC_AWAIT_CODE_RESULT(
+        rpc::db::table_trade_order_ticket_detail::get_all(ctx, logic_config::me()->get_deployment_environment_name(),
+                                                          area, sale.trade_order_ticket_id(), stored, version));
     if (result < 0) RPC_RETURN_CODE(result);
     CASE_EXPECT_TRUE(stored.order_detail_unstable().finished_transactions().empty());
     RPC_RETURN_CODE(0);
@@ -5659,16 +5659,16 @@ CASE_TEST(trade_order, recovered_finished_transaction_cleanup_retries_failed_sav
 
     auto result = RPC_AWAIT_CODE_RESULT(publish_sale(ctx, sale));
     if (result < 0) RPC_RETURN_CODE(result);
-    result = RPC_AWAIT_CODE_RESULT(
-        prepare_order_settlement(ctx, sale, expired_uuid, 0x14001, "sale-worker", first, true));
+    result =
+        RPC_AWAIT_CODE_RESULT(prepare_order_settlement(ctx, sale, expired_uuid, 0x14001, "sale-worker", first, true));
     if (result < 0) RPC_RETURN_CODE(result);
 
     using clock = atfw::util::time::time_utility;
     const auto offset = clock::get_global_now_offset();
     auto restore_time = gsl::finally([offset] { clock::set_global_now_offset(offset); });
     clock::set_global_now_offset(offset + std::chrono::minutes{1});
-    result = RPC_AWAIT_CODE_RESULT(
-        prepare_order_settlement(ctx, sale, live_uuid, 0x14001, "sale-worker", second, true));
+    result =
+        RPC_AWAIT_CODE_RESULT(prepare_order_settlement(ctx, sale, live_uuid, 0x14001, "sale-worker", second, true));
     if (result < 0) RPC_RETURN_CODE(result);
 
     auto& manager = *global_order_manager::me();
@@ -8157,7 +8157,7 @@ void check_recovered_purchase_guid_split(int32_t area, purchase_retry_action act
         bool allow_confirmation_key = false;
         bool pause_allocation = action != purchase_retry_action::kConfirm;
         order_detail_read_gate pending_allocation;
-        int guid_allocations = 0;
+        uint64_t guid_allocations = 0;
         int key_attempts = 0;
         auto allocator = rpc::db::uuid_allocator::mock::inc_field_auto_inc_id(
             [&](rpc::context& allocation_ctx, const PROJECT_NAMESPACE_ID::table_uuid_allocator& request,
@@ -9201,8 +9201,8 @@ CASE_TEST(trade_order, auction_search_applies_tag_presence_filters_across_equal_
       bool has_required_tag;
       bool has_excluded_tag;
     };
-    const auction_fixture fixtures[] = {{7801, 80, true, true, false}, {7802, 80, true, true, false},
-                                        {7803, 80, true, true, true}, {7804, 80, true, false, false},
+    const auction_fixture fixtures[] = {{7801, 80, true, true, false},  {7802, 80, true, true, false},
+                                        {7803, 80, true, true, true},   {7804, 80, true, false, false},
                                         {7805, 80, false, true, false}, {7806, 70, false, true, false}};
     atfw::trade::SSTradeOrderGetOrderReq load;
     for (const auto& fixture : fixtures) {

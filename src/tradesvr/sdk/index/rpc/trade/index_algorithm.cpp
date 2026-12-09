@@ -139,15 +139,15 @@ TRADE_SDK_INDEX_API bool operator<(const product_index_custom_index_key& l,
   return l.product_id < r.product_id;
 }
 
-TRADE_SDK_INDEX_API bool operator==(const product_index_wear_part_store_key& l,
-                                    const product_index_wear_part_store_key& r) noexcept {
-  if (l.index != r.index || l.wear_parts.size() != r.wear_parts.size()) {
+TRADE_SDK_INDEX_API bool operator==(const product_index_custom_index_store_key& l,
+                                    const product_index_custom_index_store_key& r) noexcept {
+  if (l.index != r.index || l.custom_index.size() != r.custom_index.size()) {
     return false;
   }
 
-  auto iter_l = l.wear_parts.begin();
-  auto iter_r = r.wear_parts.begin();
-  while (iter_l != l.wear_parts.end() && iter_r != r.wear_parts.end()) {
+  auto iter_l = l.custom_index.begin();
+  auto iter_r = r.custom_index.begin();
+  while (iter_l != l.custom_index.end() && iter_r != r.custom_index.end()) {
     if (*iter_l != *iter_r) {
       return false;
     }

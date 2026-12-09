@@ -197,8 +197,8 @@ struct ATFW_UTIL_SYMBOL_VISIBLE trade_order_ticket_recommend_single_price_value 
 
   ATFW_UTIL_FORCEINLINE trade_order_ticket_recommend_single_price_value() noexcept {}
 
-  inline explicit trade_order_ticket_recommend_single_price_value(int64_t input_min_price,
-                                                                  bool input_has_order) noexcept
+  ATFW_UTIL_FORCEINLINE explicit trade_order_ticket_recommend_single_price_value(int64_t input_min_price,
+                                                                                 bool input_has_order) noexcept
       : min_price(input_min_price), has_order(input_has_order) {}
 
   TRADE_SDK_COMMON_API bool is_valid() const;

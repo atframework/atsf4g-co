@@ -239,7 +239,7 @@ class area_product_view_key {
 
   TRADE_SDK_COMMON_API const atfw::trade::DTradeOrderTicketSearchBound &get_bound_exclude() const noexcept;
 
-  TRADE_SDK_COMMON_API inline bool has_bound_exclude() const noexcept { return label_view_.has_bound_exclude(); }
+  ATFW_UTIL_FORCEINLINE bool has_bound_exclude() const noexcept { return label_view_.has_bound_exclude(); }
 
  private:
   int32_t area_code_;
