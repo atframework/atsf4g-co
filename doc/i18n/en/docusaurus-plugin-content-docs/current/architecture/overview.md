@@ -8,7 +8,7 @@ title: Architecture Overview
 
 ```mermaid
 flowchart LR
-    Client([Game client]) <-->|"atgateway v2 protocol<br/>ECDH handshake/encryption/compression"| GW[atgateway]
+    Client([Game client]) <-->|"atgateway v2 protocol<br/>ECDH/ML-KEM handshake/encryption/compression"| GW[atgateway]
     GW <-->|atbus| Proxy[atproxy]
     Proxy <-->|atbus| SVC[Business services<br/>lobbysvr / authsvr / cachesvr / ...]
     GW <-->|atbus| SVC
@@ -27,7 +27,7 @@ flowchart LR
 
 Main path: **Client → atgateway → atproxy → service → dispatcher → task action → data/DB**.
 
-- **atgateway** (`atframework/service/atgateway`): manages client connections, responsible for ECDH/DH key
+- **atgateway** (`atframework/service/atgateway`): manages client connections, responsible for ECDH/DH and post-quantum ML-KEM key
   exchange, encryption, compression, rate limiting, and router switching.
 - **atproxy** (`atframework/service/atproxy`): cross-service communication proxy, using etcd for service
   discovery and online detection.

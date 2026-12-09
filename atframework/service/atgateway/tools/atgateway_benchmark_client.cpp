@@ -434,9 +434,38 @@ void setup_shared_context() {
   if (0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("x25519", g_conf.key_exchange.c_str())) {
     config.key_exchange_algorithm =
         ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kX25519);
-  } else if (0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("p-384", g_conf.key_exchange.c_str())) {
+  } else if (0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("p-384", g_conf.key_exchange.c_str()) ||
+             0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("secp384r1", g_conf.key_exchange.c_str())) {
     config.key_exchange_algorithm =
         ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kSecp384r1);
+  } else if (0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("p-521", g_conf.key_exchange.c_str()) ||
+             0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("secp521r1", g_conf.key_exchange.c_str())) {
+    config.key_exchange_algorithm =
+        ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kSecp521r1);
+  } else if (0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("ml-kem-512", g_conf.key_exchange.c_str()) ||
+             0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("mlkem512", g_conf.key_exchange.c_str())) {
+    config.key_exchange_algorithm =
+        ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kMlKem512);
+  } else if (0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("ml-kem-768", g_conf.key_exchange.c_str()) ||
+             0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("mlkem768", g_conf.key_exchange.c_str())) {
+    config.key_exchange_algorithm =
+        ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kMlKem768);
+  } else if (0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("ml-kem-1024", g_conf.key_exchange.c_str()) ||
+             0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("mlkem1024", g_conf.key_exchange.c_str())) {
+    config.key_exchange_algorithm =
+        ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kMlKem1024);
+  } else if (0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("x25519mlkem768", g_conf.key_exchange.c_str()) ||
+             0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("x25519-ml-kem-768", g_conf.key_exchange.c_str())) {
+    config.key_exchange_algorithm =
+        ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kX25519MlKem768);
+  } else if (0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("secp256r1mlkem768", g_conf.key_exchange.c_str()) ||
+             0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("p-256-ml-kem-768", g_conf.key_exchange.c_str())) {
+    config.key_exchange_algorithm =
+        ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kSecp256r1MlKem768);
+  } else if (0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("secp384r1mlkem1024", g_conf.key_exchange.c_str()) ||
+             0 == ATFW_UTIL_STRFUNC_STRCASE_CMP("p-384-ml-kem-1024", g_conf.key_exchange.c_str())) {
+    config.key_exchange_algorithm =
+        ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kSecp384r1MlKem1024);
   } else {
     // default: secp256r1 (p-256)
     config.key_exchange_algorithm =

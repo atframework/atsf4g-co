@@ -60,10 +60,14 @@ static char *atgateway_get_msg_buffer(::atframework::gateway::libatgw_protocol_a
 namespace atframework {
 namespace gateway {
 namespace {
+struct alignas(16) tls_buffer_storage_t {
+  char data[ATFRAMEWORK_ATGATEWAY_TLS_BUFFER_SIZE + (2 * sizeof(size_t))];  // in case of padding
+};
+
 static char *atgateway_get_msg_buffer(::atframework::gateway::libatgw_protocol_api::tls_buffer_t t) {
-  static THREAD_TLS char ret[static_cast<size_t>(::atframework::gateway::libatgw_protocol_api::tls_buffer_t::kMax)]
-                            [ATFRAMEWORK_ATGATEWAY_TLS_BUFFER_SIZE + (2 * sizeof(size_t))];  // in case of padding
-  return ret[static_cast<size_t>(t)];
+  static THREAD_TLS tls_buffer_storage_t
+      ret[static_cast<size_t>(::atframework::gateway::libatgw_protocol_api::tls_buffer_t::kMax)];
+  return ret[static_cast<size_t>(t)].data;
 }
 }  // namespace
 }  // namespace gateway

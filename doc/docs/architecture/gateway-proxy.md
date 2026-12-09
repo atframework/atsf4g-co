@@ -16,7 +16,7 @@ title: 网关与代理
 
 位置：`atframework/service/atgateway`。客户端接入网关，职责：
 
-- **密钥交换**：ECDH/DH 握手（也支持直连明文或不加密）；
+- **密钥交换**：ECDH/DH 与后量子 ML-KEM（含混合 ML-KEM）握手（也支持直连明文或不加密）；
 - **加密与压缩**：会话级加密、可选压缩；
 - **流量控制**：每个客户端独立的限流与握手超时；
 - **路由切换**：支持客户端在逻辑服务间迁移（`send_set_router`）。
@@ -28,7 +28,7 @@ title: 网关与代理
 网关不解析业务消息体：上行时把 `CSMsg` 连同 `(gateway_node_id, session_id)` 封装为
 `gateway::server_message` 经 atbus 投递给目标服务；下行时按 session 路由回客户端。
 
-重连复用 session ID，执行完整 ECDH 并轮换 token；新 transport 继承原 session 的自定义 router，激活时不会
+重连复用 session ID，执行完整 ECDH/ML-KEM 握手并轮换 token；新 transport 继承原 session 的自定义 router，激活时不会
 重置成默认路由。wire 规则和兼容性见 `atframework/service/atgateway/protocol/PROTOCOL.md` 的重连章节。
 
 ### atproxy

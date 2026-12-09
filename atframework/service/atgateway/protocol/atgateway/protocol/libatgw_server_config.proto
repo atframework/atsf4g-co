@@ -52,6 +52,48 @@ enum atgateway_key_exchange_type {
       [(atframework.atapp.protocol.ENUMVALUE) = { alias_name: "secp384r1" alias_name: "p-384" case_sensitive: false }];
   EN_ATGW_KEY_EXCHANGE_SECP521R1 = 4
       [(atframework.atapp.protocol.ENUMVALUE) = { alias_name: "secp521r1" alias_name: "p-521" case_sensitive: false }];
+
+  // Post-quantum pure KEM (NIST FIPS 203 / ML-KEM)
+  EN_ATGW_KEY_EXCHANGE_ML_KEM_512 = 11 [(atframework.atapp.protocol.ENUMVALUE) = {
+    alias_name: "ml-kem-512"
+    alias_name: "mlkem512"
+    alias_name: "ml_kem_512"
+    case_sensitive: false
+  }];
+  EN_ATGW_KEY_EXCHANGE_ML_KEM_768 = 12 [(atframework.atapp.protocol.ENUMVALUE) = {
+    alias_name: "ml-kem-768"
+    alias_name: "mlkem768"
+    alias_name: "ml_kem_768"
+    case_sensitive: false
+  }];
+  EN_ATGW_KEY_EXCHANGE_ML_KEM_1024 = 13 [(atframework.atapp.protocol.ENUMVALUE) = {
+    alias_name: "ml-kem-1024"
+    alias_name: "mlkem1024"
+    alias_name: "ml_kem_1024"
+    case_sensitive: false
+  }];
+
+  // Post-quantum hybrid KEM (TLS 1.3 Hybrid NamedGroup / RFC 10024)
+  EN_ATGW_KEY_EXCHANGE_X25519_ML_KEM_768 = 21 [(atframework.atapp.protocol.ENUMVALUE) = {
+    alias_name: "x25519mlkem768"
+    alias_name: "x25519-ml-kem-768"
+    alias_name: "x25519_ml_kem_768"
+    case_sensitive: false
+  }];
+  EN_ATGW_KEY_EXCHANGE_SECP256R1_ML_KEM_768 = 22 [(atframework.atapp.protocol.ENUMVALUE) = {
+    alias_name: "secp256r1mlkem768"
+    alias_name: "secp256r1-ml-kem-768"
+    alias_name: "p-256-ml-kem-768"
+    alias_name: "p256mlkem768"
+    case_sensitive: false
+  }];
+  EN_ATGW_KEY_EXCHANGE_SECP384R1_ML_KEM_1024 = 23 [(atframework.atapp.protocol.ENUMVALUE) = {
+    alias_name: "secp384r1mlkem1024"
+    alias_name: "secp384r1-ml-kem-1024"
+    alias_name: "p-384-ml-kem-1024"
+    alias_name: "p384mlkem1024"
+    case_sensitive: false
+  }];
 }
 
 // Crypto algorithm for session data encryption

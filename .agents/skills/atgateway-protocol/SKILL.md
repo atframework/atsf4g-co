@@ -1,6 +1,6 @@
 ---
 name: atgateway-protocol
-description: "Use when: changing atgateway v2 wire schema, handshake/ECDH, crypto, compression, reconnection, or protocol tests. Do not use for ordinary service routing through atgateway."
+description: "Use when: changing atgateway v2 wire schema, handshake/ECDH/ML-KEM, crypto, compression, reconnection, or protocol tests. Do not use for ordinary service routing through atgateway."
 ---
 
 # atgateway Protocol SDK

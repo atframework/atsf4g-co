@@ -116,16 +116,31 @@ static const std::string &get_shared_empty_string() {
   return empty;
 }
 
+static uint32_t read_u32_le(const void *ptr) noexcept {
+  uint32_t raw = 0;
+  memcpy(&raw, ptr, sizeof(raw));
+  return flatbuffers::EndianScalar(raw);
+}
+
+static void write_u32_le(void *ptr, uint32_t val) noexcept {
+  uint32_t encoded = flatbuffers::EndianScalar(val);
+  memcpy(ptr, &encoded, sizeof(encoded));
+}
+
 template <class T>
 struct ATFW_UTIL_SYMBOL_LOCAL supported_name_mapping {
   using underlying_type = atfw::util::nostd::underlying_type_t<T>;
   std::unordered_map<underlying_type, std::vector<std::string>> supported_values;
   std::unordered_map<std::string, T> name_mapping;
+  std::vector<std::string> ordered_names;
 
   void add_mapping(atfw::util::nostd::string_view name, T value) {
+    std::string key(name);
+    if (name_mapping.emplace(key, value).second) {
+      ordered_names.push_back(key);
+    }
     std::vector<std::string> &names = supported_values[static_cast<underlying_type>(value)];
-    names.push_back(std::string(name));
-    name_mapping.emplace(std::string(name), value);
+    names.push_back(std::move(key));
   }
 
   bool is_supported(T value) const noexcept {
@@ -156,7 +171,22 @@ static const supported_name_mapping<protocol_key_exchange_t> &get_supported_key_
   }
 
   for (const auto &name : atfw::util::crypto::dh::get_all_curve_names()) {
-    if (0 == UTIL_STRFUNC_STRCASE_CMP(name.c_str(), "ecdh:x25519")) {
+    if (0 == UTIL_STRFUNC_STRCASE_CMP(name.c_str(), "kem:x25519mlkem768")) {
+      supported.add_mapping("kem:x25519mlkem768",
+                            ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kX25519MlKem768));
+    } else if (0 == UTIL_STRFUNC_STRCASE_CMP(name.c_str(), "kem:secp256r1mlkem768")) {
+      supported.add_mapping("kem:secp256r1mlkem768",
+                            ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kSecp256r1MlKem768));
+    } else if (0 == UTIL_STRFUNC_STRCASE_CMP(name.c_str(), "kem:secp384r1mlkem1024")) {
+      supported.add_mapping("kem:secp384r1mlkem1024",
+                            ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kSecp384r1MlKem1024));
+    } else if (0 == UTIL_STRFUNC_STRCASE_CMP(name.c_str(), "kem:ml-kem-768")) {
+      supported.add_mapping("kem:ml-kem-768", ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kMlKem768));
+    } else if (0 == UTIL_STRFUNC_STRCASE_CMP(name.c_str(), "kem:ml-kem-1024")) {
+      supported.add_mapping("kem:ml-kem-1024", ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kMlKem1024));
+    } else if (0 == UTIL_STRFUNC_STRCASE_CMP(name.c_str(), "kem:ml-kem-512")) {
+      supported.add_mapping("kem:ml-kem-512", ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kMlKem512));
+    } else if (0 == UTIL_STRFUNC_STRCASE_CMP(name.c_str(), "ecdh:x25519")) {
       supported.add_mapping("ecdh:x25519", ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kX25519));
     } else if (0 == UTIL_STRFUNC_STRCASE_CMP(name.c_str(), "ecdh:secp256r1")) {
       supported.add_mapping("ecdh:secp256r1", ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kSecp256r1));
@@ -661,23 +691,33 @@ LIBATGW_PROTOCOL_API int libatgw_protocol_sdk::crypto_session_t::handshake_gener
     return static_cast<int>(::atfw::gateway::error_code_t::kHandshake);
   }
 
-  // Create DH context and generate key pair
+  internal_data_->handshake_self_public_key_.clear();
+  // Create DH/KEM context and initialize
   internal_data_->handshake_dh_ = gsl::make_unique<::atfw::util::crypto::dh>();
   auto res = internal_data_->handshake_dh_->init(internal_data_->shared_conf->shared_dh_context_);
   if (0 != res) {
+    internal_data_->handshake_dh_.reset();
     return static_cast<int>(::atfw::gateway::error_code_t::kCryptoOperation);
+  }
+
+  // KEM responder (server) defers encapsulation until handshake_read_peer_key() receives client's ek.
+  if (internal_data_->shared_conf->shared_dh_context_->get_method() == ::atfw::util::crypto::dh::method_t::kKem &&
+      !internal_data_->shared_conf->conf_.client_mode) {
+    return 0;
   }
 
   // generate params (this generates the key pair internally)
   std::vector<unsigned char> dh_params;
   res = internal_data_->handshake_dh_->make_params(dh_params);
   if (0 != res) {
+    internal_data_->handshake_dh_.reset();
     return static_cast<int>(::atfw::gateway::error_code_t::kCryptoOperation);
   }
 
   // extract just the public key bytes
   res = internal_data_->handshake_dh_->make_public(internal_data_->handshake_self_public_key_);
   if (0 != res) {
+    internal_data_->handshake_dh_.reset();
     return static_cast<int>(::atfw::gateway::error_code_t::kCryptoOperation);
   }
 
@@ -721,21 +761,49 @@ LIBATGW_PROTOCOL_API int libatgw_protocol_sdk::crypto_session_t::handshake_read_
     }
   }
 
-  // Read peer public key
-  auto res = internal_data_->handshake_dh_->read_public(peer_public_key.data(), peer_public_key.size());
-  if (0 != res) {
-    return static_cast<int>(::atfw::gateway::error_code_t::kCryptoOperation);
-  }
+  // Derive shared secret (KEM encapsulate/decapsulate vs ECDH read_public + calc_secret)
+  atfw::util::crypto::dh::secret_buffer shared_secret;
+  if (internal_data_->shared_conf && internal_data_->shared_conf->shared_dh_context_ &&
+      internal_data_->shared_conf->shared_dh_context_->get_method() == ::atfw::util::crypto::dh::method_t::kKem) {
+    if (need_confirm) {
+      // Server (responder): read client's encapsulation key (ek), encapsulate ciphertext (ct ->
+      // handshake_self_public_key_), then retrieve shared_secret.
+      internal_data_->handshake_self_public_key_.clear();
+      auto res = internal_data_->handshake_dh_->read_public(peer_public_key.data(), peer_public_key.size(),
+                                                            &internal_data_->handshake_self_public_key_);
+      if (0 != res) {
+        internal_data_->handshake_self_public_key_.clear();
+        return static_cast<int>(::atfw::gateway::error_code_t::kCryptoOperation);
+      }
+      res = internal_data_->handshake_dh_->calc_secret(shared_secret);
+      if (0 != res) {
+        internal_data_->handshake_self_public_key_.clear();
+        return static_cast<int>(::atfw::gateway::error_code_t::kCryptoOperation);
+      }
+    } else {
+      // Client (initiator): decapsulate server's ciphertext (ct) with local decapsulation key (dk) -> shared_secret.
+      auto res =
+          internal_data_->handshake_dh_->calc_secret(shared_secret, peer_public_key.data(), peer_public_key.size());
+      if (0 != res) {
+        return static_cast<int>(::atfw::gateway::error_code_t::kCryptoOperation);
+      }
+    }
+  } else {
+    // Read peer public key
+    auto res = internal_data_->handshake_dh_->read_public(peer_public_key.data(), peer_public_key.size());
+    if (0 != res) {
+      return static_cast<int>(::atfw::gateway::error_code_t::kCryptoOperation);
+    }
 
-  // Calculate shared secret
-  std::vector<unsigned char> shared_secret;
-  res = internal_data_->handshake_dh_->calc_secret(shared_secret);
-  if (0 != res) {
-    return static_cast<int>(::atfw::gateway::error_code_t::kCryptoOperation);
+    // Calculate shared secret
+    res = internal_data_->handshake_dh_->calc_secret(shared_secret);
+    if (0 != res) {
+      return static_cast<int>(::atfw::gateway::error_code_t::kCryptoOperation);
+    }
   }
 
   // Derive key from shared secret and setup ciphers
-  int ret = derive_key_from_shared_secret(shared_secret, need_confirm);
+  int ret = derive_key_from_shared_secret({shared_secret.data(), shared_secret.size()}, need_confirm);
 
   // Release DH context -- no longer needed after key derivation
   internal_data_->handshake_dh_.reset();
@@ -817,8 +885,8 @@ LIBATGW_PROTOCOL_API void libatgw_protocol_sdk::crypto_session_t::close() {
   internal_data_->send_iv_pending_ = false;
 }
 
-int libatgw_protocol_sdk::crypto_session_t::derive_key_from_shared_secret(
-    const std::vector<unsigned char> &shared_secret, bool need_confirm) {
+int libatgw_protocol_sdk::crypto_session_t::derive_key_from_shared_secret(gsl::span<const unsigned char> shared_secret,
+                                                                          bool need_confirm) {
   if (internal_data_->selected_algorithm == ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(crypto_algorithm_t, kNone)) {
     return setup_crypto_with_key(internal_data_->selected_algorithm, {}, {}, need_confirm);
   }
@@ -839,7 +907,7 @@ int libatgw_protocol_sdk::crypto_session_t::derive_key_from_shared_secret(
   size_t needed = key_size + iv_size;
 
   // Derive key material using HKDF-SHA256
-  std::vector<unsigned char> key_material(needed, 0);
+  atfw::util::crypto::dh::secret_buffer key_material(needed);
   auto res =
       ::atfw::util::crypto::hkdf::derive(::atfw::util::crypto::digest_type_t::kSha256, nullptr, 0,  // salt (none)
                                          shared_secret.data(), shared_secret.size(),  // ikm (shared secret)
@@ -1193,8 +1261,7 @@ LIBATGW_PROTOCOL_API void libatgw_protocol_sdk::read(int /*ssz*/, gsl::span<cons
     size_t buff_left_len = read_head_.len;
 
     while (buff_left_len >= msg_header_len) {
-      uint32_t msg_len = 0;
-      msg_len = flatbuffers::ReadScalar<uint32_t>(buff_start + sizeof(uint32_t));
+      uint32_t msg_len = read_u32_le(buff_start + sizeof(uint32_t));
 
       uint64_t max_post_message_size = crypto_session_->get_max_post_message_size();
       if (msg_len == 0 || msg_header_len > std::numeric_limits<size_t>::max() - static_cast<size_t>(msg_len) ||
@@ -1311,6 +1378,15 @@ LIBATGW_PROTOCOL_API void libatgw_protocol_sdk::dispatch_data(gsl::span<const un
 
   if (errcode < 0 || data.empty()) {
     return;
+  }
+
+  // Coalesced frames in read_head_ may start at an unaligned offset when a preceding frame had a non-8-byte-multiple
+  // length. FlatBuffers table/vector accessors (e.g. Vector::size()) require aligned storage for scalar fields.
+  std::vector<uint64_t> aligned_buffer;
+  if (0 != (reinterpret_cast<uintptr_t>(data.data()) % alignof(uint64_t))) {
+    aligned_buffer.resize((data.size() / sizeof(uint64_t)) + ((data.size() % sizeof(uint64_t)) != 0 ? 1 : 0));
+    memcpy(aligned_buffer.data(), data.data(), data.size());
+    data = gsl::span<const unsigned char>{reinterpret_cast<const unsigned char *>(aligned_buffer.data()), data.size()};
   }
 
   auto reject_message = [this](::atfw::gateway::error_code_t error, ::atfw::gateway::close_reason_t reason,
@@ -2858,7 +2934,7 @@ LIBATGW_PROTOCOL_API int libatgw_protocol_sdk::write_message(flatbuffers::FlatBu
         atfw::util::hash::murmur_hash3_x86_32(reinterpret_cast<const char *>(buf), static_cast<int>(len), 0);
     memcpy(buff_start, &hash32, sizeof(uint32_t));
 
-    flatbuffers::WriteScalar<uint32_t>(buff_start + sizeof(uint32_t), static_cast<uint32_t>(len));
+    write_u32_le(buff_start + sizeof(uint32_t), static_cast<uint32_t>(len));
     memcpy(buff_start + msg_header_len, buf, len);
   }
 
@@ -3098,18 +3174,7 @@ LIBATGW_PROTOCOL_API libatgw_protocol_sdk::key_exchange_type libatgw_protocol_sd
 }
 
 LIBATGW_PROTOCOL_API const std::vector<std::string> &libatgw_protocol_sdk::get_all_key_exchange_algorithm_names() {
-  static std::vector<std::string> names;
-  if ATFW_UTIL_LIKELY_CONDITION (!names.empty()) {
-    return names;
-  }
-
-  const auto &all_supported = get_supported_key_exchanges();
-  names.reserve(all_supported.name_mapping.size());
-  for (const auto &pair : all_supported.name_mapping) {
-    names.push_back(pair.first);
-  }
-
-  return names;
+  return get_supported_key_exchanges().ordered_names;
 }
 
 LIBATGW_PROTOCOL_API libatgw_protocol_sdk::crypto_algorithm_type libatgw_protocol_sdk::crypto_algorithm_from_name(
@@ -3124,18 +3189,7 @@ LIBATGW_PROTOCOL_API libatgw_protocol_sdk::crypto_algorithm_type libatgw_protoco
 }
 
 LIBATGW_PROTOCOL_API const std::vector<std::string> &libatgw_protocol_sdk::get_all_crypto_algorithm_names() {
-  static std::vector<std::string> names;
-  if ATFW_UTIL_LIKELY_CONDITION (!names.empty()) {
-    return names;
-  }
-
-  const auto &all_supported = get_supported_crypto_algorithms();
-  names.reserve(all_supported.name_mapping.size());
-  for (const auto &pair : all_supported.name_mapping) {
-    names.push_back(pair.first);
-  }
-
-  return names;
+  return get_supported_crypto_algorithms().ordered_names;
 }
 
 LIBATGW_PROTOCOL_API libatgw_protocol_sdk::compression_algorithm_type
@@ -3150,19 +3204,7 @@ libatgw_protocol_sdk::compression_algorithm_from_name(atfw::util::nostd::string_
 }
 
 LIBATGW_PROTOCOL_API const std::vector<std::string> &libatgw_protocol_sdk::get_all_compression_algorithm_names() {
-  static std::vector<std::string> names;
-
-  if ATFW_UTIL_LIKELY_CONDITION (!names.empty()) {
-    return names;
-  }
-
-  const auto &all_supported = get_supported_compression_algorithm();
-  names.reserve(all_supported.name_mapping.size());
-  for (const auto &pair : all_supported.name_mapping) {
-    names.push_back(pair.first);
-  }
-
-  return names;
+  return get_supported_compression_algorithm().ordered_names;
 }
 
 // ========================= Create global configure =========================

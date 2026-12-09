@@ -1,22 +1,22 @@
 // Copyright 2026 atframework
 
+#include <atgateway/protocol/v2/libatgw_protocol_sdk.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <functional>
 #include <limits>
 #include <list>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "algorithm/crypto_cipher.h"
 #include "algorithm/crypto_dh.h"
 #include "algorithm/murmur_hash.h"
 #include "frame/test_macros.h"
-
-#include <atgateway/protocol/v2/libatgw_protocol_sdk.h>
 
 namespace {
 
@@ -1282,6 +1282,47 @@ CASE_TEST(atgateway_protocol_sdk, key_exchange_name_conversion) {
   const auto &names = libatgw_protocol_sdk::get_all_key_exchange_algorithm_names();
   CASE_EXPECT_GT(names.size(), static_cast<size_t>(0));
   CASE_MSG_INFO() << "key exchange algorithm count: " << names.size() << '\n';
+
+  struct kem_name_entry {
+    const char *name;
+    libatgw_protocol_sdk::key_exchange_type expected;
+  };
+  const kem_name_entry kem_entries[] = {
+      {"kem:x25519mlkem768",
+       ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kX25519MlKem768)},
+      {"kem:secp256r1mlkem768",
+       ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kSecp256r1MlKem768)},
+      {"kem:secp384r1mlkem1024",
+       ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kSecp384r1MlKem1024)},
+      {"kem:ml-kem-768", ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kMlKem768)},
+      {"kem:ml-kem-1024", ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kMlKem1024)},
+      {"kem:ml-kem-512", ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kMlKem512)},
+  };
+  const size_t kem_entries_count = sizeof(kem_entries) / sizeof(kem_entries[0]);
+
+  // Verify KEM algorithms appear before ECDH curves and preserve default preference order.
+  bool seen_ecdh = false;
+  size_t next_kem_idx = 0;
+  for (const std::string &entry : names) {
+    if (0 == entry.compare(0, 4, "kem:")) {
+      CASE_EXPECT_FALSE(seen_ecdh);
+      bool matched = false;
+      while (next_kem_idx < kem_entries_count) {
+        if (entry == kem_entries[next_kem_idx].name) {
+          matched = true;
+          CASE_EXPECT_EQ(kem_entries[next_kem_idx].expected,
+                         libatgw_protocol_sdk::key_exchange_algorithm_from_name(entry));
+          ++next_kem_idx;
+          break;
+        }
+        ++next_kem_idx;
+      }
+      CASE_EXPECT_TRUE(matched);
+    } else {
+      CASE_EXPECT_EQ(0, entry.compare(0, 5, "ecdh:"));
+      seen_ecdh = true;
+    }
+  }
 }
 
 CASE_TEST(atgateway_protocol_sdk, crypto_algorithm_name_conversion) {
@@ -4709,5 +4750,409 @@ CASE_TEST(atgateway_protocol_sdk, repeated_key_refresh_rejects_confirmation_from
   if (server.received_messages.size() == 2) {
     CASE_EXPECT_EQ(new_key_message,
                    std::string(server.received_messages.back().begin(), server.received_messages.back().end()));
+  }
+}
+
+CASE_TEST(atgateway_protocol_sdk, ml_kem_handshake_post_refresh_and_reconnect) {
+  ensure_openssl_init();
+
+  struct ml_kem_case {
+    const char *name;
+    libatgw_protocol_sdk::key_exchange_type algorithm;
+    size_t expected_ek_size;
+    size_t expected_ct_size;
+  };
+  const ml_kem_case cases[] = {
+      {"kem:ml-kem-512", ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kMlKem512),
+       800, 768},
+      {"kem:ml-kem-768", ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kMlKem768),
+       1184, 1088},
+      {"kem:ml-kem-1024", ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kMlKem1024),
+       1568, 1568},
+      {"kem:x25519mlkem768",
+       ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kX25519MlKem768), 1216, 1120},
+      {"kem:secp256r1mlkem768",
+       ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kSecp256r1MlKem768), 1249,
+       1153},
+      {"kem:secp384r1mlkem1024",
+       ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kSecp384r1MlKem1024), 1665,
+       1665},
+  };
+
+  const std::string access_token_text = "atgateway-pqc-access-token-2026";
+  const std::vector<unsigned char> access_token_bytes(access_token_text.begin(), access_token_text.end());
+
+  size_t tested_count = 0;
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    const ml_kem_case &item = cases[i];
+    if (libatgw_protocol_sdk::key_exchange_algorithm_from_name(item.name) ==
+        ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kNone)) {
+      CASE_MSG_INFO() << "ML-KEM algorithm " << item.name << " not supported by active crypto backend, skipping\n";
+      continue;
+    }
+
+    ++tested_count;
+    crypto_conf_t server_conf_data;
+    server_conf_data.key_exchange_algorithm = item.algorithm;
+    server_conf_data.supported_algorithms = {
+        ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::crypto_algorithm_t, kAes256Gcm)};
+    server_conf_data.access_tokens.push_back(access_token_bytes);
+    server_conf_data.client_mode = false;
+
+    crypto_conf_t client_conf_data = server_conf_data;
+    client_conf_data.client_mode = true;
+
+    auto server_conf = libatgw_protocol_sdk::create_shared_context(server_conf_data);
+    auto client_conf = libatgw_protocol_sdk::create_shared_context(client_conf_data);
+    CASE_EXPECT_TRUE(!!server_conf && !!client_conf);
+    if (!server_conf || !client_conf) {
+      continue;
+    }
+
+    sim_peer_t server;
+    sim_peer_t client;
+    libatgw_protocol_api::proto_callbacks_t server_cbs = {};
+    libatgw_protocol_api::proto_callbacks_t client_cbs = {};
+    setup_sim_pair(server, client, server_conf, client_conf, server_cbs, client_cbs);
+
+    // 1. Initial 2-message handshake + confirm
+    CASE_EXPECT_EQ(0, client.sdk->start_session());
+    CASE_EXPECT_EQ(0, server.handshake_status);
+    CASE_EXPECT_EQ(0, client.handshake_status);
+    CASE_EXPECT_EQ(0, server.error_count);
+    CASE_EXPECT_EQ(0, client.error_count);
+    CASE_EXPECT_EQ(item.algorithm, client.sdk->get_crypto_session()->get_key_exchange_algorithm());
+    CASE_EXPECT_EQ(item.algorithm, server.sdk->get_crypto_session()->get_key_exchange_algorithm());
+
+    // Verify wire public_key sizes: client req carries ek, server rsp carries ct
+    CASE_EXPECT_EQ(item.expected_ek_size, client.sdk->get_crypto_session()->get_handshake_self_public_key().size());
+    CASE_EXPECT_EQ(item.expected_ct_size, server.sdk->get_crypto_session()->get_handshake_self_public_key().size());
+
+    // 2. Bidirectional encrypted posts
+    const std::string client_payload = std::string("pqc-client-hello-") + item.name;
+    CASE_EXPECT_EQ(0, client.sdk->send_post(gsl::span<const unsigned char>{
+                          reinterpret_cast<const unsigned char *>(client_payload.data()), client_payload.size()}));
+    CASE_EXPECT_EQ(static_cast<size_t>(1), server.received_messages.size());
+    if (!server.received_messages.empty()) {
+      CASE_EXPECT_EQ(client_payload,
+                     std::string(server.received_messages.back().begin(), server.received_messages.back().end()));
+    }
+
+    const std::string server_payload = std::string("pqc-server-reply-") + item.name;
+    CASE_EXPECT_EQ(0, server.sdk->send_post(gsl::span<const unsigned char>{
+                          reinterpret_cast<const unsigned char *>(server_payload.data()), server_payload.size()}));
+    CASE_EXPECT_EQ(static_cast<size_t>(1), client.received_messages.size());
+    if (!client.received_messages.empty()) {
+      CASE_EXPECT_EQ(server_payload,
+                     std::string(client.received_messages.back().begin(), client.received_messages.back().end()));
+    }
+
+    // 3. Key refresh (handshake_update)
+    std::vector<unsigned char> token_before_refresh(client.sdk->get_session_token().begin(),
+                                                    client.sdk->get_session_token().end());
+    CASE_EXPECT_EQ(0, client.sdk->handshake_update());
+    CASE_EXPECT_EQ(0, client.handshake_update_status);
+    CASE_EXPECT_EQ(0, server.handshake_update_status);
+    CASE_EXPECT_EQ(0, server.error_count);
+    CASE_EXPECT_EQ(0, client.error_count);
+
+    std::vector<unsigned char> token_after_refresh(client.sdk->get_session_token().begin(),
+                                                   client.sdk->get_session_token().end());
+    CASE_EXPECT_FALSE(token_after_refresh.empty());
+    CASE_EXPECT_TRUE(token_before_refresh != token_after_refresh);
+
+    const std::string refreshed_payload = std::string("pqc-post-refresh-") + item.name;
+    CASE_EXPECT_EQ(0,
+                   client.sdk->send_post(gsl::span<const unsigned char>{
+                       reinterpret_cast<const unsigned char *>(refreshed_payload.data()), refreshed_payload.size()}));
+    CASE_EXPECT_EQ(static_cast<size_t>(2), server.received_messages.size());
+    if (server.received_messages.size() >= 2) {
+      CASE_EXPECT_EQ(refreshed_payload,
+                     std::string(server.received_messages.back().begin(), server.received_messages.back().end()));
+    }
+
+    // 4. Fresh-transport reconnect with rotated session token
+    uint64_t existing_session_id = server.sdk->get_session_id();
+    sim_peer_t new_server;
+    sim_peer_t new_client;
+    libatgw_protocol_api::proto_callbacks_t new_server_cbs = {};
+    libatgw_protocol_api::proto_callbacks_t new_client_cbs = {};
+    setup_sim_pair(new_server, new_client, server_conf, client_conf, new_server_cbs, new_client_cbs);
+    new_server_cbs.reconnect_fn = [&server](libatgw_protocol_api *proto, uint64_t) {
+      return proto->check_reconnect(server.sdk.get())
+                 ? 0
+                 : static_cast<int>(::atframework::gateway::error_code_t::kRefuseReconnect);
+    };
+
+    CASE_EXPECT_EQ(0, new_client.sdk->reconnect_session(
+                          existing_session_id,
+                          gsl::span<const unsigned char>{token_after_refresh.data(), token_after_refresh.size()}));
+    CASE_EXPECT_EQ(0, new_server.handshake_status);
+    CASE_EXPECT_EQ(0, new_client.handshake_status);
+    CASE_EXPECT_EQ(existing_session_id, new_server.sdk->get_session_id());
+    CASE_EXPECT_EQ(existing_session_id, new_client.sdk->get_session_id());
+
+    const std::string reconnect_payload = std::string("pqc-after-reconnect-") + item.name;
+    CASE_EXPECT_EQ(0,
+                   new_client.sdk->send_post(gsl::span<const unsigned char>{
+                       reinterpret_cast<const unsigned char *>(reconnect_payload.data()), reconnect_payload.size()}));
+    CASE_EXPECT_EQ(static_cast<size_t>(1), new_server.received_messages.size());
+    if (!new_server.received_messages.empty()) {
+      CASE_EXPECT_EQ(reconnect_payload, std::string(new_server.received_messages.back().begin(),
+                                                    new_server.received_messages.back().end()));
+    }
+  }
+
+  CASE_MSG_INFO() << "atgateway ML-KEM end-to-end tests passed for " << tested_count << " algorithm(s)\n";
+}
+
+CASE_TEST(atgateway_protocol_sdk, ml_kem_error_boundaries_and_tampering) {
+  ensure_openssl_init();
+
+  if (libatgw_protocol_sdk::key_exchange_algorithm_from_name("kem:ml-kem-768") ==
+          ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kNone) ||
+      libatgw_protocol_sdk::key_exchange_algorithm_from_name("kem:x25519mlkem768") ==
+          ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kNone)) {
+    CASE_MSG_INFO() << "ML-KEM-768 / X25519MLKEM768 not supported by active backend, skipping error boundary test\n";
+    return;
+  }
+
+  // 1. Mismatched key exchange algorithm (ML-KEM-768 client vs X25519MLKEM768 server) must be rejected
+  {
+    crypto_conf_t server_conf_data;
+    server_conf_data.key_exchange_algorithm =
+        ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kX25519MlKem768);
+    server_conf_data.supported_algorithms = {
+        ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::crypto_algorithm_t, kAes256Gcm)};
+    server_conf_data.client_mode = false;
+
+    crypto_conf_t client_conf_data = server_conf_data;
+    client_conf_data.key_exchange_algorithm =
+        ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kMlKem768);
+    client_conf_data.client_mode = true;
+
+    auto server_conf = libatgw_protocol_sdk::create_shared_context(server_conf_data);
+    auto client_conf = libatgw_protocol_sdk::create_shared_context(client_conf_data);
+    CASE_EXPECT_TRUE(!!server_conf && !!client_conf);
+    if (server_conf && client_conf) {
+      sim_peer_t server;
+      sim_peer_t client;
+      libatgw_protocol_api::proto_callbacks_t server_cbs = {};
+      libatgw_protocol_api::proto_callbacks_t client_cbs = {};
+      setup_sim_pair(server, client, server_conf, client_conf, server_cbs, client_cbs);
+      CASE_EXPECT_EQ(0, client.sdk->start_session());
+      CASE_EXPECT_EQ(static_cast<int>(::atframework::gateway::error_code_t::kCryptoAlgorithmNotSupported),
+                     server.handshake_status);
+      CASE_EXPECT_TRUE(server.closed);
+    }
+  }
+
+  // 2. Tampered KEM ciphertext in kKeyExchangeRsp (even without access_tokens) must fail handshake
+  {
+    crypto_conf_t server_conf_data;
+    server_conf_data.key_exchange_algorithm =
+        ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kX25519MlKem768);
+    server_conf_data.supported_algorithms = {
+        ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::crypto_algorithm_t, kAes256Gcm)};
+    server_conf_data.client_mode = false;
+
+    crypto_conf_t client_conf_data = server_conf_data;
+    client_conf_data.client_mode = true;
+
+    auto server_conf = libatgw_protocol_sdk::create_shared_context(server_conf_data);
+    auto client_conf = libatgw_protocol_sdk::create_shared_context(client_conf_data);
+    CASE_EXPECT_TRUE(!!server_conf && !!client_conf);
+    if (server_conf && client_conf) {
+      sim_peer_t server;
+      sim_peer_t client;
+      libatgw_protocol_api::proto_callbacks_t server_cbs = {};
+      libatgw_protocol_api::proto_callbacks_t client_cbs = {};
+      setup_sim_pair(server, client, server_conf, client_conf, server_cbs, client_cbs);
+
+      server.pause_writing = true;
+      CASE_EXPECT_EQ(0, client.sdk->start_session());
+      CASE_EXPECT_EQ(static_cast<size_t>(1), server.pending_write_messages.size());
+      if (server.pending_write_messages.size() == 1) {
+        auto &wire = server.pending_write_messages.front();
+        const size_t header_size = sizeof(uint32_t) + sizeof(uint32_t);
+        const auto *handshake =
+            ::atframework::gateway::v2::Getclient_message(wire.data() + header_size)->body_as_cs_body_handshake();
+        CASE_EXPECT_TRUE(handshake != nullptr && handshake->public_key() != nullptr &&
+                         handshake->public_key()->size() == 1120);
+        if (handshake != nullptr && handshake->public_key() != nullptr && handshake->public_key()->size() == 1120) {
+          size_t ct_offset = reinterpret_cast<const unsigned char *>(handshake->public_key()->data()) - wire.data();
+          wire[ct_offset] ^= 0xFF;
+          wire = make_raw_wire_message(wire.data() + header_size, wire.size() - header_size);
+
+          server.pause_writing = false;
+          sim_process_writing(server.sdk.get(), nullptr);
+          CASE_EXPECT_NE(0, client.handshake_status);
+          CASE_EXPECT_TRUE(client.closed);
+        }
+      }
+    }
+  }
+
+  // 3. Direct crypto_session_t boundary: truncated peer ek fails server encapsulation with kCryptoOperation
+  {
+    crypto_conf_t server_conf_data;
+    server_conf_data.key_exchange_algorithm =
+        ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kMlKem768);
+    server_conf_data.supported_algorithms = {
+        ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::crypto_algorithm_t, kAes256Gcm)};
+    server_conf_data.client_mode = false;
+
+    auto server_conf = libatgw_protocol_sdk::create_shared_context(server_conf_data);
+    CASE_EXPECT_TRUE(!!server_conf);
+    if (server_conf) {
+      libatgw_protocol_sdk::crypto_session_t session;
+      session.set_shared_conf(server_conf);
+      session.set_key_exchange_algorithm(server_conf_data.key_exchange_algorithm);
+      CASE_EXPECT_EQ(0, session.handshake_generate_self_key());
+      CASE_EXPECT_TRUE(session.get_handshake_self_public_key().empty());
+
+      const unsigned char short_ek[16] = {};
+      const libatgw_protocol_sdk::crypto_algorithm_type algs[] = {
+          ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::crypto_algorithm_t, kAes256Gcm)};
+      CASE_EXPECT_EQ(
+          static_cast<int>(::atframework::gateway::error_code_t::kCryptoOperation),
+          session.handshake_read_peer_key(gsl::span<const unsigned char>{short_ek, sizeof(short_ek)},
+                                          gsl::span<const libatgw_protocol_sdk::crypto_algorithm_type>{algs, 1},
+                                          gsl::span<const libatgw_protocol_sdk::crypto_algorithm_type>{algs, 1}, true));
+    }
+  }
+}
+
+CASE_TEST(atgateway_protocol_sdk, alignment_and_unaligned_header_offset) {
+  ensure_openssl_init();
+
+  // 1. All TLS buffers must be at least 16-byte aligned.
+  for (size_t i = 0; i < static_cast<size_t>(libatgw_protocol_api::tls_buffer_t::kMax); ++i) {
+    auto buf = libatgw_protocol_api::get_tls_buffer(static_cast<libatgw_protocol_api::tls_buffer_t>(i));
+    CASE_EXPECT_GT(buf.size(), static_cast<size_t>(0));
+    CASE_EXPECT_EQ(static_cast<uintptr_t>(0), reinterpret_cast<uintptr_t>(buf.data()) % 16u);
+  }
+
+  // 2. Unaligned write_header_offset + XXTEA loopback messaging + coalesced frames in read_head_.
+  crypto_conf_t server_conf_data;
+  server_conf_data.key_exchange_algorithm =
+      ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::key_exchange_t, kX25519);
+  server_conf_data.supported_algorithms = {
+      ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(::atframework::gateway::v2::crypto_algorithm_t, kXxtea)};
+  server_conf_data.client_mode = false;
+
+  crypto_conf_t client_conf_data = server_conf_data;
+  client_conf_data.client_mode = true;
+
+  auto server_conf = libatgw_protocol_sdk::create_shared_context(server_conf_data);
+  auto client_conf = libatgw_protocol_sdk::create_shared_context(client_conf_data);
+  CASE_EXPECT_TRUE(!!server_conf && !!client_conf);
+  if (!server_conf || !client_conf) {
+    return;
+  }
+
+  sim_peer_t server;
+  sim_peer_t client;
+  libatgw_protocol_api::proto_callbacks_t server_cbs = {};
+  libatgw_protocol_api::proto_callbacks_t client_cbs = {};
+  setup_sim_pair(server, client, server_conf, client_conf, server_cbs, client_cbs);
+  server.sdk->set_write_header_offset(5);
+  client.sdk->set_write_header_offset(3);
+  CASE_EXPECT_GE(server.sdk->get_write_header_offset(), static_cast<size_t>(5));
+  CASE_EXPECT_EQ(static_cast<size_t>(0), server.sdk->get_write_header_offset() % sizeof(size_t));
+  CASE_EXPECT_GE(client.sdk->get_write_header_offset(), static_cast<size_t>(3));
+  CASE_EXPECT_EQ(static_cast<size_t>(0), client.sdk->get_write_header_offset() % sizeof(size_t));
+
+  int ret = client.sdk->start_session();
+  if (server.handshake_status != 0 || client.handshake_status != 0) {
+    CASE_MSG_INFO() << "xxtea not available on this platform, skip" << '\n';
+    return;
+  }
+  CASE_EXPECT_EQ(0, ret);
+
+  // Queue three frames while writing is paused: frame 1 is in-flight, frames 2 & 3 are merged via tls_buffer(kMerge)
+  // on write_done(0) and delivered together so read_u32_le parses back-to-back headers inside read_head_.
+  client.pause_writing = true;
+  const std::string msg1 = "unaligned-offset-msg-1";
+  const std::string msg2 = "unaligned-offset-msg-2-longer";
+  const std::string msg3 = "unaligned-offset-msg-3-merged";
+  CASE_EXPECT_EQ(0, client.sdk->send_post(gsl::span<const unsigned char>{
+                        reinterpret_cast<const unsigned char *>(msg1.data()), msg1.size()}));
+  CASE_EXPECT_EQ(0, client.sdk->send_post(gsl::span<const unsigned char>{
+                        reinterpret_cast<const unsigned char *>(msg2.data()), msg2.size()}));
+  CASE_EXPECT_EQ(0, client.sdk->send_post(gsl::span<const unsigned char>{
+                        reinterpret_cast<const unsigned char *>(msg3.data()), msg3.size()}));
+  CASE_EXPECT_EQ(static_cast<size_t>(1), client.pending_write_messages.size());
+  client.pause_writing = false;
+  sim_process_writing(client.sdk.get(), nullptr);
+
+  CASE_EXPECT_FALSE(server.closed);
+  CASE_EXPECT_EQ(0, server.error_count);
+  CASE_EXPECT_EQ(static_cast<size_t>(3), server.received_messages.size());
+  if (server.received_messages.size() == 3) {
+    CASE_EXPECT_EQ(msg1, std::string(server.received_messages[0].begin(), server.received_messages[0].end()));
+    CASE_EXPECT_EQ(msg2, std::string(server.received_messages[1].begin(), server.received_messages[1].end()));
+    CASE_EXPECT_EQ(msg3, std::string(server.received_messages[2].begin(), server.received_messages[2].end()));
+  }
+
+  // 3. Coalesced non-4-byte-aligned payload length (valid FlatBuffers payload + 1 trailing byte) followed by a
+  //    second valid encrypted frame in a single read() exercises both read_u32_le at an unaligned offset inside
+  //    read_head_ and dispatch_data's alignment guard for FlatBuffers decoding.
+  {
+    server.received_messages.clear();
+    client.pending_write_messages.clear();
+    client.pause_writing = true;
+
+    const std::string odd_msg1 = "odd-frame-payload-1";
+    const std::string odd_msg2 = "unaligned-second-frame-payload-2";
+    std::vector<unsigned char> orig_frame1;
+    std::vector<unsigned char> orig_frame2;
+
+    CASE_EXPECT_EQ(0, client.sdk->send_post(gsl::span<const unsigned char>{
+                          reinterpret_cast<const unsigned char *>(odd_msg1.data()), odd_msg1.size()}));
+    CASE_EXPECT_EQ(static_cast<size_t>(1), client.pending_write_messages.size());
+    if (!client.pending_write_messages.empty()) {
+      orig_frame1 = client.pending_write_messages.front();
+      client.pending_write_messages.clear();
+    }
+    client.sdk->write_done(0);
+
+    CASE_EXPECT_EQ(0, client.sdk->send_post(gsl::span<const unsigned char>{
+                          reinterpret_cast<const unsigned char *>(odd_msg2.data()), odd_msg2.size()}));
+    CASE_EXPECT_EQ(static_cast<size_t>(1), client.pending_write_messages.size());
+    if (!client.pending_write_messages.empty()) {
+      orig_frame2 = client.pending_write_messages.front();
+      client.pending_write_messages.clear();
+    }
+    client.sdk->write_done(0);
+
+    const size_t wire_header_size = sizeof(uint32_t) + sizeof(uint32_t);
+    CASE_EXPECT_GT(orig_frame1.size(), wire_header_size);
+    CASE_EXPECT_GT(orig_frame2.size(), wire_header_size);
+
+    if (orig_frame1.size() > wire_header_size && orig_frame2.size() > wire_header_size) {
+      std::vector<unsigned char> padded_payload1(
+          orig_frame1.begin() + static_cast<std::vector<unsigned char>::difference_type>(wire_header_size),
+          orig_frame1.end());
+      // Pad to an odd (non-4-byte-aligned) payload length so frame 2 starts at offset % 4 != 0 in read_head_.
+      size_t pad_bytes = (padded_payload1.size() % 4u == 0) ? 1u : 0u;
+      padded_payload1.insert(padded_payload1.end(), pad_bytes, static_cast<unsigned char>(0));
+      CASE_EXPECT_NE(static_cast<size_t>(0), padded_payload1.size() % 4u);
+
+      std::vector<unsigned char> coalesced = make_raw_wire_message(padded_payload1.data(), padded_payload1.size());
+      coalesced.insert(coalesced.end(), orig_frame2.begin(), orig_frame2.end());
+
+      client.pending_write_messages.push_back(std::move(coalesced));
+      client.pause_writing = false;
+      sim_process_writing(client.sdk.get(), nullptr);
+
+      CASE_EXPECT_FALSE(server.closed);
+      CASE_EXPECT_EQ(0, server.error_count);
+      CASE_EXPECT_EQ(static_cast<size_t>(2), server.received_messages.size());
+      if (server.received_messages.size() == 2) {
+        CASE_EXPECT_EQ(odd_msg1, std::string(server.received_messages[0].begin(), server.received_messages[0].end()));
+        CASE_EXPECT_EQ(odd_msg2, std::string(server.received_messages[1].begin(), server.received_messages[1].end()));
+      }
+    }
   }
 }

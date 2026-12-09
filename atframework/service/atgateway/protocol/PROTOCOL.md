@@ -3,7 +3,7 @@
 ## Overview
 
 The atgateway v2 protocol provides secure, encrypted communication between game
-clients and gateway servers. It uses a **2-message ECDH key exchange**, inspired
+clients and gateway servers. It uses a **2-message ECDH or ML-KEM / Hybrid ML-KEM key exchange**, inspired
 by libatbus's `node_register_req`/`node_register_rsp` flow.
 
 All wire messages use **FlatBuffers** serialization (`libatgw_protocol_sdk.fbs`).
@@ -45,17 +45,25 @@ sequenceDiagram
     Note over Client,Server: Encrypted channel established
 ```
 
-After both sides have each other's ECDH public key, they derive:
+After the 2-message exchange completes, both sides derive the session key material:
 
 ```text
+# Classical ECDH:
 shared_secret = ECDH(my_private, peer_public)
+
+# Post-quantum / Hybrid ML-KEM (TLS 1.3 KeyShareEntry style, reusing cs_body_handshake.public_key):
+#   kKeyExchangeReq / kReconnectReq public_key = client encapsulation key (ek)
+#   kKeyExchangeRsp / kReconnectRsp public_key = server ciphertext (ct)
+(ct, shared_secret) = Encap(client_ek)      # server
+shared_secret       = Decap(client_dk, ct)  # client
+
 key_material  = HKDF-SHA256(shared_secret, nil, nil, key_size + iv_size)
 KEY           = key_material[0 .. key_size-1]
 legacy_IV     = key_material[key_size .. key_size+iv_size-1]
 ```
 
-The key derivation and its output length remain unchanged. Each full ECDH
-exchange, including key refresh and reconnect, initializes a new cipher with an
+The key derivation and its output length remain unchanged. Each full key
+exchange (ECDH or ML-KEM), including key refresh and reconnect, initializes a new cipher with an
 independent cryptographically random IV for each sending direction. When calling
 `setup_crypto_with_key` directly, an explicit IV is copied unchanged; an empty
 IV requests random initialization using `get_iv_size()`. Ciphers with no IV skip
@@ -100,7 +108,7 @@ sequenceDiagram
     Client->>Server: kConfirm<br/>(session_id, handshake_sequence)
 ```
 
-Reconnect performs a full ECDH key exchange inline (same fields as new session)
+Reconnect performs a full ECDH or ML-KEM key exchange inline (same fields as new session)
 but reuses the existing `session_id`. The session token is rotated on each
 successful reconnect. A fresh SDK can initiate reconnect with the previous ID
 and token. The token is used to sign the request; it is not sent in plaintext.
@@ -121,7 +129,7 @@ are rejected. Both peers need this behavior for reconnect without access tokens.
 
 ### Key Refresh (handshake_update)
 
-Key refresh re-runs the 2-message ECDH exchange on an established session to
+Key refresh re-runs the 2-message ECDH or ML-KEM exchange on an established session to
 rotate encryption keys and reset each direction's IV. The new server IV is
 published with the encrypted session token; the new client IV is published with
 its first encrypted post. The session ID is preserved. During the transition the
@@ -151,12 +159,28 @@ omitted IV after a random initialization or reset. Update
 
 ## Key Exchange Algorithms
 
-| Enum value   | DH parameter     | Notes                  |
-| ------------ | ---------------- | ---------------------- |
-| `kX25519`    | `ecdh:X25519`    | Default, TLS 1.3 style |
-| `kSecp256r1` | `ecdh:secp256r1` | NIST P-256             |
-| `kSecp384r1` | `ecdh:secp384r1` | NIST P-384             |
-| `kSecp521r1` | `ecdh:secp521r1` | NIST P-521             |
+| Enum value            | Config / DH parameter     | Wire `public_key` (req `ek` / rsp `ct`) | Shared secret | Notes                                                  |
+| --------------------- | ------------------------- | --------------------------------------- | ------------- | ------------------------------------------------------ |
+| `kX25519` (1)         | `ecdh:X25519`             | 32B / 32B (framed)                      | 32B           | Default, TLS 1.3 classical ECDH                        |
+| `kSecp256r1` (2)      | `ecdh:secp256r1`          | 65B / 65B (framed)                      | 32B           | NIST P-256                                             |
+| `kSecp384r1` (3)      | `ecdh:secp384r1`          | 97B / 97B (framed)                      | 48B           | NIST P-384                                             |
+| `kSecp521r1` (4)      | `ecdh:secp521r1`          | 133B / 133B (framed)                    | 66B           | NIST P-521                                             |
+| `kMlKem512` (11)      | `kem:ml-kem-512`          | 800B / 768B                             | 32B           | NIST FIPS 203 ML-KEM-512 (Level 1)                     |
+| `kMlKem768` (12)      | `kem:ml-kem-768`          | 1184B / 1088B                           | 32B           | NIST FIPS 203 ML-KEM-768 (Level 3)                     |
+| `kMlKem1024` (13)     | `kem:ml-kem-1024`         | 1568B / 1568B                           | 32B           | NIST FIPS 203 ML-KEM-1024 (Level 5)                    |
+| `kX25519MlKem768` (21)| `kem:x25519mlkem768`      | 1216B / 1120B                           | 64B           | RFC 10024 hybrid (`ML-KEM-768 \|\| X25519`)            |
+| `kSecp256r1MlKem768` (22) | `kem:secp256r1mlkem768` | 1249B / 1153B                         | 64B           | RFC 10024 hybrid (`P-256 \|\| ML-KEM-768`)             |
+| `kSecp384r1MlKem1024` (23)| `kem:secp384r1mlkem1024`| 1665B / 1665B                         | 80B           | RFC 10024 hybrid (`P-384 \|\| ML-KEM-1024`)            |
+
+> **Default enumeration order**: `dh::get_all_curve_names()` and `libatgw_protocol_sdk::get_all_key_exchange_algorithm_names()`
+> list post-quantum KEM algorithms before classical ECDH curves, ordered for balanced performance and security:
+> `kem:x25519mlkem768` → `kem:secp256r1mlkem768` → `kem:secp384r1mlkem1024` → `kem:ml-kem-768` → `kem:ml-kem-1024` → `kem:ml-kem-512`,
+> followed by classical ECDH curves (`ecdh:x25519`, ...).
+>
+> **Crypto backend compatibility**: All six ML-KEM / hybrid ML-KEM algorithms are supported natively on OpenSSL 3.5+
+> (and via EVP KEM providers on OpenSSL 3.0–3.4 when loaded). BoringSSL and LibreSSL 4.2+ provide ML-KEM-768,
+> ML-KEM-1024, and the three hybrids (no ML-KEM-512). OpenSSL < 3.0 and MbedTLS do not expose ML-KEM and reject KEM
+> initialization cleanly. All KEM wire payloads stay well within `kMaxUntrustedMessageSize` (8192 bytes).
 
 ## Crypto Algorithms
 
@@ -588,7 +612,9 @@ cmake --build <build_dir> --target atgateway_protocol_unit_test
 | `server_client_reconnect_refused`              | Reconnect rejected by server                  |
 | `server_client_oversized_message_rejected`     | Message exceeding max size → kMessageTooLarge |
 | `server_client_encryption_only_no_compression` | Verify ciphertext differs from plaintext      |
-| `server_client_compression_only_no_encryption` | Verify wire data < original size              |
+| `server_client_compression_only_no_encryption` | Verify wire data < original size                      |
+| `ml_kem_handshake_post_refresh_and_reconnect`  | Pure & hybrid ML-KEM handshake, post, refresh, reconn |
+| `ml_kem_error_boundaries_and_tampering`        | KEM mismatch, tampered ciphertext, truncated `ek`     |
 
 ### Test Simulation Infrastructure
 

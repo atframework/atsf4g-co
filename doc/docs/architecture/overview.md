@@ -8,7 +8,7 @@ title: 架构总览
 
 ```mermaid
 flowchart LR
-    Client([游戏客户端]) <-->|"atgateway v2 协议<br/>ECDH 握手/加密/压缩"| GW[atgateway]
+    Client([游戏客户端]) <-->|"atgateway v2 协议<br/>ECDH/ML-KEM 握手/加密/压缩"| GW[atgateway]
     GW <-->|atbus| Proxy[atproxy]
     Proxy <-->|atbus| SVC[业务服务<br/>lobbysvr / authsvr / cachesvr / ...]
     GW <-->|atbus| SVC
@@ -27,7 +27,7 @@ flowchart LR
 
 主链路：**Client → atgateway → atproxy → service → dispatcher → task action → data/DB**。
 
-- **atgateway**（`atframework/service/atgateway`）：管理客户端连接，负责 ECDH/DH 密钥交换、加密、压缩、
+- **atgateway**（`atframework/service/atgateway`）：管理客户端连接，负责 ECDH/DH 与后量子 ML-KEM 密钥交换、加密、压缩、
   限流与路由切换。
 - **atproxy**（`atframework/service/atproxy`）：跨服务通信代理，使用 etcd 做服务发现与在线检测。
 - **业务服务**（`src/*svr/`、`src/component/*/`）：统一装配自 `src/server_frame/`，通过 dispatcher 将消息

@@ -1,7 +1,7 @@
 // atgateway protocol schema file v2
 // Refactored: 2-message handshake (like libatbus node_register_req/rsp)
-// - kKeyExchangeReq: client sends ECDH public key + supported algorithms
-// - kKeyExchangeRsp: server sends ECDH public key + selected algorithm + session_id
+// - kKeyExchangeReq: client sends ECDH public key or KEM encapsulation key + supported algorithms
+// - kKeyExchangeRsp: server sends ECDH public key or KEM ciphertext + selected algorithm + session_id
 // Key refresh: re-run the same 2-message kHandshake exchange
 
 namespace atframework.gateway.v2;
@@ -16,10 +16,10 @@ enum error_code_t:int {
 }
 
 enum handshake_step_t : ubyte {
-    kKeyExchangeReq = 0,    // Client -> Server: ECDH public key + all supported algorithms
-    kKeyExchangeRsp = 1,    // Server -> Client: ECDH public key + selected algorithm + session_id
-    kReconnectReq = 11,     // Client -> Server: reconnect with old session_id + full ECDH handshake inline (same fields as kKeyExchangeReq)
-    kReconnectRsp = 12,     // Server -> Client: reconnect result + full ECDH handshake inline (same fields as kKeyExchangeRsp), reuses session_id
+    kKeyExchangeReq = 0,    // Client -> Server: ECDH public key / KEM encapsulation key (ek) + all supported algorithms
+    kKeyExchangeRsp = 1,    // Server -> Client: ECDH public key / KEM ciphertext (ct) + selected algorithm + session_id
+    kReconnectReq = 11,     // Client -> Server: reconnect with old session_id + full key exchange handshake inline (same fields as kKeyExchangeReq)
+    kReconnectRsp = 12,     // Server -> Client: reconnect result + full key exchange handshake inline (same fields as kKeyExchangeRsp), reuses session_id
 }
 
 enum access_data_algorithm_t : ubyte {
@@ -32,11 +32,21 @@ enum kdf_algorithm_t : ubyte {
 
 enum key_exchange_t : ubyte {
   kNone = 0,          // no encryption
-  // golang standard library only supports ECDH
+  // Classical ECDH (golang standard library supported)
   kX25519 = 1,     // x25519 (TLS 1.3 recommended)
   kSecp256r1 = 2,  // secp256r1, p-256
   kSecp384r1 = 3,  // secp384r1, p-384
   kSecp521r1 = 4,  // secp521r1, p-521
+
+  // Post-quantum pure KEM (NIST FIPS 203 / ML-KEM)
+  kMlKem512 = 11,   // ML-KEM-512 (NIST Level 1)
+  kMlKem768 = 12,   // ML-KEM-768 (NIST Level 3)
+  kMlKem1024 = 13,  // ML-KEM-1024 (NIST Level 5)
+
+  // Post-quantum hybrid KEM (TLS 1.3 Hybrid NamedGroup / RFC 10024)
+  kX25519MlKem768 = 21,     // X25519MLKEM768 (ML-KEM-768 || X25519)
+  kSecp256r1MlKem768 = 22,  // SecP256r1MLKEM768 (P-256 || ML-KEM-768)
+  kSecp384r1MlKem1024 = 23, // SecP384r1MLKEM1024 (P-384 || ML-KEM-1024)
 }
 
 enum crypto_algorithm_t : ubyte {
@@ -199,26 +209,27 @@ table cs_body_handshake_access_data {
 /// Handshake body for the 2-message key exchange (like libatbus register req/rsp).
 ///
 /// kKeyExchangeReq (Client -> Server):
-///   - key_exchange: selected ECDH curve (must not be kNone for encrypted sessions)
+///   - key_exchange: selected ECDH curve or ML-KEM / Hybrid ML-KEM algorithm (must not be kNone for encrypted sessions)
 ///   - algorithms[]: all cipher algorithms supported by the client
 ///   - kdf_type[]: all KDF types supported by the client
-///   - public_key: client's ECDH ephemeral public key
+///   - public_key: client's ECDH ephemeral public key, or KEM encapsulation key (ek; hybrid concatenated per RFC 10024)
 ///   - access_data: HMAC-SHA256 authentication
 ///   - compression_algorithm[]: all compression algorithms supported by client
 ///
 /// kKeyExchangeRsp (Server -> Client):
 ///   - session_id: newly assigned session ID
-///   - key_exchange: confirmed ECDH curve (echoed from req)
+///   - key_exchange: confirmed key exchange algorithm (echoed from req)
 ///   - algorithms[]: single selected cipher algorithm
 ///   - kdf_type[]: single selected KDF type
-///   - public_key: server's ECDH ephemeral public key
+///   - public_key: server's ECDH ephemeral public key, or KEM ciphertext (ct; hybrid concatenated per RFC 10024)
 ///   - access_data: HMAC-SHA256 authentication
 ///   - iv_size/tag_size: negotiated IV and tag sizes
 ///   - compression_algorithm[]: single selected compression algorithm
 ///   - max_post_message_size: maximum post message size in bytes
 ///
-/// After both sides have each other's public key, they derive:
-///   shared_secret = ECDH(my_private, peer_public)
+/// Shared secret derivation:
+///   ECDH:  shared_secret = ECDH(my_private, peer_public)
+///   KEM:   server runs (ct, shared_secret) = Encap(client_ek); client runs shared_secret = Decap(client_dk, server_ct)
 ///   key_material = HKDF(SHA256, shared_secret, nil, nil, key_size + iv_size)
 ///   KEY = key_material[0..key_size-1]
 ///   IV  = key_material[key_size..key_size+iv_size-1]
@@ -230,7 +241,9 @@ table cs_body_handshake {
     algorithms: [crypto_algorithm_t] (id: 4);
     access_data: [cs_body_handshake_access_data] (id: 5);
 
-    // ECDH ephemeral public key for this side of the handshake
+    // Key-exchange payload (TLS 1.3 KeyShareEntry style):
+    //   - ECDH: ephemeral public key of this side
+    //   - ML-KEM / Hybrid ML-KEM: client encapsulation key (ek) in req; server ciphertext (ct) in rsp
     public_key: [byte] (id: 6);
 
     // Initialize crypto parameters, used to encode session_token.

@@ -90,7 +90,7 @@ class libatgw_protocol_sdk : public libatgw_protocol_api {
 
   /**
    * @brief Crypto configuration for the gateway protocol.
-   * @note Uses ECDH key exchange exclusively (like libatbus).
+   * @note Supports ECDH and post-quantum / hybrid ML-KEM key exchange (like libatbus).
    */
   struct ATFW_UTIL_SYMBOL_VISIBLE crypto_conf_t {
     /// Access tokens for HMAC-SHA256 authentication (multiple for rolling rotation)
@@ -102,7 +102,7 @@ class libatgw_protocol_sdk : public libatgw_protocol_api {
     /// Ping interval.
     std::chrono::microseconds ping_interval;
 
-    /// ECDH key exchange algorithm (curve selection)
+    /// Key exchange algorithm (ECDH curve or ML-KEM / Hybrid ML-KEM selection)
     key_exchange_type key_exchange_algorithm;
 
     /// Supported crypto algorithms for session data encryption (ordered by preference)
@@ -238,7 +238,7 @@ class libatgw_protocol_sdk : public libatgw_protocol_api {
    private:
     friend class libatgw_protocol_sdk;
 
-    int derive_key_from_shared_secret(const std::vector<unsigned char> &shared_secret, bool need_confirm);
+    int derive_key_from_shared_secret(gsl::span<const unsigned char> shared_secret, bool need_confirm);
 
     std::shared_ptr<crypto_session_internal_data_t> internal_data_;
   };
@@ -405,7 +405,8 @@ class libatgw_protocol_sdk : public libatgw_protocol_api {
   /// @return enum value, or kNone if not found
   static LIBATGW_PROTOCOL_API key_exchange_type key_exchange_algorithm_from_name(atfw::util::nostd::string_view name);
 
-  /// @brief Get available key exchange algorithm names.
+  /// @brief Get available key exchange algorithm names in default preference order
+  ///        (hybrid ML-KEM, pure ML-KEM, then classical ECDH).
   static LIBATGW_PROTOCOL_API const std::vector<std::string> &get_all_key_exchange_algorithm_names();
 
   /// @brief Convert crypto algorithm name to enum value.
@@ -482,8 +483,8 @@ class libatgw_protocol_sdk : public libatgw_protocol_api {
    *        the read_head buffer alongside the dynamic packet header to reduce memory copies.
    */
   struct read_head_t {
-    unsigned char buffer[ATFRAMEWORK_GATEWAY_MACRO_DATA_SMALL_SIZE];  // Small message buffer
-    size_t len;                                                       // Used length of the small buffer
+    alignas(8) unsigned char buffer[ATFRAMEWORK_GATEWAY_MACRO_DATA_SMALL_SIZE];  // Small message buffer
+    size_t len;                                                                  // Used length of the small buffer
   };
   read_head_t read_head_;
 

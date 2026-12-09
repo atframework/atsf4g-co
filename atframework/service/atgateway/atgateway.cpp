@@ -22,6 +22,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <string>
 
 #include "atframe/atapp_conf.h"
 #include "atgateway/protocol/v2/libatgw_protocol_sdk.h"
@@ -135,6 +136,30 @@ class gateway_module : public ::atfw::atapp::module_impl {
       case ::atframework::gateway::EN_ATGW_KEY_EXCHANGE_SECP521R1:
         crypto_conf.key_exchange_algorithm =
             ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kSecp521r1);
+        break;
+      case ::atframework::gateway::EN_ATGW_KEY_EXCHANGE_ML_KEM_512:
+        crypto_conf.key_exchange_algorithm =
+            ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kMlKem512);
+        break;
+      case ::atframework::gateway::EN_ATGW_KEY_EXCHANGE_ML_KEM_768:
+        crypto_conf.key_exchange_algorithm =
+            ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kMlKem768);
+        break;
+      case ::atframework::gateway::EN_ATGW_KEY_EXCHANGE_ML_KEM_1024:
+        crypto_conf.key_exchange_algorithm =
+            ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kMlKem1024);
+        break;
+      case ::atframework::gateway::EN_ATGW_KEY_EXCHANGE_X25519_ML_KEM_768:
+        crypto_conf.key_exchange_algorithm =
+            ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kX25519MlKem768);
+        break;
+      case ::atframework::gateway::EN_ATGW_KEY_EXCHANGE_SECP256R1_ML_KEM_768:
+        crypto_conf.key_exchange_algorithm =
+            ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kSecp256r1MlKem768);
+        break;
+      case ::atframework::gateway::EN_ATGW_KEY_EXCHANGE_SECP384R1_ML_KEM_1024:
+        crypto_conf.key_exchange_algorithm =
+            ::atframework::gateway::v2::ATFRAMEWORK_GATEWAY_MACRO_ENUM_VALUE(key_exchange_t, kSecp384r1MlKem1024);
         break;
       default:
         crypto_conf.key_exchange_algorithm =
@@ -612,7 +637,7 @@ class gateway_module : public ::atfw::atapp::module_impl {
       }
     }
 
-    // TODO if it's closed manually, remove it from manager
+    // TODO(any): if it's closed manually, remove it from manager
     return 0;
   }
 
@@ -757,7 +782,7 @@ class gateway_module : public ::atfw::atapp::module_impl {
 
 struct app_handle_on_recv {
   std::reference_wrapper<gateway_module> mod_;
-  app_handle_on_recv(gateway_module &mod) : mod_(mod) {}
+  explicit app_handle_on_recv(gateway_module &mod) : mod_(mod) {}
 
   int operator()(::atfw::atapp::app &, const atfw::atapp::app::message_sender_t &source,
                  const atfw::atapp::app::message_t &message) {
@@ -895,7 +920,7 @@ struct app_handle_on_recv {
 class app_handle_on_forward_response {
  public:
   std::reference_wrapper<gateway_module> mod_;
-  app_handle_on_forward_response(gateway_module &mod) : mod_(mod) {}
+  explicit app_handle_on_forward_response(gateway_module &mod) : mod_(mod) {}
 
   int operator()(atfw::atapp::app &app, const atfw::atapp::app::message_sender_t &source,
                  const atfw::atapp::app::message_t &m, int32_t error_code) {

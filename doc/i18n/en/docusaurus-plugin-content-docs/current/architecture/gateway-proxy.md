@@ -16,7 +16,7 @@ title: Gateway and Proxy
 
 Location: `atframework/service/atgateway`. The client access gateway, responsible for:
 
-- **Key exchange**: ECDH/DH handshake (direct plaintext or no encryption is also supported);
+- **Key exchange**: ECDH/DH and post-quantum ML-KEM (including hybrid ML-KEM) handshake (direct plaintext or no encryption is also supported);
 - **Encryption and compression**: per-session encryption, optional compression;
 - **Traffic control**: independent rate limiting and handshake timeout per client;
 - **Router switching**: supports migrating clients between logic services (`send_set_router`).
@@ -29,7 +29,7 @@ The gateway does not parse business message bodies: upstream, it wraps `CSMsg` t
 `(gateway_node_id, session_id)` into a `gateway::server_message` and delivers it to the target service via atbus;
 downstream, it routes responses back to the client by session.
 
-Reconnection reuses the session ID, performs a complete ECDH handshake, and rotates the token. The new transport
+Reconnection reuses the session ID, performs a complete ECDH/ML-KEM handshake, and rotates the token. The new transport
 inherits the session's custom router, which is not reset to the default on activation. See the reconnection section of
 `atframework/service/atgateway/protocol/PROTOCOL.md` for wire rules and compatibility.
 
