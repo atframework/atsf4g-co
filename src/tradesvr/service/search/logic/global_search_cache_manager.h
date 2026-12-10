@@ -365,6 +365,19 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
     bool response_not_found = false;
   };
 
+  struct order_ticket_key_hash {
+    size_t operator()(const atfw::trade::trade_order_ticket_key& key) const noexcept;
+  };
+
+  struct order_ticket_key_equal {
+    bool operator()(const atfw::trade::trade_order_ticket_key& left,
+                    const atfw::trade::trade_order_ticket_key& right) const noexcept;
+  };
+
+  using order_ticket_cache_map = atfw::memory::stl::unordered_map<atfw::trade::trade_order_ticket_key,
+                                                                  atfw::util::memory::strong_rc_ptr<order_ticket_cache>,
+                                                                  order_ticket_key_hash, order_ticket_key_equal>;
+
   struct market_product_cache {
     std::chrono::system_clock::time_point expired_timepoint;
     atfw::trade::DTradeMarketProductKey product_key;
@@ -440,6 +453,7 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
   uint64_t get_search_order_ticket_order_group_id(uint64_t seed) const;
   size_t get_search_order_ticket_order_group_count() const;
   size_t get_search_order_ticket_order_group_size(uint64_t group_id) const;
+  static uint64_t next_order_ticket_group_seed(uint64_t seed, size_t group_count) noexcept;
 
   static bool compare_order_ticket_for_search_publish_time(
       const std::pair<global_trade_order_ticket_recommend_score_index_key, const atfw::trade::DTradeOrderTicketMeta*>&
@@ -557,7 +571,7 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_recommend_order_ticket(
       rpc::context& ctx, int32_t slot_id, int32_t ttl, const atfw::trade::DTradeRecommendOrderTicketRule& rules,
-      const recommend_order_ticket_batch_rule_map& batch_rules, const recommend_order_ticket_view_group& cache_group,
+      const recommend_order_ticket_batch_rule_map& batch_rules, recommend_order_ticket_view_group& cache_group,
       uint64_t seed);
 
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_recommend_order_ticket_main_slot(
@@ -626,14 +640,12 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
       rpc::context& ctx, int32_t slot_id, int32_t ttl,
       std::vector<atfw::util::memory::strong_rc_ptr<order_ticket_cache>> order_caches);
 
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_get_orders_main_slot(
-      rpc::context& ctx,
-      atfw::memory::stl::unordered_map<int64_t, atfw::util::memory::strong_rc_ptr<order_ticket_cache>>& order_caches,
-      int32_t ttl);
+  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_get_orders_main_slot(rpc::context& ctx,
+                                                                                   order_ticket_cache_map& order_caches,
+                                                                                   int32_t ttl);
 
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_get_orders_order(
-      rpc::context& ctx,
-      atfw::memory::stl::unordered_map<int64_t, atfw::util::memory::strong_rc_ptr<order_ticket_cache>>& order_caches);
+  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type internal_get_orders_order(rpc::context& ctx,
+                                                                               order_ticket_cache_map& order_caches);
 
   static bool is_order_cache_valid(const atfw::util::memory::strong_rc_ptr<order_ticket_cache>& order_cache);
 
@@ -695,7 +707,8 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
       view_key_bound_;  // 价格搜索缓存
   std::atomic<size_t> lru_cache_search_count_;
 
-  atfw::util::memory::lru_map<int64_t, order_ticket_cache, std::hash<int64_t>, std::equal_to<>,
+  atfw::util::memory::lru_map<atfw::trade::trade_order_ticket_key, order_ticket_cache, order_ticket_key_hash,
+                              order_ticket_key_equal,
                               atfw::util::memory::lru_map_option<atfw::util::memory::compat_strong_ptr_mode::kStrongRc>>
       lru_cache_order_detail_;
   // std::atomic<size_t> lru_cache_order_detail_count_;

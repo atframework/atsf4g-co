@@ -68,11 +68,12 @@ task_action_query::result_type task_action_query::operator()() {
     global_order_ticket_recommend_result_group combined;
     available_group_count = manager->get_recommend_order_ticket_order_group_count();
     const size_t group_count = std::min(group_limit, available_group_count);
+    uint64_t seed = request.random_seed();
     for (size_t group = 0; group < group_count; ++group) {
       ++queried_group_count;
       global_order_ticket_recommend_result_data result;
-      auto code = RPC_AWAIT_CODE_RESULT(manager->recommend_order_ticket(
-          ctx, recommend_slot, request.ttl(), *query, result, batch_rules, request.random_seed() + group, false));
+      auto code = RPC_AWAIT_CODE_RESULT(manager->recommend_order_ticket(ctx, recommend_slot, request.ttl(), *query,
+                                                                        result, batch_rules, seed, false));
       auto page = result.batch_result.find(kSearchSequence);
       if (page != result.batch_result.end()) {
         combined.more_data = combined.more_data || page->second.result.more_data;
@@ -87,6 +88,7 @@ task_action_query::result_type task_action_query::operator()() {
       if (request.no_next_seed() || combined.orders.size() >= static_cast<uint64_t>(count)) {
         break;
       }
+      seed = global_search_cache_manager::next_order_ticket_group_seed(seed, available_group_count);
     }
 
     response.set_query_has_more_data(combined.more_data || combined.orders.size() > static_cast<uint64_t>(count));
@@ -105,9 +107,10 @@ task_action_query::result_type task_action_query::operator()() {
     if (group_count == 0) {
       response.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE);
     }
+    uint64_t seed = request.random_seed();
     for (size_t group = 0; group < group_count; ++group) {
       ++queried_group_count;
-      auto code = RPC_AWAIT_CODE_RESULT(manager->search_query(ctx, request, combined, request.random_seed() + group));
+      auto code = RPC_AWAIT_CODE_RESULT(manager->search_query(ctx, request, combined, seed));
       if (code < 0) {
         response.set_result_code(code);
         break;
@@ -119,6 +122,7 @@ task_action_query::result_type task_action_query::operator()() {
       if (request.no_next_seed() || combined.orders.size() >= static_cast<uint64_t>(count)) {
         break;
       }
+      seed = global_search_cache_manager::next_order_ticket_group_seed(seed, available_group_count);
     }
 
     response.set_query_has_more_data(combined.more_data);

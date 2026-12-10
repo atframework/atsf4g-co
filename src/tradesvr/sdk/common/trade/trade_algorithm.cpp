@@ -21,7 +21,9 @@
 
 #include <common/string_oprs.h>
 
+#include <config/excel/config_easy_api.h>
 #include <config/excel/config_traits.h>
+
 #include <config/logic_config.h>
 #include <memory/object_allocator.h>
 
@@ -420,6 +422,29 @@ TRADE_SDK_COMMON_API void normalize(std::unordered_map<int32_t, std::vector<int6
   for (auto &ci : custom_index) {
     std::sort(ci.second.begin(), ci.second.end());
   }
+}
+
+TRADE_SDK_COMMON_API bool initialize_product_label_and_custom_index(
+    const atfw::trade::DTradeMarketProductKey &product_key, atfw::trade::DTradeOrderTicketLabel &label,
+    std::unordered_map<int32_t, std::vector<int64_t>> & /*custom_index*/) {
+  auto product_cfg =
+      excel::get_ExcelTradeCommodity_by_id_market_id(product_key.trade_product_id(), product_key.trade_market_id());
+  if (!product_cfg) {
+    return false;
+  }
+
+  // TODO(any): 这个接口需要业务层接入，后面考虑移植到其他模块中
+  auto item_cfg = excel::get_ExcelItemType_by_type_id(product_cfg->item_id());
+  if (!item_cfg) {
+    return false;
+  }
+
+  label.set_major_index_type(item_cfg->major_type());
+  label.set_minor_index_type(item_cfg->minor_type());
+  label.set_rarity(item_cfg->rarity());
+
+  // TODO(any): custom_index 里可以补充职业限定、装备子类型等？
+  return true;
 }
 
 TRADE_SDK_COMMON_API bool product_key_is_valid(const atfw::trade::DTradeMarketProductKey &key) {

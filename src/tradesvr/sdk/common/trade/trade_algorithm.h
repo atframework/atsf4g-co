@@ -97,6 +97,10 @@ TRADE_SDK_COMMON_API void normalize(atfw::trade::DTradeOrderTicketSearchRule &ru
 
 TRADE_SDK_COMMON_API void normalize(std::unordered_map<int32_t, std::vector<int64_t>> &custom_index);
 
+TRADE_SDK_COMMON_API bool initialize_product_label_and_custom_index(
+    const atfw::trade::DTradeMarketProductKey &product_key, atfw::trade::DTradeOrderTicketLabel &label,
+    std::unordered_map<int32_t, std::vector<int64_t>> &custom_index);
+
 TRADE_SDK_COMMON_API bool product_key_is_valid(const atfw::trade::DTradeMarketProductKey &key);
 
 TRADE_SDK_COMMON_API bool price_key_is_valid(const atfw::trade::DTradeStandardPriceKey &key);

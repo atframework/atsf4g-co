@@ -2701,6 +2701,16 @@ CASE_TEST(trade_order, detail_read_timeout_keeps_batch_usable_and_allows_reload)
                    result = RPC_AWAIT_CODE_RESULT(publish_sale(ctx, available));
                    if (result < 0) RPC_RETURN_CODE(result);
 
+                   auto missing = order_key(unavailable);
+                   missing.set_trade_order_ticket_id(3103);
+                   atfw::trade::SSTradeOrderGetOrderReq get_missing;
+                   *get_missing.add_ticket_key() = missing;
+                   atfw::trade::SSTradeOrderGetOrderRsp missing_response;
+                   constexpr int32_t not_found = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_NOT_FOUND;
+                   result =
+                       RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, get_missing, missing_response));
+                   CASE_EXPECT_EQ(not_found, result);
+
                    auto timeout = runtime.db().mock_table("table_trade_order_ticket_detail");
                    timeout.on(atfw::testing::mock_db::op_type::kv_get_all, [](atfw::testing::db_table_context& call) {
                      call.return_code = PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT;
@@ -2717,6 +2727,25 @@ CASE_TEST(trade_order, detail_read_timeout_keeps_batch_usable_and_allows_reload)
                    CASE_EXPECT_EQ(1, details.order_detail_size());
                    if (details.order_detail_size() == 1) {
                      CASE_EXPECT_EQ(available_id, details.order_detail(0).meta().trade_order_ticket_id());
+                   }
+
+                   auto mixed = get;
+                   *mixed.add_ticket_key() = missing;
+                   for (int32_t expected : {not_found, int32_t{PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT}}) {
+                     atfw::trade::SSTradeOrderGetOrderRsp response;
+                     result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, mixed, response));
+                     CASE_EXPECT_EQ(expected, result);
+                     CASE_EXPECT_EQ(expected, response.result_code());
+                     CASE_EXPECT_EQ(1, response.order_detail_size());
+                     if (response.order_detail_size() == 1) {
+                       CASE_EXPECT_EQ(available_id, response.order_detail(0).meta().trade_order_ticket_id());
+                     }
+                     CASE_EXPECT_EQ(1, response.not_found_ticket_key_size());
+                     if (response.not_found_ticket_key_size() == 1) {
+                       CASE_EXPECT_EQ(missing.trade_order_ticket_id(),
+                                      response.not_found_ticket_key(0).trade_order_ticket_id());
+                     }
+                     mixed.mutable_ticket_key()->SwapElements(0, 2);
                    }
                    timeout.reset();
 
@@ -3055,6 +3084,26 @@ CASE_TEST(trade_order, cold_order_lookup_recovers_correct_type_after_mismatch) {
         CASE_EXPECT_EQ(1, response.order_detail_size());
         if (response.order_detail_size() == 1) {
           CASE_EXPECT_EQ(timed_out_id, response.order_detail(0).meta().trade_order_ticket_id());
+        }
+
+        constexpr int64_t read_first_id = 3903;
+        sale.set_trade_order_ticket_id(read_first_id);
+        result = RPC_AWAIT_CODE_RESULT(seed_order(ctx, sale, kOrderProduct, sale.sales_order().origin_item_count()));
+        if (result < 0) RPC_RETURN_CODE(result);
+        *get.mutable_ticket_key(0) = order_key(sale);
+        order_ticket::ptr_type readable_ticket;
+        result = RPC_AWAIT_CODE_RESULT(
+            global_order_manager::me()->mutable_readable_order_ticket(ctx, get.ticket_key(0), readable_ticket));
+        if (result < 0) RPC_RETURN_CODE(result);
+
+        response.Clear();
+        result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, get, response));
+        CASE_EXPECT_EQ(0, result);
+        CASE_EXPECT_EQ(1, response.order_detail_size());
+        if (response.order_detail_size() == 1) {
+          CASE_EXPECT_EQ(read_first_id, response.order_detail(0).meta().trade_order_ticket_id());
+          CASE_EXPECT_EQ(119, response.order_detail(0).meta().sales_order().unit_price());
+          CASE_EXPECT_EQ(0, response.order_detail(0).data_version());
         }
         RPC_RETURN_CODE(0);
       });
@@ -9237,6 +9286,18 @@ CASE_TEST(trade_order, auction_losing_bid_reorders_an_existing_search_view) {
       CASE_EXPECT_EQ(other_id, before.orders(1).trade_order_ticket_id());
     }
 
+    auto fixed_search = search;
+    fixed_search.mutable_query()->set_price_mode(atfw::trade::EN_TRADE_PRICE_MODE_FIXED);
+    fixed_search.mutable_query()->set_min_price(buyout_price);
+    fixed_search.mutable_query()->set_max_price(buyout_price);
+    atfw::trade::SSTradeOrderSearchRsp fixed;
+    CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(rpc::trade_order::search(ctx, server, fixed_search, fixed)));
+    CASE_EXPECT_EQ(0, fixed.result_code());
+    CASE_EXPECT_EQ(1, fixed.orders_size());
+    if (fixed.orders_size() == 1) {
+      CASE_EXPECT_EQ(repriced_id, fixed.orders(0).trade_order_ticket_id());
+    }
+
     atfw::trade::SSTradeOrderPublishBidOrderReq bid;
     *bid.mutable_ticket_key() = load.ticket_key(0);
     bid.mutable_bid_data()->set_bid_trade_order_ticket_id(8112);
@@ -9271,6 +9332,15 @@ CASE_TEST(trade_order, auction_losing_bid_reorders_an_existing_search_view) {
           ctx, product, repriced.slot_id(), {atfw::trade::EN_TRADE_PRICE_MODE_CURRENT, 121, repriced_id}));
       CASE_EXPECT_TRUE(trade_order_slot_recovery_test::slot_contains_price(
           ctx, product, repriced.slot_id(), {atfw::trade::EN_TRADE_PRICE_MODE_FIXED, buyout_price, repriced_id}));
+    }
+
+    fixed.Clear();
+    CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(rpc::trade_order::search(ctx, server, fixed_search, fixed)));
+    CASE_EXPECT_EQ(0, fixed.result_code());
+    CASE_EXPECT_EQ(1, fixed.orders_size());
+    if (fixed.orders_size() == 1) {
+      CASE_EXPECT_EQ(repriced_id, fixed.orders(0).trade_order_ticket_id());
+      CASE_EXPECT_EQ(buyout_price, fixed.orders(0).auction_order().auction_order_meta().fixed_price());
     }
     RPC_RETURN_CODE(0);
   });
@@ -9529,6 +9599,19 @@ CASE_TEST(trade_order, auction_search_keeps_price_and_cursor_bounds_past_the_cac
     CASE_EXPECT_FALSE(exhausted.query_has_more_data());
 
     query->clear_bound_exclude();
+    query->set_max_price(79);
+    atfw::trade::SSTradeOrderSearchRsp normalized;
+    result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::search(ctx, server, request, normalized));
+    if (result < 0) {
+      RPC_RETURN_CODE(result);
+    }
+    CASE_EXPECT_EQ(0, normalized.result_code());
+    CASE_EXPECT_EQ(1, normalized.orders_size());
+    CASE_EXPECT_TRUE(normalized.query_has_more_data());
+    if (normalized.orders_size() == 1) {
+      CASE_EXPECT_EQ(first_match, normalized.orders(0).trade_order_ticket_id());
+    }
+
     query->clear_min_price();
     query->set_max_price(-1);
     request.set_count(last_id - first_id + 1);

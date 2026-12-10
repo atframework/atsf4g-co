@@ -103,11 +103,12 @@ task_action_get_recommend_order_ticket::result_type task_action_get_recommend_or
   const size_t group_count = std::min(group_limit, available_group_count);
   size_t queried_group_count = 0;
   global_order_ticket_recommend_result_data combined;
+  uint64_t seed = request.random_seed();
   for (size_t group = 0; group < group_count; ++group) {
     ++queried_group_count;
     global_order_ticket_recommend_result_data result;
-    auto code = RPC_AWAIT_CODE_RESULT(manager->recommend_order_ticket(
-        ctx, request.slot_id(), request.ttl(), query, result, batch_rules, request.random_seed() + group, true));
+    auto code = RPC_AWAIT_CODE_RESULT(
+        manager->recommend_order_ticket(ctx, request.slot_id(), request.ttl(), query, result, batch_rules, seed, true));
     merge_recommendations(combined.publish_new_result, result.publish_new_result);
     merge_recommendations(combined.best_selling_amount_result, result.best_selling_amount_result);
     merge_recommendations(combined.best_selling_price_increase_result, result.best_selling_price_increase_result);
@@ -135,6 +136,7 @@ task_action_get_recommend_order_ticket::result_type task_action_get_recommend_or
                            combined.best_selling_price_increase_result))) {
       break;
     }
+    seed = global_search_cache_manager::next_order_ticket_group_seed(seed, available_group_count);
   }
 
   if (query.publish_new_rule().count() > 0) {

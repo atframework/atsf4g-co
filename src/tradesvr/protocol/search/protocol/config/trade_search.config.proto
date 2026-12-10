@@ -24,8 +24,10 @@ message tradesvr_search_cfg {
   int64 search_prefetch_count = 4 [(atframework.atapp.protocol.CONFIGURE) = { default_value: "40" min_value: "1" }];
 
   int32 order_max_ttl = 11 [(atframework.atapp.protocol.CONFIGURE) = { default_value: "8" min_value: "1" }];
+  // Maximum number of ticket keys in one get_order request, before deduplication.
   int64 order_max_count = 12 [(atframework.atapp.protocol.CONFIGURE) = { default_value: "1000000" min_value: "1" }];
 
+  // Maximum number of product keys in one batch_get_sales_basic request, before deduplication.
   int64 product_max_count = 21 [(atframework.atapp.protocol.CONFIGURE) = { default_value: "10000" min_value: "1" }];
   int64 standard_price_max_count = 22
       [(atframework.atapp.protocol.CONFIGURE) = { default_value: "10000" min_value: "1" }];
