@@ -777,6 +777,9 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   void update_order_ticket_slot_price_index(rpc::context& ctx,
                                             const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr,
                                             slot_data_set_type& slot_data);
+  static void erase_slot_price_mode_index(slot_data_set_type& slot_data,
+                                          const atfw::trade::DTradeMarketProductKey& product,
+                                          const atfw::trade_api::trade_order_ticket_price_index_key& price);
   void update_order_ticket_global_price_index(rpc::context& ctx,
                                               const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr,
                                               slot_data_set_type& slot_data);

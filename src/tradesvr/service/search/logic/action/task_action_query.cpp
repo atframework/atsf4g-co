@@ -97,9 +97,14 @@ task_action_query::result_type task_action_query::operator()() {
       protobuf_move_message(*response.add_orders(), std::move(order.second));
     }
   } else {
+    const int64_t count =
+        config.search_max_count() > 0 ? std::min(request.count(), config.search_max_count()) : request.count();
     global_order_ticket_search_result_data combined;
     available_group_count = manager->get_search_order_ticket_order_group_count();
     const size_t group_count = std::min(group_limit, available_group_count);
+    if (group_count == 0) {
+      response.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE);
+    }
     for (size_t group = 0; group < group_count; ++group) {
       ++queried_group_count;
       auto code = RPC_AWAIT_CODE_RESULT(manager->search_query(ctx, request, combined, request.random_seed() + group));
@@ -111,7 +116,7 @@ task_action_query::result_type task_action_query::operator()() {
         response.set_result_code(combined.result_code);
         break;
       }
-      if (request.no_next_seed() || combined.orders.size() >= static_cast<uint64_t>(request.count())) {
+      if (request.no_next_seed() || combined.orders.size() >= static_cast<uint64_t>(count)) {
         break;
       }
     }

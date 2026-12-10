@@ -6014,11 +6014,11 @@ void global_order_manager::update_order_ticket_slot_price_index(
     fixed_price_index = order_ticket::get_invalid_price_index();
   }
 
-  if (previous_current_price_index == current_price_index) {
+  if (previous_current_price_index == current_price_index && previous_fixed_price_index == fixed_price_index) {
     return;
   }
 
-  order_ticket_price_map_type *price_index = nullptr, *mode_price_index = nullptr;
+  order_ticket_price_map_type* price_index = nullptr;
   auto& order_type_index_map = slot_data.slot_order_type_ticket_price_index[order_ticket_ptr->get_order_type()];
   auto index_iter = order_type_index_map.find(order_ticket_ptr->get_product_key());
   if (index_iter != order_type_index_map.end()) {
@@ -6056,87 +6056,66 @@ void global_order_manager::update_order_ticket_slot_price_index(
     }
   }
 
-  atfw::trade::EnTradePriceMode price_mode = atfw::trade::EN_TRADE_PRICE_MODE_CURRENT;
-  if (fixed_price_index.is_valid()) {
-    price_mode = atfw::trade::EN_TRADE_PRICE_MODE_FIXED;
-  }
-  auto& price_mode_index_map = slot_data.slot_price_mode_price_index[price_mode];
-  auto mode_index_iter = price_mode_index_map.find(order_ticket_ptr->get_product_key());
-  if (mode_index_iter != price_mode_index_map.end()) {
-    if (!mode_index_iter->second) {
-      mode_index_iter->second.reset(new order_ticket_price_map_type());
+  const auto& product = order_ticket_ptr->get_product_key();
+  const auto update_mode_index = [&](const auto& previous, const auto& price) {
+    if (previous == price) {
+      return;
     }
-    mode_price_index = mode_index_iter->second.get();
-  } else {
-    mode_price_index =
-        price_mode_index_map
-            .insert_or_assign(order_ticket_ptr->get_product_key(), gsl::make_unique<order_ticket_price_map_type>())
-            .first->second.get();
-  }
+    if (!price.is_valid()) {
+      erase_slot_price_mode_index(slot_data, product, previous);
+      return;
+    }
 
-  if (nullptr != mode_price_index) {
-    if (price_mode == atfw::trade::EN_TRADE_PRICE_MODE_CURRENT) {
-      if (previous_current_price_index.is_valid()) {
-// 从老价格索引移除
-#ifdef PROJECT_TRADE_DEBUG_TRACE_ORDER
-        if (mode_price_index->erase(previous_current_price_index) > 0) {
-          FWLOGDEBUG("{} remove from slot price index: {}", *order_ticket_ptr, previous_current_price_index);
-        } else {
-          FWLOGDEBUG("{} already removed from slot price index: {}", *order_ticket_ptr, previous_current_price_index);
-        }
-#else
-        mode_price_index->erase(previous_current_price_index);
-#endif
-      }
-    } else {
-      if (previous_fixed_price_index.is_valid()) {
-// 从老价格索引移除
-#ifdef PROJECT_TRADE_DEBUG_TRACE_ORDER
-        if (mode_price_index->erase(previous_fixed_price_index) > 0) {
-          FWLOGDEBUG("{} remove from slot price index: {}", *order_ticket_ptr, previous_fixed_price_index);
-        } else {
-          FWLOGDEBUG("{} already removed from slot price index: {}", *order_ticket_ptr, previous_fixed_price_index);
-        }
-#else
-        mode_price_index->erase(previous_fixed_price_index);
-#endif
-      }
+    // 当前价和一口价分别更新各自的索引和最低价统计。
+    auto& prices = slot_data.slot_price_mode_price_index[price.price_type][product];
+    if (!prices) {
+      prices = gsl::make_unique<order_ticket_price_map_type>();
     }
-    if (is_trading) {
-      // 添加到新价格索引移除
-      if (price_mode == atfw::trade::EN_TRADE_PRICE_MODE_CURRENT) {
-        mode_price_index->insert_or_assign(current_price_index, order_ticket_ptr);
+    if (previous.is_valid()) {
 #ifdef PROJECT_TRADE_DEBUG_TRACE_ORDER
-        FWLOGDEBUG("{} add into slot price index: {}", *order_ticket_ptr, current_price_index);
+      const auto removed = prices->erase(previous);
+      FWLOGDEBUG("{} {} slot price index: {}", *order_ticket_ptr, removed > 0 ? "remove from" : "already removed from",
+                 previous);
+#else
+      prices->erase(previous);
 #endif
-      } else {
-        mode_price_index->insert_or_assign(fixed_price_index, order_ticket_ptr);
-        order_ticket::manager_accessor::set_stored_slot_fixed_price_index(*order_ticket_ptr, fixed_price_index);
-#ifdef PROJECT_TRADE_DEBUG_TRACE_ORDER
-        FWLOGDEBUG("{} add into slot price index: {}", *order_ticket_ptr, fixed_price_index);
-#endif
-      }
     }
-    auto& product_price_info = slot_data.local_slot_product_onsale_ticket_index[order_ticket_ptr->get_product_key()]
-                                   .product_single_price_info[price_mode];
-    // 更新完上架后，更新特定价格统计（最低价等）
-    do {
-      int64_t new_min_price = 0;
-      do {
-        if (mode_price_index->empty()) {
-          break;
-        }
-        new_min_price = mode_price_index->begin()->first.price;
-      } while (false);
-
-      // 低价不变
-      if (product_price_info.min_price() == new_min_price) {
-        break;
-      }
-      product_price_info.set_min_price(new_min_price);
-    } while (false);
-  }
+    prices->insert_or_assign(price, order_ticket_ptr);
+#ifdef PROJECT_TRADE_DEBUG_TRACE_ORDER
+    FWLOGDEBUG("{} add into slot price index: {}", *order_ticket_ptr, price);
+#endif
+    slot_data.local_slot_product_onsale_ticket_index[product].product_single_price_info[price.price_type].set_min_price(
+        prices->begin()->first.price);
+  };
+  update_mode_index(previous_current_price_index, current_price_index);
+  update_mode_index(previous_fixed_price_index, fixed_price_index);
   order_ticket::manager_accessor::set_stored_slot_price_index(*order_ticket_ptr, current_price_index);
+  order_ticket::manager_accessor::set_stored_slot_fixed_price_index(*order_ticket_ptr, fixed_price_index);
+}
+
+void global_order_manager::erase_slot_price_mode_index(
+    slot_data_set_type& slot_data, const atfw::trade::DTradeMarketProductKey& product,
+    const atfw::trade_api::trade_order_ticket_price_index_key& price) {
+  if (!price.is_valid()) {
+    return;
+  }
+  auto mode = slot_data.slot_price_mode_price_index.find(price.price_type);
+  if (mode == slot_data.slot_price_mode_price_index.end()) {
+    return;
+  }
+  auto index = mode->second.find(product);
+  if (index == mode->second.end() || !index->second || index->second->erase(price) == 0) {
+    return;
+  }
+  auto statistics = slot_data.local_slot_product_onsale_ticket_index.find(product);
+  if (index->second->empty()) {
+    mode->second.erase(index);
+    if (statistics != slot_data.local_slot_product_onsale_ticket_index.end()) {
+      statistics->second.product_single_price_info.erase(price.price_type);
+    }
+  } else if (statistics != slot_data.local_slot_product_onsale_ticket_index.end()) {
+    statistics->second.product_single_price_info[price.price_type].set_min_price(index->second->begin()->first.price);
+  }
 }
 
 void global_order_manager::update_order_ticket_global_price_index(
@@ -6459,35 +6438,14 @@ void global_order_manager::process_recycle_order_ticket(
       }
     }
 
-    auto& price_mode_index_map = slot_data->slot_price_mode_price_index[atfw::trade::EN_TRADE_PRICE_MODE_CURRENT];
-    price_index_set = price_mode_index_map.find(order_ticket_ptr->get_product_key());
-    if (price_index_set != price_mode_index_map.end()) {
-      if (price_index_set->second) {
-        price_index_set->second->erase(price_index_key);
-      }
-
-      if (!price_index_set->second || price_index_set->second->empty()) {
-        price_mode_index_map.erase(price_index_set);
-      }
-    }
-
+    erase_slot_price_mode_index(*slot_data, order_ticket_ptr->get_product_key(), price_index_key);
     order_ticket::manager_accessor::set_stored_slot_price_index(*order_ticket_ptr,
                                                                 order_ticket::get_invalid_price_index());
   }
 
   {
-    auto price_index_key = order_ticket_ptr->get_stored_slot_fixed_price_index();
-    auto& price_mode_index_map = slot_data->slot_price_mode_price_index[atfw::trade::EN_TRADE_PRICE_MODE_FIXED];
-    auto price_index_set = price_mode_index_map.find(order_ticket_ptr->get_product_key());
-    if (price_index_set != price_mode_index_map.end()) {
-      if (price_index_set->second) {
-        price_index_set->second->erase(price_index_key);
-      }
-
-      if (!price_index_set->second || price_index_set->second->empty()) {
-        price_mode_index_map.erase(price_index_set);
-      }
-    }
+    erase_slot_price_mode_index(*slot_data, order_ticket_ptr->get_product_key(),
+                                order_ticket_ptr->get_stored_slot_fixed_price_index());
     order_ticket::manager_accessor::set_stored_slot_fixed_price_index(*order_ticket_ptr,
                                                                       order_ticket::get_invalid_price_index());
   }

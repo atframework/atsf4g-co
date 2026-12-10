@@ -705,8 +705,25 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
   time_t last_minute_clear_timepoint_;
 
   // 商品信息缓存，非搜索或推荐索引，不需要包custom_index
-  atfw::util::memory::lru_map<atfw::trade::DTradeMarketProductKey, market_product_cache,
-                              atfw::trade_api::product_key_hash_type, atfw::trade_api::product_key_equal_type,
+  struct product_detail_cache_key {
+    int32_t order_type;
+    atfw::trade::DTradeMarketProductKey product;
+
+    struct hash_type {
+      size_t operator()(const product_detail_cache_key& key) const noexcept {
+        return atfw::trade_api::product_key_hash_type()(key.product, key.order_type, 7125701);
+      }
+    };
+
+    struct equal_type {
+      bool operator()(const product_detail_cache_key& left, const product_detail_cache_key& right) const noexcept {
+        return left.order_type == right.order_type &&
+               atfw::trade_api::product_key_equal_type()(left.product, right.product);
+      }
+    };
+  };
+  atfw::util::memory::lru_map<product_detail_cache_key, market_product_cache, product_detail_cache_key::hash_type,
+                              product_detail_cache_key::equal_type,
                               atfw::util::memory::lru_map_option<atfw::util::memory::compat_strong_ptr_mode::kStrongRc>>
       lru_cache_product_detail_;
   std::atomic<size_t> lru_cache_product_detail_count_;
