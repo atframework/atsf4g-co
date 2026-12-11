@@ -757,6 +757,9 @@ void OrbitClientRuntime::advance_seed_fork() {
       if (after_result < 0) {
         ORBIT_LOG(OrbitClientLogLevel::kError, LOG_WRAPPER_FWAPI_FORMAT("after_fork failed, code={}", after_result));
         seed_fork_state_ = OrbitClientSeedForkState::kDone;
+        // 这个进程已经无法对外服务：走 Orbit 自己的结束流程（发 client_exit、等在途
+        // 请求收尾），收尾完成时回调 on_request_stop。
+        request_end(::atframework::orbit::EN_CLIENT_EXIT_REASON_NORMAL, after_result, "After Fork Failed");
         return;
       }
       if (after_result == 0) {
@@ -842,6 +845,13 @@ int32_t OrbitClientRuntime::process_fork_request(
     }
   }
 
+  // 紧贴 fork() 之前的最后一次回调：调用方在这里刷日志、停 HTTP 线程、
+  // 清 malloc 的 per-thread 缓存。放在 prepare_fork 之后，是因为这些动作都要
+  // 发生在 app 已经为 fork 做好准备的时刻；prepare_fork 本身不 fork。
+  if (callbacks_.on_pre_fork) {
+    callbacks_.on_pre_fork();
+  }
+
   pid_t child_pid = fork();
   if (child_pid < 0) {
     ORBIT_LOG(
@@ -898,6 +908,33 @@ int32_t OrbitClientRuntime::process_fork_request(
       ORBIT_LOG(OrbitClientLogLevel::kError,
                 LOG_WRAPPER_FWAPI_FORMAT("on_after_fork_once rejected: fork failed, errno={}",
                                          static_cast<int>(after_fork_once_result)));
+      // 1) 统一走 Orbit 自己的结束流程。
+      request_end(::atframework::orbit::EN_CLIENT_EXIT_REASON_NORMAL, after_fork_once_result, "After Fork Failed");
+
+      // 2) 此时 app 还停在 prepare_fork 状态（app_init_ == false），io_tick() 在
+      //    !app_init_ 时直接返回，finish_stopping_if_ready() 不会被驱动，
+      //    on_request_stop 也就永远不会回调。所以这里按正常子进程路径把 app 停干净，
+      //    再手动推进一次收尾，让状态真正走到 kStopped。
+      if (app_) {
+        while (true) {
+          int32_t stop_result = app_->stop();
+          if (stop_result > 0) {
+            app_->run_once(0, std::chrono::seconds{0});
+            continue;
+          }
+          break;
+        }
+        app_.reset();
+      }
+      finish_stopping_if_ready();
+
+      if (callbacks_.on_request_stop && state_.load() != OrbitClientRuntimeState::kStopped) {
+        // finish_stopping_if_ready 因状态不符没有回调时，至少把停止请求送出去，
+        // 不能把子进程留在"不再服务但还活着"的状态。
+        ORBIT_LOG(OrbitClientLogLevel::kWarning,
+                  "on_after_fork_once failed: runtime did not reach stopped state, notifying request_stop anyway");
+        callbacks_.on_request_stop();
+      }
       return after_fork_once_result;
     }
   }
@@ -1028,13 +1065,32 @@ void OrbitClientRuntime::tick_inner() {
     }
   }
 #if defined(__linux__) || defined(__unix__)
-  // 处理child
-  for (const auto &pid : forked_client_ids_) {
-    int status;
-    pid_t ended_pid = waitpid(pid, &status, WNOHANG);
-    if (ended_pid > 0 && WIFEXITED(status)) {
+  // 回收子进程。注意不能在遍历时直接改容器：先收集已结束的 pid 再统一摘除。
+  // waitpid 返回 -1 且 errno == ECHILD 说明这个 pid 已经被回收过（或不是本进程
+  // 的子进程），同样要从集合里摘掉，否则会永远留在集合里。
+  if (!forked_client_ids_.empty()) {
+    std::vector<pid_t> ended_client_ids;
+    for (const auto &pid : forked_client_ids_) {
+      int status = 0;
+      pid_t ended_pid = waitpid(pid, &status, WNOHANG);
+      if (ended_pid > 0) {
+        if (WIFSIGNALED(status)) {
+          ORBIT_LOG(OrbitClientLogLevel::kWarning,
+                    LOG_WRAPPER_FWAPI_FORMAT("forked child {} exited by signal {}, code={}", static_cast<int>(pid),
+                                             WTERMSIG(status), WEXITSTATUS(status)));
+        } else {
+          ORBIT_LOG(OrbitClientLogLevel::kInfo,
+                    LOG_WRAPPER_FWAPI_FORMAT("forked child {} exited, code={}", static_cast<int>(pid),
+                                             WEXITSTATUS(status)));
+        }
+        ended_client_ids.push_back(pid);
+      } else if (ended_pid < 0 && errno == ECHILD) {
+        ended_client_ids.push_back(pid);
+      }
+    }
+
+    for (const auto &pid : ended_client_ids) {
       forked_client_ids_.erase(pid);
-      break;
     }
   }
 #endif

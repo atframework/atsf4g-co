@@ -83,6 +83,10 @@ using OrbitClientLogCallback = std::function<void(const OrbitClientLogRecord &re
 using OrbitClientMessageCallback = std::function<void(const std::string &payload)>;
 using OrbitClientStopCallback = std::function<void()>;
 using OrbitClientSeedWaitingTickCallback = std::function<void()>;
+// fork() 系统调用前最后一次回调，运行在种子进程里、紧跟 fork 之前。
+// 只允许做"必须发生在 fork 前一瞬间"的低层动作（刷缓冲、停线程、清分配器缓存），
+// 不要在这里阻塞或再做高层业务逻辑。
+using OrbitClientPreForkCallback = std::function<void()>;
 // Fork 阶段回调：>0 表示还没完成（SDK 继续轮询），==0 成功，<0 失败
 using OrbitClientBeforeForkPhaseCallback = std::function<int32_t()>;
 using OrbitClientAfterForkPhaseCallback =
@@ -109,6 +113,9 @@ struct OrbitClientCallbacks {
 
   // 等待Fork时需要注册的Tick回调
   OrbitClientSeedWaitingTickCallback on_seed_waiting_tick = nullptr;
+
+  // fork() 前一刻的回调（种子进程），见 OrbitClientPreForkCallback 的约定
+  OrbitClientPreForkCallback on_pre_fork = nullptr;
 
   OrbitClientBeforeForkPhaseCallback on_before_fork = nullptr;
   // fork后立刻调用一次
