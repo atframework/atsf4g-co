@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <unordered_set>
 #include <utility>
 
 #include "atframework/testing/mock_discovery.h"
@@ -483,6 +484,7 @@ CASE_TEST(trade_search, custom_product_caches_reuse_pages_and_separate_filters) 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_search, standard_price_propagates_downstream_errors) {
   using atfw::shared::config::logic_discovery_selector_cfg;
+  using atfw::trade::DTradeBatchQueryStandardPriceResult;
   using atfw::trade::DTradeBatchQueryStandardPriceRule;
   using atfw::trade::DTradeOrderTicketMeta;
   using atfw::trade::SSTradeIndexQueryStandardPriceReq;
@@ -491,9 +493,11 @@ CASE_TEST(trade_search, standard_price_propagates_downstream_errors) {
   using atfw::trade::SSTradeQueryAggregationStandardPriceRsp;
   using atfw::trade::SSTradeQueryStandardPriceByGroupReq;
   using atfw::trade::SSTradeQueryStandardPriceByGroupRsp;
-  constexpr int32_t kDownstreamError = -1601;
-  constexpr uint64_t kMainResponse = 51;
-  constexpr uint64_t kAggregateResponse = 52;
+  constexpr int32_t kDownstreamError = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SEARCH_SYSTEM_BUSY;
+  constexpr int32_t kUnavailable = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE;
+  constexpr int32_t kTimeout = PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT;
+  constexpr int32_t kInvalidBody = PROJECT_NAMESPACE_ID::err::EN_SYS_PACK;
+  constexpr int32_t kEmptyMarket = kMarket + 2;
 
   atfw::testing::runtime test;
   atfw::testing::runtime_options options;
@@ -505,39 +509,75 @@ CASE_TEST(trade_search, standard_price_propagates_downstream_errors) {
   CASE_EXPECT_TRUE(add_node(test, kClientNode, "search-action-client", options.type_id));
   CASE_EXPECT_TRUE(
       add_node(test, kSearchNode, "tradesvr-search", logic_discovery_selector_cfg::kTradesvrSearchFieldNumber));
-  CASE_EXPECT_TRUE(
-      add_node(test, kIndexNode, "tradesvr-index", logic_discovery_selector_cfg::kTradesvrIndexFieldNumber));
-  logic_config::me()->set_server_instance_config_loader(load_search_config);
-  CASE_EXPECT_EQ(0, logic_config::me()->reload(*test.get_app()));
-  CASE_EXPECT_EQ(0, logic_server_last_common_module()->reload());
+  configure_search_runtime(test);
+  auto& trade_config = *logic_config::me()->mutable_logic_cfg()->mutable_trade();
+  const auto previous_trade_config = trade_config;
+  trade_config.set_index_group_count(1);
+  auto restore_config = gsl::finally([&trade_config, previous_trade_config] {
+    trade_config.CopyFrom(previous_trade_config);
+    logic_config::me()->set_server_instance_config_loader(nullptr);
+  });
 
   size_t index_rpc_count = 0;
   size_t search_rpc_count = 0;
+  const auto add_price_result = [](const auto& query, auto& result) {
+    for (const auto& rule : query.batch_query_standard_price_rule()) {
+      auto& page = *result.add_query_standard_price_result();
+      page.set_callback_sequence(rule.callback_sequence());
+      page.set_order_type(rule.order_type());
+      page.set_sort_by(rule.sort_by());
+      if (query.trade_market_id() != kEmptyMarket) {
+        auto& info = *page.add_basic_info();
+        info.mutable_trade_product_key()->set_area_code(query.area_code());
+        info.mutable_trade_product_key()->set_trade_market_id(query.trade_market_id());
+        info.mutable_trade_product_key()->set_trade_product_id(31);
+        info.set_standard_price(214);
+      }
+    }
+  };
+  const auto index_rpc = rpc::trade_index::packer::get_full_name_of_query_standard_price();
+  atfw::testing::ss_rule_options once;
+  once.times = 1;
+  auto error_rule = test.ss().mock_error(index_rpc, kTimeout, once);
+  once.malformed_body = true;
+  auto malformed_rule = test.ss().mock_untyped(
+      index_rpc, [](rpc::context&, const atfw::SSMsg&, atfw::SSMsg&) -> rpc::result_code_type { RPC_RETURN_CODE(0); },
+      once);
   rpc::unit_test::ss_mock_rule_options index_node_options;
   index_node_options.match_node_id = kIndexNode;
   auto index_rule = rpc::trade_index::mock::query_standard_price(
-      [&index_rpc_count](rpc::context&, const SSTradeIndexQueryStandardPriceReq&,
-                         SSTradeIndexQueryStandardPriceRsp& response) -> rpc::result_code_type {
-        ++index_rpc_count;
-        response.set_result_code(kDownstreamError);
+      [&](rpc::context&, const SSTradeIndexQueryStandardPriceReq& request,
+          SSTradeIndexQueryStandardPriceRsp& response) -> rpc::result_code_type {
+        response.set_slot_id(request.slot_id());
+        if (++index_rpc_count == 1) {
+          response.set_result_code(kDownstreamError);
+        } else {
+          add_price_result(request.query(), *response.mutable_result());
+        }
         RPC_RETURN_CODE(0);
       },
       index_node_options);
   rpc::unit_test::ss_mock_rule_options search_node_options;
   search_node_options.match_node_id = kSearchNode;
   auto search_rule = rpc::trade_search::mock::query_standard_price_by_group(
-      [&search_rpc_count](rpc::context&, const SSTradeQueryStandardPriceByGroupReq&,
-                          SSTradeQueryStandardPriceByGroupRsp& response) -> rpc::result_code_type {
-        ++search_rpc_count;
-        response.set_result_code(kDownstreamError);
+      [&](rpc::context&, const SSTradeQueryStandardPriceByGroupReq& request,
+          SSTradeQueryStandardPriceByGroupRsp& response) -> rpc::result_code_type {
+        if (++search_rpc_count == 1) {
+          response.set_result_code(kDownstreamError);
+        } else {
+          for (const auto& group : request.group_query()) {
+            auto& result = *response.add_group_result();
+            result.set_group_id(group.group_id());
+            add_price_result(group.query(), *result.mutable_result());
+          }
+        }
         RPC_RETURN_CODE(0);
       },
       search_node_options);
-  CASE_EXPECT_TRUE(static_cast<bool>(index_rule));
-  CASE_EXPECT_TRUE(static_cast<bool>(search_rule));
+  CASE_EXPECT_TRUE(error_rule && malformed_rule && index_rule && search_rule);
 
   auto task = test.run_task(
-      "standard price error propagation", std::chrono::seconds{3}, [](rpc::context& ctx) -> rpc::result_code_type {
+      "standard price error propagation", std::chrono::seconds{3}, [&](rpc::context& ctx) -> rpc::result_code_type {
         auto fill_query = [](DTradeBatchQueryStandardPriceRule& query) {
           query.set_area_code(kArea);
           query.set_trade_market_id(kMarket);
@@ -554,36 +594,286 @@ CASE_TEST(trade_search, standard_price_propagates_downstream_errors) {
         auto& group = *main_request.add_group_query();
         group.set_group_id(group_id);
         fill_query(*group.mutable_query());
-        CASE_EXPECT_EQ(
-            0, RPC_AWAIT_CODE_RESULT(
-                   atfw::testing::invoke_ss_action<handle::trade_search::task_action_query_standard_price_by_group>(
-                       ctx, main_request,
-                       make_invoke_options(rpc::trade_search::packer::get_full_name_of_query_standard_price_by_group(),
-                                           kMainResponse))));
+        const auto check_price = [](const DTradeBatchQueryStandardPriceResult& result, int expected_count) {
+          CASE_EXPECT_EQ(1, result.query_standard_price_result_size());
+          if (result.query_standard_price_result_size() == 1) {
+            const auto& page = result.query_standard_price_result(0);
+            CASE_EXPECT_EQ(7, page.callback_sequence());
+            CASE_EXPECT_EQ(expected_count, page.basic_info_size());
+            if (page.basic_info_size() == 1) {
+              CASE_EXPECT_EQ(214, page.basic_info(0).standard_price());
+            }
+          }
+        };
+        uint64_t sequence = 50;
+        const auto main_rpc = rpc::trade_search::packer::get_full_name_of_query_standard_price_by_group();
+        for (int32_t expected : {kUnavailable, kTimeout, kInvalidBody, kDownstreamError, 0, 0, 0, 0}) {
+          if (sequence == 51) {
+            CASE_EXPECT_TRUE(
+                add_node(test, kIndexNode, "tradesvr-index", logic_discovery_selector_cfg::kTradesvrIndexFieldNumber));
+            CASE_EXPECT_EQ(0, logic_server_last_common_module()->reload());
+          } else if (sequence == 56) {
+            group.mutable_query()->set_trade_market_id(kEmptyMarket);
+          }
+          const auto status = RPC_AWAIT_CODE_RESULT(
+              atfw::testing::invoke_ss_action<handle::trade_search::task_action_query_standard_price_by_group>(
+                  ctx, main_request, make_invoke_options(main_rpc, ++sequence)));
+          if (status < 0) {
+            RPC_RETURN_CODE(status);
+          }
+          SSTradeQueryStandardPriceByGroupRsp response;
+          CASE_EXPECT_TRUE(read_response(test, sequence, response));
+          CASE_EXPECT_EQ(expected, response.result_code());
+          CASE_EXPECT_EQ(1, response.group_result_size());
+          if (response.group_result_size() == 1) {
+            const auto& result = response.group_result(0).result();
+            if (expected == 0) {
+              check_price(result, group.query().trade_market_id() == kEmptyMarket ? 0 : 1);
+            } else {
+              CASE_EXPECT_TRUE(result.query_standard_price_result().empty());
+            }
+          }
+        }
 
         SSTradeQueryAggregationStandardPriceReq aggregate_request;
         fill_query(*aggregate_request.mutable_query());
-        RPC_RETURN_CODE(RPC_AWAIT_CODE_RESULT(
-            atfw::testing::invoke_ss_action<handle::trade_search::task_action_query_aggregation_standard_price>(
-                ctx, aggregate_request,
-                make_invoke_options(rpc::trade_search::packer::get_full_name_of_query_aggregation_standard_price(),
-                                    kAggregateResponse))));
+        aggregate_request.mutable_query()->set_trade_market_id(kMarket + 1);
+        test.discovery().remove_node(kSearchNode);
+        CASE_EXPECT_EQ(0, logic_server_last_common_module()->reload());
+        const auto aggregate_rpc = rpc::trade_search::packer::get_full_name_of_query_aggregation_standard_price();
+        for (int32_t expected : {kUnavailable, kDownstreamError, 0, 0}) {
+          if (expected == kDownstreamError) {
+            CASE_EXPECT_TRUE(add_node(test, kSearchNode, "tradesvr-search",
+                                      logic_discovery_selector_cfg::kTradesvrSearchFieldNumber));
+            CASE_EXPECT_EQ(0, logic_server_last_common_module()->reload());
+          } else if (sequence == 61) {
+            test.discovery().remove_node(kSearchNode);
+            CASE_EXPECT_EQ(0, logic_server_last_common_module()->reload());
+          }
+          const auto status = RPC_AWAIT_CODE_RESULT(
+              atfw::testing::invoke_ss_action<handle::trade_search::task_action_query_aggregation_standard_price>(
+                  ctx, aggregate_request, make_invoke_options(aggregate_rpc, ++sequence)));
+          if (status < 0) {
+            RPC_RETURN_CODE(status);
+          }
+          SSTradeQueryAggregationStandardPriceRsp response;
+          CASE_EXPECT_TRUE(read_response(test, sequence, response));
+          CASE_EXPECT_EQ(expected, response.result_code());
+          if (expected == 0) {
+            check_price(response.result(), 1);
+          } else {
+            CASE_EXPECT_TRUE(response.result().query_standard_price_result().empty());
+          }
+        }
+        RPC_RETURN_CODE(0);
       });
   CASE_EXPECT_FALSE(task.empty());
   const auto completion = test.wait(task, std::chrono::seconds{6});
   CASE_EXPECT_TRUE(completion.task_exited);
   CASE_EXPECT_EQ(0, completion.result_code);
-  CASE_EXPECT_EQ(1U, index_rpc_count);
-  CASE_EXPECT_EQ(1U, search_rpc_count);
+  CASE_EXPECT_EQ(5U, test.ss().calls(index_rpc));
+  CASE_EXPECT_EQ(3U, index_rpc_count);
+  CASE_EXPECT_EQ(2U, search_rpc_count);
+  CASE_EXPECT_EQ(0, test.stop());
+}
 
-  SSTradeQueryStandardPriceByGroupRsp main_response;
-  SSTradeQueryAggregationStandardPriceRsp aggregate_response;
-  CASE_EXPECT_TRUE(read_response(test, kMainResponse, main_response));
-  CASE_EXPECT_TRUE(read_response(test, kAggregateResponse, aggregate_response));
-  CASE_EXPECT_EQ(kDownstreamError, main_response.result_code());
-  CASE_EXPECT_EQ(kDownstreamError, aggregate_response.result_code());
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization, misc-use-anonymous-namespace)
+CASE_TEST(trade_search, standard_price_cache_preserves_sort_order_and_fetch_count) {
+  using atfw::shared::config::logic_discovery_selector_cfg;
+  using atfw::trade::DTradeBatchQueryStandardPriceResult;
+  using atfw::trade::DTradeBatchQueryStandardPriceRule;
+  using atfw::trade::DTradeOrderTicketMeta;
+  using atfw::trade::EN_TRADE_STANDARD_PRICE_SORT_ASCENDING;
+  using atfw::trade::EN_TRADE_STANDARD_PRICE_SORT_DESCENDING;
+  using atfw::trade::SSTradeIndexQueryStandardPriceReq;
+  using atfw::trade::SSTradeIndexQueryStandardPriceRsp;
+  using atfw::trade::SSTradeQueryAggregationStandardPriceReq;
+  using atfw::trade::SSTradeQueryAggregationStandardPriceRsp;
+  using atfw::trade::SSTradeQueryStandardPriceByGroupReq;
+  using atfw::trade::SSTradeQueryStandardPriceByGroupRsp;
+  atfw::testing::runtime test;
+  atfw::testing::runtime_options options;
+  options.features = {atfw::testing::feature::ss};
+  CASE_EXPECT_EQ(0, test.start(options));
+  if (!test.is_running()) {
+    return;
+  }
+  CASE_EXPECT_TRUE(add_node(test, kClientNode, "search-action-client", options.type_id));
+  CASE_EXPECT_TRUE(
+      add_node(test, kSearchNode, "tradesvr-search", logic_discovery_selector_cfg::kTradesvrSearchFieldNumber));
+  CASE_EXPECT_TRUE(
+      add_node(test, kIndexNode, "tradesvr-index", logic_discovery_selector_cfg::kTradesvrIndexFieldNumber));
+  configure_search_runtime(test);
+  auto& trade_config = *logic_config::me()->mutable_logic_cfg()->mutable_trade();
+  const auto previous_trade_config = trade_config;
+  trade_config.set_index_group_count(2);
+  auto restore_config = gsl::finally([&trade_config, previous_trade_config] {
+    trade_config.CopyFrom(previous_trade_config);
+    logic_config::me()->set_server_instance_config_loader(nullptr);
+  });
 
-  logic_config::me()->set_server_instance_config_loader(nullptr);
+  const auto add_prices = [](const DTradeBatchQueryStandardPriceRule& query, int32_t group,
+                             DTradeBatchQueryStandardPriceResult& result) {
+    for (const auto& rule : query.batch_query_standard_price_rule()) {
+      auto& page = *result.add_query_standard_price_result();
+      page.set_callback_sequence(rule.callback_sequence());
+      page.set_order_type(rule.order_type());
+      page.set_sort_by(rule.sort_by());
+      for (int32_t index = 0; index < 2 && index < rule.count(); ++index) {
+        const int32_t id = group + 2 * (rule.sort_by() == EN_TRADE_STANDARD_PRICE_SORT_ASCENDING ? index : 1 - index);
+        auto& info = *page.add_basic_info();
+        info.mutable_trade_product_key()->set_area_code(query.area_code());
+        info.mutable_trade_product_key()->set_trade_market_id(query.trade_market_id());
+        info.mutable_trade_product_key()->set_trade_product_id(id);
+        info.set_standard_price(id * 100);
+      }
+      page.set_has_more(rule.count() < 2);
+    }
+  };
+  size_t index_calls = 0;
+  size_t search_calls = 0;
+  rpc::unit_test::ss_mock_rule_options index_node_options;
+  index_node_options.match_node_id = kIndexNode;
+  auto index_rule = rpc::trade_index::mock::query_standard_price(
+      [&](rpc::context&, const SSTradeIndexQueryStandardPriceReq& request,
+          SSTradeIndexQueryStandardPriceRsp& response) -> rpc::result_code_type {
+        ++index_calls;
+        response.set_slot_id(request.slot_id());
+        const int32_t group = atfw::trade_api::get_index_slot_group_id(request.slot_id());
+        add_prices(request.query(), group, *response.mutable_result());
+        RPC_RETURN_CODE(0);
+      },
+      index_node_options);
+  rpc::unit_test::ss_mock_rule_options search_node_options;
+  search_node_options.match_node_id = kSearchNode;
+  auto search_rule = rpc::trade_search::mock::query_standard_price_by_group(
+      [&](rpc::context&, const SSTradeQueryStandardPriceByGroupReq& request,
+          SSTradeQueryStandardPriceByGroupRsp& response) -> rpc::result_code_type {
+        ++search_calls;
+        CASE_EXPECT_EQ(2, request.group_query_size());
+        for (const auto& group : request.group_query()) {
+          CASE_EXPECT_EQ(2, group.query().batch_query_standard_price_rule_size());
+          for (const auto& rule : group.query().batch_query_standard_price_rule()) {
+            CASE_EXPECT_EQ(2, rule.count());
+          }
+          auto& page = *response.add_group_result();
+          page.set_group_id(group.group_id());
+          add_prices(group.query(), group.group_id(), *page.mutable_result());
+        }
+        RPC_RETURN_CODE(0);
+      },
+      search_node_options);
+  CASE_EXPECT_TRUE(index_rule && search_rule);
+
+  auto task = test.run_task(
+      "standard price cache keys", std::chrono::seconds{3}, [&](rpc::context& ctx) -> rpc::result_code_type {
+        const auto check_prices = [](const DTradeBatchQueryStandardPriceResult& result, int count, int first_id,
+                                     int last_id, int step, bool has_more) {
+          CASE_EXPECT_EQ(2, result.query_standard_price_result_size());
+          const auto& pages = result.query_standard_price_result();
+          for (int64_t sequence : {1, 2}) {
+            auto page = std::find_if(pages.begin(), pages.end(), [sequence](const auto& candidate) {
+              return candidate.callback_sequence() == sequence;
+            });
+            CASE_EXPECT_TRUE(page != pages.end());
+            if (page != pages.end()) {
+              const bool ascending = sequence == 1;
+              CASE_EXPECT_EQ(
+                  ascending ? EN_TRADE_STANDARD_PRICE_SORT_ASCENDING : EN_TRADE_STANDARD_PRICE_SORT_DESCENDING,
+                  page->sort_by());
+              CASE_EXPECT_EQ(count, page->basic_info_size());
+              CASE_EXPECT_EQ(has_more, page->has_more());
+              for (int index = 0; index < page->basic_info_size(); ++index) {
+                const auto id = ascending ? first_id + step * index : last_id - step * index;
+                CASE_EXPECT_EQ(id * 100, page->basic_info(index).standard_price());
+              }
+            }
+          }
+        };
+        uint64_t sequence = 70;
+        SSTradeQueryAggregationStandardPriceReq request;
+        auto& query = *request.mutable_query();
+        query.set_area_code(kArea);
+        query.set_trade_market_id(kMarket);
+        for (auto sort : {EN_TRADE_STANDARD_PRICE_SORT_ASCENDING, EN_TRADE_STANDARD_PRICE_SORT_DESCENDING}) {
+          auto& rule = *query.add_batch_query_standard_price_rule();
+          rule.set_order_type(DTradeOrderTicketMeta::kSalesOrder);
+          rule.set_sort_by(sort);
+          rule.set_callback_sequence(query.batch_query_standard_price_rule_size());
+        }
+        const auto check_aggregate = [&](int count) -> rpc::result_code_type {
+          for (auto& rule : *query.mutable_batch_query_standard_price_rule()) {
+            rule.set_count(count);
+          }
+          auto status = RPC_AWAIT_CODE_RESULT(
+              atfw::testing::invoke_ss_action<handle::trade_search::task_action_query_aggregation_standard_price>(
+                  ctx, request,
+                  make_invoke_options(rpc::trade_search::packer::get_full_name_of_query_aggregation_standard_price(),
+                                      ++sequence)));
+          if (status < 0) {
+            RPC_RETURN_CODE(status);
+          }
+          SSTradeQueryAggregationStandardPriceRsp response;
+          CASE_EXPECT_TRUE(read_response(test, sequence, response));
+          CASE_EXPECT_EQ(0, response.result_code());
+          check_prices(response.result(), count, 1, 4, 1, count < 4);
+          RPC_RETURN_CODE(0);
+        };
+        for (bool with_filter : {false, true}) {
+          if (with_filter) {
+            for (auto& rule : *query.mutable_batch_query_standard_price_rule()) {
+              rule.mutable_product_rule()->set_max_price(-1);
+            }
+          }
+          for (int count : {1, 2, 1, 3}) {
+            if (with_filter && count == 2) {
+              const auto status = RPC_AWAIT_CODE_RESULT(check_aggregate(3));
+              if (status < 0) {
+                RPC_RETURN_CODE(status);
+              }
+            }
+            for (auto& rule : *query.mutable_batch_query_standard_price_rule()) {
+              rule.set_count(count);
+            }
+            SSTradeQueryStandardPriceByGroupReq main_request;
+            main_request.set_slot_id(atfw::trade_api::get_search_random_slot(
+                1, kArea, kMarket, DTradeOrderTicketMeta::kSalesOrder, atfw::trade_api::EnSearchSlotType::kMain));
+            for (int32_t group_id : {1, 2}) {
+              auto& group = *main_request.add_group_query();
+              group.set_group_id(group_id);
+              *group.mutable_query() = query;
+            }
+            auto status = RPC_AWAIT_CODE_RESULT(
+                atfw::testing::invoke_ss_action<handle::trade_search::task_action_query_standard_price_by_group>(
+                    ctx, main_request,
+                    make_invoke_options(rpc::trade_search::packer::get_full_name_of_query_standard_price_by_group(),
+                                        ++sequence)));
+            if (status < 0) {
+              RPC_RETURN_CODE(status);
+            }
+            SSTradeQueryStandardPriceByGroupRsp response;
+            CASE_EXPECT_TRUE(read_response(test, sequence, response));
+            CASE_EXPECT_EQ(0, response.result_code());
+            CASE_EXPECT_EQ(2, response.group_result_size());
+            for (const auto& group : response.group_result()) {
+              check_prices(group.result(), std::min(count, 2), group.group_id(), group.group_id() + 2, 2, count == 1);
+            }
+          }
+
+          for (int count : {3, 4}) {
+            const auto status = RPC_AWAIT_CODE_RESULT(check_aggregate(count));
+            if (status < 0) {
+              RPC_RETURN_CODE(status);
+            }
+          }
+        }
+        RPC_RETURN_CODE(0);
+      });
+  const auto completion = test.wait(task, std::chrono::seconds{6});
+  CASE_EXPECT_TRUE(completion.task_exited);
+  CASE_EXPECT_EQ(0, completion.result_code);
+  CASE_EXPECT_EQ(6U, index_calls);
+  CASE_EXPECT_EQ(1U, search_calls);
   CASE_EXPECT_EQ(0, test.stop());
 }
 
@@ -1948,6 +2238,8 @@ CASE_TEST(trade_search, product_basics_cache_separates_order_types_and_retries_m
   using atfw::trade::SSTradeSearchBatchGetSalesBasicIndexRsp;
   constexpr int32_t kOmittedProduct = 32;
   constexpr int32_t kAvailableProduct = 33;
+  constexpr int32_t kDelayedProduct = 36;
+  constexpr int32_t kTimeout = PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT;
   atfw::testing::runtime test;
   atfw::testing::runtime_options options;
   options.features = {atfw::testing::feature::ss};
@@ -1970,6 +2262,7 @@ CASE_TEST(trade_search, product_basics_cache_separates_order_types_and_retries_m
 
   size_t index_calls = 0;
   size_t missing_product_queries = 0;
+  size_t delayed_product_queries = 0;
   rpc::unit_test::ss_mock_rule_options index_options;
   index_options.match_node_id = kIndexNode;
   auto index_rule = rpc::trade_index::mock::batch_fetch_product_distribution(
@@ -1979,6 +2272,10 @@ CASE_TEST(trade_search, product_basics_cache_separates_order_types_and_retries_m
         response.set_order_type(request.order_type());
         response.set_slot_id(request.slot_id());
         for (const auto& key : request.trade_product_key()) {
+          if (key.trade_product_id() == kDelayedProduct && ++delayed_product_queries == 1) {
+            CASE_EXPECT_EQ(1, request.trade_product_key_size());
+            RPC_RETURN_CODE(kTimeout);
+          }
           if (key.trade_product_id() == kOmittedProduct && ++missing_product_queries == 1) {
             CASE_EXPECT_EQ(2, request.trade_product_key_size());
             continue;
@@ -2071,12 +2368,38 @@ CASE_TEST(trade_search, product_basics_cache_separates_order_types_and_retries_m
           CASE_EXPECT_EQ(at_limit ? 3 : 0, response.sales_product_basic_info_size());
           CASE_EXPECT_TRUE(response.not_found_product_key().empty());
         }
+
+        request.mutable_trade_product_key()->RemoveLast();
+        request.mutable_trade_product_key(2)->set_trade_product_id(kDelayedProduct);
+        for (int32_t expected : {kTimeout, 0, 0}) {
+          const auto status = RPC_AWAIT_CODE_RESULT(
+              atfw::testing::invoke_ss_action<handle::trade_search::task_action_batch_get_sales_basic>(
+                  ctx, request,
+                  make_invoke_options(rpc::trade_search::packer::get_full_name_of_batch_get_sales_basic(),
+                                      ++sequence)));
+          if (status < 0) {
+            RPC_RETURN_CODE(status);
+          }
+          SSTradeSearchBatchGetSalesBasicIndexRsp response;
+          CASE_EXPECT_TRUE(read_response(test, sequence, response));
+          CASE_EXPECT_EQ(expected, response.result_code());
+          CASE_EXPECT_TRUE(response.not_found_product_key().empty());
+          std::unordered_set<int32_t> returned_ids;
+          for (const auto& info : response.sales_product_basic_info()) {
+            returned_ids.insert(info.trade_product_key().trade_product_id());
+          }
+          CASE_EXPECT_EQ(expected == 0 ? 3 : 2, response.sales_product_basic_info_size());
+          CASE_EXPECT_EQ(1U, returned_ids.count(kOmittedProduct));
+          CASE_EXPECT_EQ(1U, returned_ids.count(kAvailableProduct));
+          CASE_EXPECT_EQ(expected == 0 ? 1U : 0U, returned_ids.count(kDelayedProduct));
+        }
         RPC_RETURN_CODE(0);
       });
   const auto completion = test.wait(task, std::chrono::seconds{6});
   CASE_EXPECT_TRUE(completion.task_exited);
   CASE_EXPECT_EQ(0, completion.result_code);
-  CASE_EXPECT_EQ(5U, index_calls);
+  CASE_EXPECT_EQ(7U, index_calls);
   CASE_EXPECT_EQ(2U, missing_product_queries);
+  CASE_EXPECT_EQ(2U, delayed_product_queries);
   CASE_EXPECT_EQ(0, test.stop());
 }

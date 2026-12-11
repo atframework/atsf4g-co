@@ -230,26 +230,23 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
   struct query_product_view_cache;
 
   template <class Value>
-  struct query_product_view_cache<void, Value> {
+  struct query_product_view_cache_common {
     std::chrono::system_clock::time_point expired_timepoint;
     atfw::util::memory::strong_rc_ptr<Value> response;
     task_type_trait::task_type io_task;
     bool io_task_main_slot = false;
     bool loaded = false;
     bool more_data = false;
+  };
 
+  template <class Value>
+  struct query_product_view_cache<void, Value> : public query_product_view_cache_common<Value> {
     inline query_product_view_cache() noexcept {}
   };
 
   template <class Key, class Value>
-  struct query_product_view_cache {
-    Key bound_key;
-    std::chrono::system_clock::time_point expired_timepoint;
-    atfw::util::memory::strong_rc_ptr<Value> response;
-    task_type_trait::task_type io_task;
-    bool io_task_main_slot = false;
-    bool more_data = false;
-    bool loaded = false;
+  struct query_product_view_cache : public query_product_view_cache_common<Value> {
+    Key bound_key{};
 
     inline query_product_view_cache() noexcept {}
   };
@@ -336,15 +333,37 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
     inline explicit product_query_group(int32_t gid) : group_id(gid) {}
   };
 
+  template <class Key, class Hash, class Equal>
+  struct standard_price_cache_key {
+    Key filter;
+    atfw::trade::EnTradeStandardPriceSortBy sort_by;
+
+    struct hash_type {
+      size_t operator()(const standard_price_cache_key& key) const noexcept;
+    };
+    struct equal_type {
+      bool operator()(const standard_price_cache_key& left, const standard_price_cache_key& right) const noexcept {
+        return left.sort_by == right.sort_by && Equal{}(left.filter, right.filter);
+      }
+    };
+  };
+
+  using standard_price_view_key = standard_price_cache_key<atfw::trade_api::area_product_view_key,
+                                                           atfw::trade_api::area_product_view_key::hash_type,
+                                                           atfw::trade_api::area_product_view_key::equal_type>;
+  using standard_price_default_key =
+      standard_price_cache_key<area_market_order_type_product_key, area_market_order_type_key_hash,
+                               area_market_order_type_key_equal>;
+
   template <class Key, class Value>
   struct query_standard_price_view_type_traits {
-    using view_type = atfw::memory::stl::unordered_map<
-        atfw::trade_api::area_product_view_key, query_product_view_bound_group<Key, Value>,
-        atfw::trade_api::area_product_view_key::hash_type, atfw::trade_api::area_product_view_key::equal_type>;
+    using view_type =
+        atfw::memory::stl::unordered_map<standard_price_view_key, query_product_view_bound_group<Key, Value>,
+                                         standard_price_view_key::hash_type, standard_price_view_key::equal_type>;
 
     using default_type =
-        atfw::memory::stl::unordered_map<area_market_order_type_product_key, query_product_view_bound_group<Key, Value>,
-                                         area_market_order_type_key_hash, area_market_order_type_key_equal>;
+        atfw::memory::stl::unordered_map<standard_price_default_key, query_product_view_bound_group<Key, Value>,
+                                         standard_price_default_key::hash_type, standard_price_default_key::equal_type>;
   };
 
   struct standard_price_query_group {
@@ -543,10 +562,12 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
 
   atfw::util::memory::strong_rc_ptr<query_standard_price_view_cache> select_query_standard_price_cache(
       int32_t group_id, int32_t area_code, int32_t trade_market_id, int32_t order_ticket_type,
+      atfw::trade::EnTradeStandardPriceSortBy sort_by,
       const atfw::trade_api::area_product_view_key* with_view = nullptr) const;
 
   atfw::util::memory::strong_rc_ptr<query_standard_price_view_cache> mutable_query_standard_price_cache(
       int32_t group_id, int32_t area_code, int32_t trade_market_id, int32_t order_ticket_type,
+      atfw::trade::EnTradeStandardPriceSortBy sort_by,
       const atfw::trade_api::area_product_view_key* with_view = nullptr);
 
   void pack_query_standard_price_request_to_index(rpc::context& ctx, global_query_standard_price_group_cache& cache,
@@ -557,7 +578,7 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
                                                    int64_t callback_sequence,
                                                    const atfw::trade::DTradeIndexSearchStandardPriceRule* query_rule,
                                                    const atfw::trade_api::area_product_view_key* query_view,
-                                                   int32_t average_prefect_group_count);
+                                                   int64_t fetch_count);
   void unpack_query_standard_price_response(global_query_standard_price_group_cache& group_cache,
                                             atfw::trade::DTradeIndexStandardPriceResult& result);
 
