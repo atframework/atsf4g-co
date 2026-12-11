@@ -6,6 +6,17 @@ project_service_declare_instance(
   "${CMAKE_CURRENT_LIST_DIR}"
   INCLUDE_DIR
   "${TRADE_SERVICE_INCLUDE_DIR}"
+  HEADERS
+  "data/index_algorithm.h"
+  "data/product_distribution.h"
+  "data/product_histogram.h"
+  "data/product_price_pool.h"
+  "logic/global_index_manager.h"
+  SOURCES
+  "data/product_distribution.cpp"
+  "data/product_histogram.cpp"
+  "data/product_price_pool.cpp"
+  "logic/global_index_manager.cpp"
   MAIN_SOURCES
   "${CMAKE_CURRENT_LIST_DIR}/app/trade_index_main.cpp"
   RESOURCE_DIRECTORIES
