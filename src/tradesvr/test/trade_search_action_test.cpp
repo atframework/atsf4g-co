@@ -694,7 +694,7 @@ static void run_hot_sale_recommendation_cache_case(int32_t group_count) {
         const auto first_group = atfw::trade_api::get_index_group_id_range().first;
         request.set_slot_id(atfw::trade_api::get_search_random_slot(first_group, kArea, kMarket, query.order_type(),
                                                                     atfw::trade_api::EnSearchSlotType::kReplicate));
-        for (uint64_t sequence : {71, 72}) {
+        for (uint64_t sequence : {71U, 72U}) {
           query.mutable_hot_sale_rule()->set_count(group_count == 1 && sequence == 71 ? 1 : 4);
           const auto status = RPC_AWAIT_CODE_RESULT(
               atfw::testing::invoke_ss_action<handle::trade_search::task_action_get_recommend_product>(
