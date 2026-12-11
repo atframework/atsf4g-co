@@ -1068,10 +1068,10 @@ void product_distribution::merge_order_slot_price_deal_standard_price(
   }
 
   bool has_change_data = false;
-  do {
-    if (target_cycle->summary_version > sync_data.summary_version()) {
-      break;
-    }
+  // 仅同步价格池时不携带汇总版本，保留副本已有的汇总及就绪状态。
+  const bool apply_summary =
+      sync_data.summary_version() > 0 && sync_data.summary_version() >= target_cycle->summary_version;
+  if (apply_summary) {
     // 复制完整快照，重算所有档位的汇总。
     price_buckets_type next_prices;
     std::unordered_map<int64_t, int64_t> next_upper_bounds;
@@ -1139,7 +1139,7 @@ void product_distribution::merge_order_slot_price_deal_standard_price(
                    target_cycle->summary_single_price_stat.min_price());
       }
     }
-  } while (false);
+  }
 
   // Merge 价格池数据
   if (slot_set_.price_pool && sync_data.has_price_pool()) {
@@ -1148,17 +1148,13 @@ void product_distribution::merge_order_slot_price_deal_standard_price(
     }
   }
 
-  // ready状态
-  if (sync_data.summary_ready()) {
-    if (!target_cycle->ready) {
+  if (apply_summary && target_cycle->ready != sync_data.summary_ready()) {
+    if (sync_data.summary_ready()) {
       set_slot_cycle_ready(*target_cycle);
-      has_change_data = true;
-    }
-  } else {
-    if (target_cycle->ready) {
+    } else {
       set_slot_cycle_unready(*target_cycle, false);
-      has_change_data = true;
     }
+    has_change_data = true;
   }
 
   if (has_change_data) {
@@ -1503,7 +1499,7 @@ void product_distribution::process_internal() {
         }
       }
 
-      if (should_be_ready) {
+      if (should_be_ready && slot_set_.runtime_with_main_slot) {
         update_next_heartbeat_timepoint();
         set_slot_cycle_ready(last_cycle);
       }
@@ -1580,7 +1576,7 @@ void product_distribution::process_in_task(
           });
 
           // 仅拉取价格池
-          if (pull_price_pool && !pull_latest && !pull_order_slots.empty()) {
+          if (pull_price_pool && !pull_latest && pull_order_slots.empty()) {
             ret = RPC_AWAIT_CODE_RESULT(self->pull_price_pool_only(child_ctx));
             break;
           }
@@ -2009,7 +2005,7 @@ void product_distribution::set_slot_cycle_ready(order_slot_cycle& cycle_data) {
   // 涉及索引刷新
   need_update_index_ = true;
   if (slot_set_.runtime_with_main_slot) {
-    global_index_manager::me()->schedule_product_distribution_sync(weak_from_this(), false);
+    increase_summary_version(cycle_data);
   } else {
     update_next_heartbeat_timepoint();
   }
@@ -2117,6 +2113,9 @@ void product_distribution::remove_slot(order_slot_cycle& cycle_data, int32_t slo
     }
   }
 
+  cycle_data.heartbeat_order_slots.erase(iter->second);
+  cycle_data.order_slots.erase(iter);
+
   if (has_update) {
     increase_summary_version(cycle_data);
   }
@@ -2167,20 +2166,6 @@ atfw::util::memory::strong_rc_ptr<product_distribution::order_slot_data_type> pr
       internal_add_to_summary(cycle_data, price_stat.first, price_stat.second, slot_id);
     }
   } while (false);
-
-  if (nullptr != previous_cycle) {
-    for (const auto& previous_slot_data : previous_cycle->order_slots) {
-      if (!previous_slot_data.second) {
-        continue;
-      }
-
-      if (slot_set_.configure_order_slot_ids.end() ==
-          slot_set_.configure_order_slot_ids.find(previous_slot_data.first)) {
-        continue;
-      }
-      auto new_slot_data = atfw::util::memory::make_strong_rc<order_slot_data_type>(previous_slot_data.first);
-    }
-  }
 
   // 更新版本号
   increase_summary_version(cycle_data);
@@ -2406,7 +2391,7 @@ bool product_distribution::internal_update_summary_deal_stat(
   // 涉及最大值变化需要完全重建
   if (nullptr != from && from->max_premium_price_rate() >= cycle_data.summary_deal_stat.max_premium_price_rate()) {
     if (nullptr == to || to->max_premium_price_rate() < from->max_premium_price_rate()) {
-      return internal_rebuild_summary_deal_stat(cycle_data);
+      return internal_rebuild_summary_deal_stat(cycle_data, from, to);
     }
   }
 
@@ -2434,7 +2419,9 @@ bool product_distribution::internal_update_summary_deal_stat(
   return true;
 }
 
-bool product_distribution::internal_rebuild_summary_deal_stat(order_slot_cycle& cycle_data) {
+bool product_distribution::internal_rebuild_summary_deal_stat(order_slot_cycle& cycle_data,
+                                                              const order_slot_stats_type* previous_slot_stat,
+                                                              const order_slot_stats_type* next_slot_stat) {
   int32_t previous_max_premium_price_rate = cycle_data.summary_deal_stat.max_premium_price_rate();
   int64_t previous_deal_count = cycle_data.summary_deal_stat.deal_count();
 
@@ -2442,16 +2429,23 @@ bool product_distribution::internal_rebuild_summary_deal_stat(order_slot_cycle& 
   cycle_data.summary_deal_stat.set_deal_count(0);
 
   // 重算交易量和索引
-  for (auto& slot_data : cycle_data.order_slots) {
+  for (const auto& slot_data : cycle_data.order_slots) {
     if (!slot_data.second) {
       continue;
     }
 
-    if (slot_data.second->deal_stat->max_premium_price_rate() > cycle_data.summary_deal_stat.max_premium_price_rate()) {
-      cycle_data.summary_deal_stat.set_max_premium_price_rate(slot_data.second->deal_stat->max_premium_price_rate());
+    const auto* deal_stat = slot_data.second->deal_stat.get();
+    if (deal_stat == previous_slot_stat) {
+      deal_stat = next_slot_stat;
     }
-    cycle_data.summary_deal_stat.set_deal_count(cycle_data.summary_deal_stat.deal_count() +
-                                                slot_data.second->deal_stat->deal_count());
+    if (nullptr == deal_stat) {
+      continue;
+    }
+
+    if (deal_stat->max_premium_price_rate() > cycle_data.summary_deal_stat.max_premium_price_rate()) {
+      cycle_data.summary_deal_stat.set_max_premium_price_rate(deal_stat->max_premium_price_rate());
+    }
+    cycle_data.summary_deal_stat.set_deal_count(cycle_data.summary_deal_stat.deal_count() + deal_stat->deal_count());
   }
 
   if (previous_max_premium_price_rate != cycle_data.summary_deal_stat.max_premium_price_rate() ||

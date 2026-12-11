@@ -1059,8 +1059,19 @@ static void internal_select_basic_recommend_response(
 }
 
 // 缓存融合
-static void combine_existed_caches_hot_sale(const atfw::trade::DTradeRecommendProductRule& query,
-                                            global_query_product_combine_existed_cache& existed_cache) {
+static void combine_existed_caches_hot_sale(rpc::context& ctx, const atfw::trade::DTradeRecommendProductRule& query,
+                                            global_query_product_combine_existed_cache& existed_cache,
+                                            bool allow_short_prefetch = false) {
+  const auto now = ctx.logical_now();
+  for (auto& group : existed_cache.existed_groups) {
+    auto& cache = group.second.select_cache_hot_sale;
+    if (cache && cache->expired_timepoint <= now) {
+      cache.reset();
+    } else if (cache && cache->more_data && cache->response && !cache->response->index_data.empty()) {
+      existed_cache.limit_max_bound_hot_sale = cache->response->index_data.rbegin()->first;
+    }
+  }
+
   if (!query.has_hot_sale_rule() || query.hot_sale_rule().count() <= 0) {
     return;
   }
@@ -1107,7 +1118,7 @@ static void combine_existed_caches_hot_sale(const atfw::trade::DTradeRecommendPr
     }
   }
 
-  // 如果有效数据不够，则有search_bound不同且有more_data的分组要重新拉取，不能直接使用
+  // 有效数据不足时重新拉取，按分组预取的请求允许复用同一游标的结果。
   if (cache_count < query.hot_sale_rule().count()) {
     for (auto& group_cache : existed_cache.existed_groups) {
       if (!group_cache.second.select_cache_hot_sale) {
@@ -1116,7 +1127,7 @@ static void combine_existed_caches_hot_sale(const atfw::trade::DTradeRecommendPr
 
       if (!group_cache.second.select_cache_hot_sale->loaded ||
           (group_cache.second.select_cache_hot_sale->more_data &&
-           group_cache.second.select_cache_hot_sale->bound_key != search_bound)) {
+           (!allow_short_prefetch || group_cache.second.select_cache_hot_sale->bound_key != search_bound))) {
         group_cache.second.select_cache_hot_sale.reset();
 
 #if TRADE_SEARCH_DEBUG_QUERY_PRODUCT
@@ -1130,33 +1141,6 @@ static void combine_existed_caches_hot_sale(const atfw::trade::DTradeRecommendPr
       }
     }
   }
-}
-
-template <class Key, class Value>
-static void combine_existed_caches_reset_max_bound(
-    Key& limit_bound, const global_search_cache_manager::query_product_view_cache<Key, Value>& cache) {
-  if (!cache.more_data) {
-    return;
-  }
-  if (!cache.response) {
-    return;
-  }
-  if (cache.response->index_data.empty()) {
-    return;
-  }
-
-  limit_bound = cache.response->index_data.rbegin()->first;
-}
-
-static void combine_existed_caches(const atfw::trade::DTradeRecommendProductRule& query,
-                                   global_query_product_combine_existed_cache& existed_cache) {
-  for (const auto& group : existed_cache.existed_groups) {
-    if (group.second.select_cache_hot_sale) {
-      combine_existed_caches_reset_max_bound(existed_cache.limit_max_bound_hot_sale,
-                                             *group.second.select_cache_hot_sale);
-    }
-  }
-  combine_existed_caches_hot_sale(query, existed_cache);
 }
 
 template <class Key, class Value>
@@ -1193,6 +1177,7 @@ static bool can_reuse_standard_price_cache(
         global_search_cache_manager::query_product_view_cache<void, global_query_standard_price_data>>& cache,
     int64_t count) {
   return cache && cache->loaded && cache->response &&
+         cache->expired_timepoint > logic_server_get_current_tick_context().logical_now() &&
          (!cache->more_data || cache->response->index_data.size() >= static_cast<uint64_t>(count));
 }
 
@@ -3385,33 +3370,13 @@ template <class Key, class Value>
 static atfw::util::memory::strong_rc_ptr<global_search_cache_manager::query_product_view_cache<Key, Value>>
 select_query_product_cache(const global_search_cache_manager::query_product_view_bound_group<Key, Value>& cache_set,
                            const Key& search_bound) {
-  if (cache_set.sort_bound_data.empty()) {
+  const auto& pages = cache_set.sort_bound_data;
+  const auto upper = pages.upper_bound(search_bound);
+  if (upper == pages.begin()) {
     return nullptr;
   }
 
-  auto iter = cache_set.sort_bound_data.lower_bound(search_bound);
-
-  // 找不到可能需要反向找最后一个
-  if (iter == cache_set.sort_bound_data.end()) {
-    auto riter = cache_set.sort_bound_data.rbegin();
-    if (search_bound < riter->first) {
-      return nullptr;
-    }
-    return riter->second;
-  }
-
-  // 相等则直接返回
-  if (iter->first == search_bound) {
-    return iter->second;
-  }
-
-  if (iter == cache_set.sort_bound_data.begin()) {
-    // 向前没有数据
-    return nullptr;
-  }
-  // 否则退到上一个迭代器
-  --iter;
-  return iter->second;
+  return std::prev(upper)->second;
 }
 
 template <class Value>
@@ -4764,7 +4729,8 @@ rpc::result_code_type global_search_cache_manager::internal_recommend_product(
   rpc_req_body->set_slot_id(search_slot_id);
   rpc_req_body->set_ttl(0);
 
-  combine_existed_caches(query, combine_existed_cache);
+  const auto group_count = index_group_range.second - index_group_range.first + 1;
+  combine_existed_caches_hot_sale(ctx, query, combine_existed_cache, /*allow_short_prefetch=*/true);
 
   // 缓存无数据则从index服务拉取
   for (auto& group_cache : group_caches) {
@@ -4773,8 +4739,7 @@ rpc::result_code_type global_search_cache_manager::internal_recommend_product(
     // 热销缓存
     if (group_cache.second.hot_sale_query_rule != nullptr && group_cache.second.hot_sale_query_rule->count() > 0) {
       if (!existed_group_cache.select_cache_hot_sale) {
-        pack_query_product_request_to_search_hot_sale(ctx, group_cache.second,
-                                                      index_group_range.second - index_group_range.first + 1);
+        pack_query_product_request_to_search_hot_sale(ctx, group_cache.second, group_count);
       } else {
         group_cache.second.hot_sale_cache = existed_group_cache.select_cache_hot_sale;
       }
@@ -4964,7 +4929,7 @@ ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type global_search_cache_manager::
 
   // 每个group的请求是一样的，所以选第一个即可
   if (!request_body.group_query().empty()) {
-    combine_existed_caches(request_body.group_query(0).query(), combine_existed_cache);
+    combine_existed_caches_hot_sale(ctx, request_body.group_query(0).query(), combine_existed_cache);
   }
 
   // 缓存无数据则从index服务拉取
@@ -5124,7 +5089,7 @@ ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type global_search_cache_manager::
 
   // 每个group的请求是一样的，所以选第一个即可
   if (!request_body.group_query().empty()) {
-    combine_existed_caches(request_body.group_query(0).query(), combine_existed_cache);
+    combine_existed_caches_hot_sale(ctx, request_body.group_query(0).query(), combine_existed_cache);
   }
   // 缓存无数据则从index服务拉取
   for (auto& group_cache : group_caches) {

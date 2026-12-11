@@ -12,6 +12,7 @@ project_service_declare_instance(
   "data/product_histogram.h"
   "data/product_price_pool.h"
   "logic/global_index_manager.h"
+  "logic/action/trade_index_action_log.h"
   SOURCES
   "data/product_distribution.cpp"
   "data/product_histogram.cpp"

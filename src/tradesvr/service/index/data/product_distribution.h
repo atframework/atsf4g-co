@@ -311,7 +311,8 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
   bool internal_update_summary_deal_stat(order_slot_cycle& cycle_data,
                                          const atfw::trade::trade_product_deal_statistics_data* from,
                                          const atfw::trade::trade_product_deal_statistics_data* to);
-  bool internal_rebuild_summary_deal_stat(order_slot_cycle& cycle_data);
+  bool internal_rebuild_summary_deal_stat(order_slot_cycle& cycle_data, const order_slot_stats_type* previous_slot_stat,
+                                          const order_slot_stats_type* next_slot_stat);
 
   bool internal_update_summary_single_price_stat(order_slot_cycle& cycle_data,
                                                  atfw::trade::trade_product_single_price_info* from,

@@ -2,6 +2,24 @@
 # Licensed under the Apache License, Version 2.0 (the "License");
 
 if(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS)
+  project_add_rpc_unit_test(
+    TARGET
+    ${PROJECT_NAME}-trade-index-action-unit-test
+    COMPONENT
+    trade-index
+    CATEGORY
+    service
+    SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/trade_index_action_test.cpp"
+    LINK_LIBRARIES
+    service::tradesvr-index::private
+    FEATURES
+    SS
+    LABELS
+    fast
+    TIMEOUT
+    120)
+
   project_service_get_target_root_dir(service::tradesvr-order::private TRADE_ORDER_ROOT_DIR)
   project_add_rpc_unit_test(
     TARGET

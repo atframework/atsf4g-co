@@ -141,6 +141,11 @@ class trade_order_slot_recovery_test {
     CASE_EXPECT_EQ(0U, manager.finished_db_load_price_key_.count(key));
     CASE_EXPECT_TRUE(before == manager.get_current_product_standard_price_info_by_price_key(key));
 
+    // Shared slot callbacks can exhaust the tick budget before the price retry runs.
+    decltype(manager.pending_timer_actions_) other_timer_actions;
+    other_timer_actions.swap(manager.pending_timer_actions_);
+    auto restore_timer_actions = gsl::finally(
+        [&] { manager.pending_timer_actions_.splice(manager.pending_timer_actions_.begin(), other_timer_actions); });
     const auto run_retry = [&] {
       manager.db_load_failed_product_calculate_pool();
       auto now = ctx.logical_now();
@@ -896,19 +901,28 @@ class trade_order_slot_recovery_test {
     if (ranked.product_key_size() == 1) {
       CASE_EXPECT_EQ(73, ranked.product_key(0).trade_product_id());
     }
-    hot_sale.set_top_n(2);
+    for (int32_t top_n : {2, 3}) {
+      hot_sale.set_top_n(top_n);
+      ranked.Clear();
+      CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_hot_sale_product(ctx, server, hot_sale, ranked)));
+      CASE_EXPECT_TRUE(ranked.has_ready());
+      CASE_EXPECT_EQ(2, ranked.product_key_size());
+      if (ranked.product_key_size() == 2) {
+        CASE_EXPECT_EQ(73, ranked.product_key(0).trade_product_id());
+        CASE_EXPECT_EQ(74, ranked.product_key(1).trade_product_id());
+      }
+    }
+
+    hot_sale.set_top_n(0);
     ranked.Clear();
     CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_hot_sale_product(ctx, server, hot_sale, ranked)));
     CASE_EXPECT_TRUE(ranked.has_ready());
-    CASE_EXPECT_EQ(2, ranked.product_key_size());
-    if (ranked.product_key_size() == 2) {
-      CASE_EXPECT_EQ(73, ranked.product_key(0).trade_product_id());
-      CASE_EXPECT_EQ(74, ranked.product_key(1).trade_product_id());
-    }
+    CASE_EXPECT_EQ(0, ranked.product_key_size());
 
     manager.global_index_.area_index.erase(area);
     manager.global_top_sale_product_info_.erase(market_key);
     manager.global_top_premium_product_info_.erase(market_key);
+    hot_sale.set_top_n(2);
     ranked.Clear();
     CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_hot_sale_product(ctx, server, hot_sale, ranked)));
     CASE_EXPECT_FALSE(ranked.has_ready());

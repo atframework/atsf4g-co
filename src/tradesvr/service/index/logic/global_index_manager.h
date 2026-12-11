@@ -166,6 +166,10 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
   void remove_index(product_distribution& pd);
 
  private:
+#if defined(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS) && PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS
+  friend class trade_index_action_test_access;
+#endif
+
   // 交易行聚合数据
   using product_distribution_map_type =
       std::unordered_map<atfw::trade::DTradeMarketProductKey, product_distribution::ptr_type,

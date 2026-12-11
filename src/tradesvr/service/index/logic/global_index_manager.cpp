@@ -1417,7 +1417,7 @@ void global_index_manager::update_index_slot_distribution(bool reload_configure)
       }
       // 如果虚拟分组有新增或减少，设置自动清理
       if (!need_setup_cleanup &&
-          (group_data.second->current_main_slot_ids.empty() && group_data.second->current_replicate_slot_ids.empty()) ==
+          (group_data.second->current_main_slot_ids.empty() && group_data.second->current_replicate_slot_ids.empty()) !=
               (group_data.second->previous_main_slot_ids.empty() &&
                group_data.second->previous_replicate_slot_ids.empty())) {
         FWLOGINFO("MOVEINOUT need_setup_cleanup = true");

@@ -59,6 +59,7 @@ class main_module final : public atfw::atapp::module_impl {
           [](logic_hpa_controller&) -> bool { return global_index_manager::me()->is_hpa_stateful(); });
     }
 
+    is_inited_ = true;
     return 0;
   }
 
