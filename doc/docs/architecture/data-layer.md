@@ -100,6 +100,11 @@ struct table_user_item_map_key {
 | `replace_by_map_key(ctx, stores[, version])` | 批量 upsert（新增与更新都走它）；所有记录必须同属一个 key，否则返回 `EN_SYS_PARAM` |
 | `remove_by_map_key(ctx, key..., gsl::span<const <表>_map_key>)` | 删除指定 field；纯 `HDEL`，不校验也不推进 CAS 版本 |
 
+一次 `replace_by_map_key` 的所有 field 和记录打包成一条 Redis 命令，而同一条命令的所有参数共用线程本地打包缓冲
+（`PROJECT_RPC_DB_BUFFER_LENGTH`，缺省 128 KiB，本工程 CMake 设为 256 KiB，运行时可用
+`rpc::db::get_pack_buffer_capacity()` 读取）。打包到第一个装不下的参数就停止并返回 `EN_SYS_BUFF_EXTEND`，命令不会发出，
+调用方需要分批调用。
+
 CAS 版本存同一个 hash 的 `CAS_VERSION` field，同一个主 key 下的所有 map 记录共用一个版本，map key 本身没有独立版本：
 `replace` 复用 `kCompareAndSetHashTable`，不新增 Lua 脚本。删除是纯 `HDEL`，既不校验也不推进版本，因此删掉最后一个
 数据 field 后 key 仍然存在（只剩版本字段），记录集为空。非 CAS 索引对应 `HSET` / `HDEL`，不写版本字段。

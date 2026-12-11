@@ -123,6 +123,9 @@ reply mappings such as insert's `CAS_FAILED` → `EN_DB_KEY_EXISTS` conversion a
   returns one NIL slot per missing field and the unpacker drops those slots, so the output carries only existing records. For CAS
   indexes the request appends the version field after the map keys, so the reply carries one extra element that the
   unpacker consumes (and reports through `*version`) before reading the records.
+  A `km_replace_by_map_keys` batch that does not fit one pack buffer (`rpc::db::get_pack_buffer_capacity`) fails while
+  packing with `EN_SYS_BUFF_EXTEND`; the hook runs before packing, so a mock-backed test sees the write as successful
+  and cannot cover that limit.
 
 ## Hook seam & ABI rules
 

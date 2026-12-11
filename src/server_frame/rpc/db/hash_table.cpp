@@ -79,6 +79,22 @@ SERVER_FRAME_API const unit_test_hook_t &get_hash_table_hook_for_unit_test() noe
 #  define RPC_DB_UNIT_TEST_HOOK_CALL(OP, ...)
 #endif
 
+namespace {
+// Every argument of one command is packed into the shared thread-local buffer, so a push that returns false means the
+// command does not fit and must not be sent (see rpc::db::get_pack_buffer_capacity). Callers report EN_SYS_BUFF_EXTEND.
+
+// Push the command name and the record key shared by almost every command.
+bool push_command_and_key(redis_args &args, const char *command, gsl::string_view key) {
+  return args.push(command) && args.push(key.data(), key.size());
+}
+
+// Push the CAS script prelude: EVALSHA + sha1 + numkeys + key.
+bool push_cas_command(redis_args &args, db_msg_dispatcher::script_type script, gsl::string_view key) {
+  return args.push("EVALSHA") && args.push(db_msg_dispatcher::me()->get_db_script_sha1(script)) && args.push(1) &&
+         args.push(key.data(), key.size());
+}
+}  // namespace
+
 namespace key_value {
 SERVER_FRAME_API result_type get_all(rpc::context &ctx, uint32_t channel, gsl::string_view key,
                                      atfw::util::memory::strong_rc_ptr<db_key_value_message_result_t> output,
@@ -105,8 +121,10 @@ SERVER_FRAME_API result_type get_all(rpc::context &ctx, uint32_t channel, gsl::s
   RPC_DB_UNIT_TEST_HOOK_CALL(unit_test_request::op_type::kv_get_all, { __ut_req.kv_output = output.get(); })
 
   redis_args args(2);
-  args.push("HGETALL");
-  args.push(key.data(), key.size());
+  if (!push_command_and_key(args, "HGETALL", key)) {
+    FWLOGERROR("get_all [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
 
   FWCLOGINFO(log_categorize_t::DB, "table [key={}] start to get all data", key);
   uint64_t rpc_sequence = 0;
@@ -178,11 +196,16 @@ SERVER_FRAME_API result_type partly_get(rpc::context &ctx, uint32_t channel, gsl
 
   size_t args_size = 2 + size_t(partly_get_field_count);
   redis_args args(args_size);
-  args.push("HMGet");
-  args.push(key.data(), key.size());
+  if (!push_command_and_key(args, "HMGet", key)) {
+    FWLOGERROR("partly_get [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
 
   for (int32_t index = 0; index < partly_get_field_count; ++index) {
-    args.push(partly_get_fields[index].data(), partly_get_fields[index].size());
+    if (!args.push(partly_get_fields[index].data(), partly_get_fields[index].size())) {
+      FWLOGERROR("partly_get [key={}] failed, arguments do not fit the DB pack buffer", key);
+      RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+    }
   }
 
   FWCLOGINFO(log_categorize_t::DB, "table [key={}] start to partly get data, field count: {}", key,
@@ -450,14 +473,15 @@ SERVER_FRAME_API result_type set(rpc::context &ctx, uint32_t channel, gsl::strin
     args_size += 2;
   }
   redis_args args(args_size);
+  bool pushed = false;
   if (version != nullptr) {
-    args.push("EVALSHA");
-    args.push(db_msg_dispatcher::me()->get_db_script_sha1(db_msg_dispatcher::script_type::kCompareAndSetHashTable));
-    args.push(1);
-    args.push(key.data(), key.size());
+    pushed = push_cas_command(args, db_msg_dispatcher::script_type::kCompareAndSetHashTable, key);
   } else {
-    args.push("HSET");
-    args.push(key.data(), key.size());
+    pushed = push_command_and_key(args, "HSET", key);
+  }
+  if (!pushed) {
+    FWLOGERROR("set [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
   }
 
   int res = rpc::db::pack_message(*store, args, fds, version, &segs_debug_info);
@@ -570,16 +594,17 @@ static result_type partly_set_impl(rpc::context &ctx, uint32_t channel, gsl::str
     args_size += 2;
   }
   redis_args args(args_size);
+  bool pushed = false;
   if (version != nullptr) {
     const auto script = require_existing ? db_msg_dispatcher::script_type::kCompareAndSetExistingHashTable
                                          : db_msg_dispatcher::script_type::kCompareAndSetHashTable;
-    args.push("EVALSHA");
-    args.push(db_msg_dispatcher::me()->get_db_script_sha1(script));
-    args.push(1);
-    args.push(key.data(), key.size());
+    pushed = push_cas_command(args, script, key);
   } else {
-    args.push("HSET");
-    args.push(key.data(), key.size());
+    pushed = push_command_and_key(args, "HSET", key);
+  }
+  if (!pushed) {
+    FWLOGERROR("partly_set [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
   }
 
   int res = rpc::db::pack_message(*store, args, partly_set_fields, version, &segs_debug_info);
@@ -711,11 +736,9 @@ SERVER_FRAME_API result_type insert(rpc::context &ctx, uint32_t channel, gsl::st
     args_size += 6;
   }
   redis_args args(args_size);
-  {
-    args.push("EVALSHA");
-    args.push(db_msg_dispatcher::me()->get_db_script_sha1(db_msg_dispatcher::script_type::kInsertHashTable));
-    args.push(1);
-    args.push(key.data(), key.size());
+  if (!push_cas_command(args, db_msg_dispatcher::script_type::kInsertHashTable, key)) {
+    FWLOGERROR("insert [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
   }
 
   int res = rpc::db::pack_message(*store, args, fds, &version, &segs_debug_info);
@@ -802,8 +825,10 @@ SERVER_FRAME_API result_type inc_field(rpc::context &ctx, uint32_t channel, gsl:
   // 命名名 + Key 两个参数 + 需要操作的字段两个参数
   redis_args args(2 + 2);
 
-  args.push("HINCRBY");
-  args.push(key.data(), key.size());
+  if (!push_command_and_key(args, "HINCRBY", key)) {
+    FWLOGERROR("inc_field [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
 
   int res = rpc::db::pack_message(*message, args, fds, nullptr, &segs_debug_info);
   if (res < 0) {
@@ -868,8 +893,10 @@ SERVER_FRAME_API result_type get_all(rpc::context &ctx, uint32_t channel, gsl::s
   RPC_DB_UNIT_TEST_HOOK_CALL(unit_test_request::op_type::kl_get_all, { __ut_req.kl_output = &output; })
 
   redis_args args(2);
-  args.push("HGETALL");
-  args.push(key.data(), key.size());
+  if (!push_command_and_key(args, "HGETALL", key)) {
+    FWLOGERROR("key_list get_all [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
 
   FWCLOGINFO(log_categorize_t::DB, "table [key={}] key_list start to get all data", key);
   uint64_t rpc_sequence = 0;
@@ -945,10 +972,15 @@ SERVER_FRAME_API result_type get_by_indexs(rpc::context &ctx, uint32_t channel, 
 
   size_t args_size = 2 + list_index.size();
   redis_args args(args_size);
-  args.push("HMGET");
-  args.push(key.data(), key.size());
+  if (!push_command_and_key(args, "HMGET", key)) {
+    FWLOGERROR("get_by_indexs [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
   for (auto index : list_index) {
-    args.push(::rpc::db::get_list_value_field(index));
+    if (!args.push(::rpc::db::get_list_value_field(index))) {
+      FWLOGERROR("get_by_indexs [key={}] failed, arguments do not fit the DB pack buffer", key);
+      RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+    }
   }
 
   FWCLOGINFO(log_categorize_t::DB, "table [key={}] key_list start to get by index, count: {}", key, list_index.size());
@@ -1023,16 +1055,17 @@ SERVER_FRAME_API result_type update_by_index(rpc::context &ctx, uint32_t channel
   })
 
   redis_args args(4);
-  args.push("HSET");
-  args.push(key.data(), key.size());
-  args.push(::rpc::db::get_list_value_field(list_index));
+  if (!push_command_and_key(args, "HSET", key) || !args.push(::rpc::db::get_list_value_field(list_index))) {
+    FWLOGERROR("update_by_index [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
 
   size_t dump_len = store->ByteSizeLong();
   char *data_allocated = args.alloc(dump_len + 1);
   if (nullptr == data_allocated) {
     FWLOGERROR("pack message {} failed", store->GetDescriptor()->full_name());
     args.dealloc();
-    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC, __trace_attributes}));
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
   }
   *data_allocated = '&';
   data_allocated += 1;
@@ -1102,18 +1135,18 @@ SERVER_FRAME_API result_type add_index(rpc::context &ctx, uint32_t channel, gsl:
   })
 
   redis_args args(6);
-  args.push("EVALSHA");
-  args.push(db_msg_dispatcher::me()->get_db_script_sha1(db_msg_dispatcher::script_type::kAddListIndexHashTable));
-  args.push(1);
-  args.push(key.data(), key.size());
-  args.push(std::to_string(max_list_length));
+  if (!push_cas_command(args, db_msg_dispatcher::script_type::kAddListIndexHashTable, key) ||
+      !args.push(std::to_string(max_list_length))) {
+    FWLOGERROR("add_index [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
 
   size_t dump_len = store->ByteSizeLong();
   char *data_allocated = args.alloc(dump_len + 1);
   if (nullptr == data_allocated) {
     FWLOGERROR("pack message {} failed", store->GetDescriptor()->full_name());
     args.dealloc();
-    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC, __trace_attributes}));
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
   }
   *data_allocated = '&';
   data_allocated += 1;
@@ -1188,10 +1221,15 @@ SERVER_FRAME_API result_type remove_by_index(rpc::context &ctx, uint32_t channel
 
   size_t args_size = 2 + list_index.size();
   redis_args args(args_size);
-  args.push("HDEL");
-  args.push(key.data(), key.size());
+  if (!push_command_and_key(args, "HDEL", key)) {
+    FWLOGERROR("remove_by_index [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
   for (auto index : list_index) {
-    args.push(::rpc::db::get_list_value_field(index));
+    if (!args.push(::rpc::db::get_list_value_field(index))) {
+      FWLOGERROR("remove_by_index [key={}] failed, arguments do not fit the DB pack buffer", key);
+      RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+    }
   }
 
   FWCLOGINFO(log_categorize_t::DB, "table [key={}] key_list start to remove by index, count: {}", key,
@@ -1253,10 +1291,15 @@ SERVER_FRAME_API result_type remove_by_index(rpc::context &ctx, uint32_t channel
 
   size_t args_size = 2 + list_index.size();
   redis_args args(args_size);
-  args.push("HDEL");
-  args.push(key.data(), key.size());
+  if (!push_command_and_key(args, "HDEL", key)) {
+    FWLOGERROR("remove_by_index [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
   for (auto index : list_index) {
-    args.push(::rpc::db::get_list_value_field(index));
+    if (!args.push(::rpc::db::get_list_value_field(index))) {
+      FWLOGERROR("remove_by_index [key={}] failed, arguments do not fit the DB pack buffer", key);
+      RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+    }
   }
 
   FWCLOGINFO(log_categorize_t::DB, "table [key={}] key_list start to remove by index, count: {}", key,
@@ -1297,8 +1340,8 @@ int32_t append_write_entries(gsl::span<const write_entry> entries, redis_args &a
       return PROJECT_NAMESPACE_ID::err::EN_SYS_PARAM;
     }
     if (!args.push(entries[i].map_key)) {
-      FWLOGERROR("pack map message failed, alloc field name failed");
-      return PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC;
+      FWLOGERROR("pack map message failed, entry {} does not fit the DB pack buffer", i);
+      return PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND;
     }
     int32_t res = rpc::db::pack_map_message(*entries[i].store, args);
     if (res < 0) {
@@ -1309,13 +1352,8 @@ int32_t append_write_entries(gsl::span<const write_entry> entries, redis_args &a
 }
 
 // Push the CAS prelude shared by the replace/insert paths: EVALSHA + sha1 + numkeys + key + version pair.
-void push_cas_prelude(redis_args &args, db_msg_dispatcher::script_type script, gsl::string_view key, uint64_t version) {
-  args.push("EVALSHA");
-  args.push(db_msg_dispatcher::me()->get_db_script_sha1(script));
-  args.push(1);
-  args.push(key.data(), key.size());
-  args.push(RPC_DB_VERSION_NAME);
-  args.push(version);
+bool push_cas_prelude(redis_args &args, db_msg_dispatcher::script_type script, gsl::string_view key, uint64_t version) {
+  return push_cas_command(args, script, key) && args.push(RPC_DB_VERSION_NAME) && args.push(version);
 }
 }  // namespace
 
@@ -1348,8 +1386,10 @@ SERVER_FRAME_API result_type get_all(rpc::context &ctx, uint32_t channel, gsl::s
   })
 
   redis_args args(2);
-  args.push("HGETALL");
-  args.push(key.data(), key.size());
+  if (!push_command_and_key(args, "HGETALL", key)) {
+    FWLOGERROR("key_map get_all [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
 
   FWCLOGINFO(log_categorize_t::DB, "table [key={}] key_map start to get all data", key);
   uint64_t rpc_sequence = 0;
@@ -1431,13 +1471,16 @@ SERVER_FRAME_API result_type get_by_map_keys(rpc::context &ctx, uint32_t channel
   // HMGET echoes one value per requested field and no field names, so the CAS version is appended as the
   // last requested field and consumed by the unpacker before the positional alignment.
   redis_args args(2 + map_keys.size() + (nullptr == version ? 0 : 1));
-  args.push("HMGet");
-  args.push(key.data(), key.size());
-  for (size_t i = 0; i < map_keys.size(); ++i) {
-    args.push(map_keys[i].data(), map_keys[i].size());
+  bool pushed = push_command_and_key(args, "HMGet", key);
+  for (size_t i = 0; pushed && i < map_keys.size(); ++i) {
+    pushed = args.push(map_keys[i].data(), map_keys[i].size());
   }
-  if (nullptr != version) {
-    args.push(RPC_DB_VERSION_NAME);
+  if (pushed && nullptr != version) {
+    pushed = args.push(RPC_DB_VERSION_NAME);
+  }
+  if (!pushed) {
+    FWLOGERROR("key_map get_by_map_keys [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
   }
 
   FWCLOGINFO(log_categorize_t::DB, "table [key={}] key_map start to get by map keys, count: {}", key, map_keys.size());
@@ -1509,6 +1552,13 @@ SERVER_FRAME_API result_type replace(rpc::context &ctx, uint32_t channel, gsl::s
     RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_PARAM, __trace_attributes}));
   }
 
+  for (size_t i = 0; i < entries.size(); ++i) {
+    if (nullptr == entries[i].store) {
+      FWLOGERROR("replace [key={}] failed, entry {} has no store", key, i);
+      RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_PARAM, __trace_attributes}));
+    }
+  }
+
   RPC_DB_UNIT_TEST_HOOK_CALL(unit_test_request::op_type::km_replace_by_map_keys, {
     __ut_req.map_entries = entries;
     __ut_req.version = version;
@@ -1522,12 +1572,15 @@ SERVER_FRAME_API result_type replace(rpc::context &ctx, uint32_t channel, gsl::s
     // HSET + key
     args_size += 2;
   }
+  // Every argument is packed into the shared thread-local buffer: the pushes below stop at the first one that does
+  // not fit, and nothing has been sent yet, so the caller can split the batch and retry.
   redis_args args(args_size);
-  if (version != nullptr) {
-    push_cas_prelude(args, db_msg_dispatcher::script_type::kCompareAndSetHashTable, key, *version);
-  } else {
-    args.push("HSET");
-    args.push(key.data(), key.size());
+  bool pushed = version != nullptr
+                    ? push_cas_prelude(args, db_msg_dispatcher::script_type::kCompareAndSetHashTable, key, *version)
+                    : push_command_and_key(args, "HSET", key);
+  if (!pushed) {
+    FWLOGERROR("replace [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
   }
 
   int res = append_write_entries(entries, args);
@@ -1613,11 +1666,13 @@ SERVER_FRAME_API result_type remove_by_map_keys(rpc::context &ctx, uint32_t chan
   // Plain HDEL: the CAS version lives on the primary key and is not part of a map-field removal,
   // so deleting entries never advances it and no Lua script is involved.
   redis_args args(2 + map_keys.size());
-  args.push("HDEL");
-  args.push(key.data(), key.size());
-
-  for (size_t i = 0; i < map_keys.size(); ++i) {
-    args.push(map_keys[i].data(), map_keys[i].size());
+  bool pushed = push_command_and_key(args, "HDEL", key);
+  for (size_t i = 0; pushed && i < map_keys.size(); ++i) {
+    pushed = args.push(map_keys[i].data(), map_keys[i].size());
+  }
+  if (!pushed) {
+    FWLOGERROR("remove_by_map_keys [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
   }
 
   FWCLOGINFO(log_categorize_t::DB, "table [key={}] key_map start to remove by map keys, count: {}", key,
@@ -1672,8 +1727,10 @@ SERVER_FRAME_API result_type remove_all(rpc::context &ctx, uint32_t channel, gsl
 
   redis_args args(2);
 
-  args.push("DEL");
-  args.push(key.data(), key.size());
+  if (!push_command_and_key(args, "DEL", key)) {
+    FWLOGERROR("remove_all [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
 
   FWCLOGINFO(log_categorize_t::DB, "table [key={}] start to remove all data", key);
 
@@ -1728,9 +1785,10 @@ SERVER_FRAME_API result_type set_ttl(rpc::context &ctx, uint32_t channel, gsl::s
 
   redis_args args(3);
 
-  args.push("EXPIRE");
-  args.push(key.data(), key.size());
-  args.push(std::to_string(ttl_second));
+  if (!push_command_and_key(args, "EXPIRE", key) || !args.push(std::to_string(ttl_second))) {
+    FWLOGERROR("set_ttl [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
 
   FWCLOGINFO(log_categorize_t::DB, "table [key={}] start to set ttl_second: {}", key, ttl_second);
 
@@ -1787,8 +1845,10 @@ ATFW_EXPLICIT_NODISCARD_ATTR SERVER_FRAME_API result_type remove_ttl(rpc::contex
 
   redis_args args(3);
 
-  args.push("PERSIST");
-  args.push(key.data(), key.size());
+  if (!push_command_and_key(args, "PERSIST", key)) {
+    FWLOGERROR("remove_ttl [key={}] failed, arguments do not fit the DB pack buffer", key);
+    RPC_DB_RETURN_CODE(__tracer.finish({PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND, __trace_attributes}));
+  }
 
   FWCLOGINFO(log_categorize_t::DB, "table [key={}] start to remove ttl", key);
 

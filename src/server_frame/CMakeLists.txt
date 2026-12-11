@@ -98,6 +98,8 @@ generate_for_pb_add_custom_configure(
   "${PROJECT_SOURCE_TEMPLATE_DIR}/db_rpc_redis.cpp.mako"
   "${PROJECT_SOURCE_TEMPLATE_DIR}/db_rpc_redis_kv.h.mako"
   "${PROJECT_SOURCE_TEMPLATE_DIR}/db_rpc_redis_kv.cpp.mako"
+  "${PROJECT_SOURCE_TEMPLATE_DIR}/db_rpc_redis_km.h.mako"
+  "${PROJECT_SOURCE_TEMPLATE_DIR}/db_rpc_redis_km.cpp.mako"
   "${PROJECT_SOURCE_TEMPLATE_DIR}/db_rpc_redis_kl.h.mako"
   "${PROJECT_SOURCE_TEMPLATE_DIR}/db_rpc_redis_kl.cpp.mako")
 

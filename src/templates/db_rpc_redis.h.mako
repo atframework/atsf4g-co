@@ -66,7 +66,7 @@ namespace ${index.name} {
 <%include file="db_rpc_redis_kv.h.mako" args="message_name=message_name,index=index,index_kv=index_config,key_fields=key_fields,atomic_inc_fields=atomic_inc_fields" />
 %     elif index_type_km:
 <%include file="db_rpc_redis_km.h.mako" args="message_name=message_name,index=index,index_km=index_config,key_fields=key_fields,map_key_fields=map_key_fields" />
-%     else:
+%     elif index_kind == "kl":
 <%include file="db_rpc_redis_kl.h.mako" args="message_name=message_name,index=index,key_fields=key_fields" />
 %     endif
 ATFW_EXPLICIT_NODISCARD_ATTR SERVER_FRAME_API result_type remove_all(rpc::context &ctx
@@ -145,7 +145,7 @@ SERVER_FRAME_API rpc::unit_test::mock_rule_handle partly_get_${partly_mock_name}
                       PROJECT_NAMESPACE_ID::${message_name} &, rpc::unit_test::db_mock_meta &)>
         __handler);
 %         endfor
-%     elif not index_type_km:
+%     elif index_kind == "kl":
 /**
  * @brief Mock get_all: input carries the key fields; fill (list_index, record) entries.
  */

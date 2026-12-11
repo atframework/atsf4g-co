@@ -106,6 +106,11 @@ straight from a record.
 | `replace_by_map_key(ctx, stores[, version])` | Batch upsert (both insert and update); every record must belong to the same key, otherwise `EN_SYS_PARAM` |
 | `remove_by_map_key(ctx, key..., gsl::span<const <table>_map_key>)` | Removes the fields with a plain `HDEL`; neither checks nor advances the CAS version |
 
+One `replace_by_map_key` call becomes a single Redis command whose arguments share the thread-local pack buffer
+(`PROJECT_RPC_DB_BUFFER_LENGTH`, 128 KiB by default and 256 KiB in this project's CMake; readable at runtime through
+`rpc::db::get_pack_buffer_capacity()`). Packing stops at the first argument that does not fit and returns
+`EN_SYS_BUFF_EXTEND`, the command is never sent, and the caller has to split the batch into several calls.
+
 The CAS version lives in the same hash (`CAS_VERSION`) and is shared by every map record under one primary key — map
 keys have no version of their own. `replace` reuses `kCompareAndSetHashTable` and no Lua script is added. The remove is
 a plain `HDEL` that neither checks nor advances the version, so the key survives (holding only the version field) once

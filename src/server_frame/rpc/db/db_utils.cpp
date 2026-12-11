@@ -188,6 +188,7 @@ redis_args::~redis_args() {}
 
 char *redis_args::alloc(size_t sz) {
   if (used_ >= segment_value_.size()) {
+    // The caller reserved fewer argument slots than it pushes, so this is a programming error.
     FWLOGERROR("{}", "segment number extended");
     assert(false);
     return nullptr;
@@ -195,22 +196,25 @@ char *redis_args::alloc(size_t sz) {
 
   size_t used_buf_len = static_cast<size_t>(free_buffer_ - rpc::db::get_pack_tls_buffer());
   if (used_buf_len + sz > PROJECT_RPC_DB_BUFFER_LENGTH) {
-    FWLOGERROR("{}", "buffer length extended before padding");
-    assert(false);
+    // Argument sizes are data-driven, so an exhausted buffer is reported to the caller (which turns it into
+    // EN_SYS_BUFF_EXTEND) instead of aborting a debug build. Batch builders must keep their payload within
+    // get_pack_buffer_capacity().
+    FWLOGERROR("pack buffer exhausted before padding, used: {}, need: {}, capacity: {}", used_buf_len, sz,
+               static_cast<size_t>(PROJECT_RPC_DB_BUFFER_LENGTH));
     return nullptr;
   }
 
   size_t free_buf_len = PROJECT_RPC_DB_BUFFER_LENGTH - used_buf_len;
   void *start_addr = reinterpret_cast<void *>(free_buffer_);
   if (nullptr == align_alloc<size_t>(start_addr, free_buf_len)) {
-    FWLOGERROR("{}", "buffer length extended when padding");
-    assert(false);
+    FWLOGERROR("pack buffer exhausted when padding, used: {}, need: {}, capacity: {}", used_buf_len, sz,
+               static_cast<size_t>(PROJECT_RPC_DB_BUFFER_LENGTH));
     return nullptr;
   }
 
   if (free_buf_len < sz) {
-    FWLOGERROR("{}", "buffer length extended after padding");
-    assert(false);
+    FWLOGERROR("pack buffer exhausted after padding, used: {}, need: {}, capacity: {}", used_buf_len, sz,
+               static_cast<size_t>(PROJECT_RPC_DB_BUFFER_LENGTH));
     return nullptr;
   }
 
@@ -755,7 +759,7 @@ int pack_message(const ::google::protobuf::Message &msg, redis_args &args,
     char *d = args.alloc(RPC_DB_VERSION_LENGTH);
     if (nullptr == d) {
       FWLOGERROR("pack message {} failed, alloc version key failed", msg.GetDescriptor()->full_name());
-      return PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC;
+      return PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND;
     }
     // NOLINTNEXTLINE(bugprone-not-null-terminated-result)
     memcpy(d, RPC_DB_VERSION_NAME, RPC_DB_VERSION_LENGTH);
@@ -767,7 +771,7 @@ int pack_message(const ::google::protobuf::Message &msg, redis_args &args,
     if (nullptr == d) {
       args.dealloc();
       FWLOGERROR("pack message {} failed, alloc version value failed", msg.GetDescriptor()->full_name());
-      return PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC;
+      return PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND;
     }
     memcpy(d, version_buffer, version_buffer_size);
   }
@@ -781,7 +785,7 @@ int pack_message(const ::google::protobuf::Message &msg, redis_args &args,
     char *data_allocated = args.alloc(fds[i]->name().size());
     if (nullptr == data_allocated) {
       FWLOGERROR("pack message {} failed, alloc {} key failed", msg.GetDescriptor()->full_name(), fds[i]->name());
-      return PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC;
+      return PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND;
     }
     memcpy(data_allocated, fds[i]->name().data(), fds[i]->name().size());
 
@@ -795,7 +799,7 @@ int pack_message(const ::google::protobuf::Message &msg, redis_args &args,
       FWLOGERROR("pack message {} failed, alloc {}, len={} value failed", msg.GetDescriptor()->full_name(), \
                  fds[i]->name(), intlen);                                                                   \
       args.dealloc();                                                                                       \
-      return PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC;                                                      \
+      return PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND;                                                      \
     }                                                                                                       \
     memcpy(data_allocated, vstr, static_cast<size_t>(intlen));                                              \
     stat_sum_len += static_cast<size_t>(intlen);                                                            \
@@ -822,7 +826,7 @@ int pack_message(const ::google::protobuf::Message &msg, redis_args &args,
           FWLOGERROR("pack message {} failed, alloc {} value failed", msg.GetDescriptor()->full_name(), fds[i]->name());
 
           args.dealloc();
-          return PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC;
+          return PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND;
         }
         *data_allocated = '&';
         data_allocated += 1;
@@ -846,7 +850,7 @@ int pack_message(const ::google::protobuf::Message &msg, redis_args &args,
           FWLOGERROR("pack message {} failed, alloc {} value failed", msg.GetDescriptor()->full_name(), fds[i]->name());
 
           args.dealloc();
-          return PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC;
+          return PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND;
         }
         *data_allocated = '&';
         data_allocated += 1;
@@ -909,7 +913,7 @@ int pack_map_message(const ::google::protobuf::Message &msg, redis_args &args) {
   if (nullptr == data_allocated) {
     FWLOGERROR("pack map message {} failed, alloc value failed", descriptor->full_name());
     args.dealloc();
-    return PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC;
+    return PROJECT_NAMESPACE_ID::err::EN_SYS_BUFF_EXTEND;
   }
   *data_allocated = '&';
   data_allocated += 1;

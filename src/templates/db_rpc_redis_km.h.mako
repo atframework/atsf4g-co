@@ -46,6 +46,10 @@ ATFW_EXPLICIT_NODISCARD_ATTR SERVER_FRAME_API result_type get_by_map_key(rpc::co
                                                              );
 % endif
 
+/**
+ * Upsert every record of one key. The whole batch is packed into one Redis command and one DB pack buffer
+ * (rpc::db::get_pack_buffer_capacity), so a batch that does not fit fails with EN_SYS_BUFF_EXTEND; split it in the caller.
+ */
 ATFW_EXPLICIT_NODISCARD_ATTR SERVER_FRAME_API result_type replace_by_map_key(rpc::context &ctx,
                                                          gsl::span<const shared_message<PROJECT_NAMESPACE_ID::${message_name}>> stores
 % if index_km.enable_cas:

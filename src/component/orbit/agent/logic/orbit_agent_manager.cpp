@@ -163,7 +163,7 @@ int orbit_agent_manager::init(atfw::atapp::app* app) {
   max_batch_startup_count_ = config.max_batch_startup_count();
 #if defined(__linux__) || defined(__unix__)
   seed_mode_enabled_ = config.enable_seed_mode();
-  if (seed_mode_enabled_) {
+  if (seed_mode_enabled_ && !config.seed_append_command_line().empty()) {
     if (!split_command_line(config.seed_append_command_line(), seed_append_command_line_)) {
       FWLOGERROR("split_command_line failed for {}", config.seed_append_command_line());
       return -4;
@@ -542,14 +542,14 @@ rpc::result_code_type orbit_agent_manager::handle_start_client(rpc::context& ctx
       FWLOGWARNING(
           "orbit agent start_client rejected (cpu overload): cpu_used={:.2f} + expected={:.2f} > capacity={:.2f}",
           load_record_.agent().cpu_used(), expected_cpu, cpu_capacity_);
-      need_update_load_json_ = true;                                        // 负载记录有变更需要更新JSON以同步到etcd
+      need_update_load_json_ = true;  // 负载记录有变更需要更新JSON以同步到etcd
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_ORBIT_AGENT_OVERLOAD);  // 尝试另一个Agent
     }
     if (memory_capacity_mb_ > 0.0 && load_record_.agent().memory_used_mb() + expected_memory_mb > memory_capacity_mb_) {
       FWLOGWARNING(
           "orbit agent start_client rejected (mem overload): mem_used={:.2f} + expected={:.2f} > capacity={:.2f}",
           load_record_.agent().memory_used_mb(), expected_memory_mb, memory_capacity_mb_);
-      need_update_load_json_ = true;                                        // 负载记录有变更需要更新JSON以同步到etcd
+      need_update_load_json_ = true;  // 负载记录有变更需要更新JSON以同步到etcd
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_ORBIT_AGENT_OVERLOAD);  // 尝试另一个Agent
     }
   }

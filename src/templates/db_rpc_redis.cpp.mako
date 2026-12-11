@@ -145,7 +145,7 @@ namespace ${index.name} {
 <%include file="db_rpc_redis_kv.cpp.mako" args="message_name=message_name,index=index,index_kv=index_config,key_fields=key_fields,all_fields=all_fields,atomic_inc_fields=atomic_inc_fields,prefix_fmt_key=prefix_fmt_key,prefix_fmt_value_from_args=prefix_fmt_value_from_args,prefix_fmt_value_from_key=prefix_fmt_value_from_key,prefix_fmt_value_from_pb=prefix_fmt_value_from_pb" />
 %     elif index_type_km:
 <%include file="db_rpc_redis_km.cpp.mako" args="message_name=message_name,index=index,index_km=index_config,key_fields=key_fields,map_key_fields=map_key_fields,prefix_fmt_key=prefix_fmt_key,prefix_fmt_value_from_args=prefix_fmt_value_from_args,prefix_fmt_value_from_pb=prefix_fmt_value_from_pb" />
-%     else:
+%     elif index_kind == "kl":
 <%include file="db_rpc_redis_kl.cpp.mako" args="message_name=message_name,index=index,index_kl=index_config,key_fields=key_fields,all_fields=all_fields,prefix_fmt_key=prefix_fmt_key,prefix_fmt_value_from_args=prefix_fmt_value_from_args,prefix_fmt_value_from_key=prefix_fmt_value_from_key,prefix_fmt_value_from_pb=prefix_fmt_value_from_pb" />
 %     endif
 

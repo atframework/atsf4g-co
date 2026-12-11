@@ -10,6 +10,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "PrxTableManager.h"
+#include "common/string_oprs.h"
 #include "config/excel/config_manager.h"
 
 #include "google/protobuf/stubs/common.h"
@@ -29,6 +30,33 @@ constexpr int32 GSCOrbitSDK_DefaultGameplayStartupTimeoutSeconds = 240;
 
 static FString GSCOrbitSDK_NormalizeMapPackage(const FString &MapPath) {
   return UWorld::RemovePIEPrefix(FPackageName::ObjectPathToPackageName(MapPath));
+}
+
+/**
+ * 解析下发参数里的整数。
+ *
+ * 不用 std::stoi：这条链路上没有任何 catch，`find_custom_launch_argument` 在参数缺失时
+ * 返回空串、在格式不匹配时原样返回标记，std::stoi 对这两种输入都会抛 invalid_argument，
+ * 未捕获的异常直接 std::terminate——进程连一行诊断都留不下来。
+ *
+ * 改用 atfw 的 str2int：不抛异常，返回"解析停下的位置"，据此判断整串是否被吃完。
+ * 它同时接受 0x 十六进制与 \ 八进制写法；参数值来自受控的下发端，多认几种写法没有歧义。
+ */
+static bool GSCOrbitSDK_ParseInt(const std::string &Input, int64_t &OutValue) {
+  // str2int 内部是 out * 10 + digit，长串会溢出回绕成一个"看起来合法"的小数字，先按长度挡掉。
+  if (Input.empty() || Input.size() > 18) {
+    return false;
+  }
+
+  int64_t Parsed = 0;
+  const char *End = atfw::util::string::str2int(Parsed, Input);
+  // 完全没消费（首字符就不是数字）或没消费完（夹了非数字）都算非法。
+  if (End == nullptr || *End != '\0') {
+    return false;
+  }
+
+  OutValue = Parsed;
+  return true;
 }
 }  // namespace
 
@@ -109,15 +137,21 @@ int FGSCOrbitSDK::InitSDK() {
                 "flow"));
   }
 
-  std::string MapIdStr =
+  const std::string MapIdStr =
       ORBIT_CLIENT_SDK_NAMESPACE_ID::orbit_client_sdk_easy_api::find_custom_launch_argument(kMapIdArgs);
-  MapId = std::stoi(MapIdStr);
-  if (MapId == 0) {
-    UE_LOG(LogTemp, Fatal, TEXT("[OrbitSDK] map_id not found"));
+
+  int64_t ParsedMapId = 0;
+  if (!GSCOrbitSDK_ParseInt(MapIdStr, ParsedMapId) || ParsedMapId <= 0 || ParsedMapId > MAX_int32) {
+    // 原有致命路径：配置缺失/非法都在这里终止，不再往下走成"查表拿到 0 才报错"。
+    UE_LOG(LogTemp, Fatal, TEXT("[OrbitSDK] map_id missing or invalid: \"%s\""),
+           *FString(UTF8_TO_TCHAR(MapIdStr.c_str())));
+    return -1;
   }
+  MapId = static_cast<int32>(ParsedMapId);
   auto row = UPrxTableManager::GetPrxTableManager()->GetCurrentConfigGroup()->ExcelMapId.get_by_map_id(MapId);
   if (row == nullptr) {
     UE_LOG(LogTemp, Fatal, TEXT("[OrbitSDK] map_id not found in table"));
+    return -1;
   }
   EndGameTimeoutConfig = row->end_timeout();
 
@@ -132,13 +166,18 @@ int FGSCOrbitSDK::InitSDK() {
   PreLoadMapHandle = FCoreUObjectDelegates::PreLoadMap.AddRaw(this, &FGSCOrbitSDK::OnMapLoadStarted);
   PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddRaw(this, &FGSCOrbitSDK::OnMapLoadComplete);
 
-  std::string startTimeoutStr =
+  const std::string StartTimeoutStr =
       ORBIT_CLIENT_SDK_NAMESPACE_ID::orbit_client_sdk_easy_api::find_custom_launch_argument(kStartTimeoutArgs);
-  if (!startTimeoutStr.empty()) {
-    auto StartTimeout = std::stoi(startTimeoutStr);
-    if (StartTimeout > 0) {
-      UE_LOG(LogTemp, Log, TEXT("[OrbitSDK] SetUp StartUp Timeout %d second"), StartTimeout);
-      StartUpTimeout = FDateTime::Now().ToUnixTimestamp() + StartTimeout;
+  if (!StartTimeoutStr.empty()) {
+    int64_t ParsedStartTimeout = 0;
+    if (GSCOrbitSDK_ParseInt(StartTimeoutStr, ParsedStartTimeout) && ParsedStartTimeout > 0 &&
+        ParsedStartTimeout <= MAX_int32) {
+      UE_LOG(LogTemp, Log, TEXT("[OrbitSDK] SetUp StartUp Timeout %d second"), static_cast<int32>(ParsedStartTimeout));
+      StartUpTimeout = FDateTime::Now().ToUnixTimestamp() + static_cast<time_t>(ParsedStartTimeout);
+    } else {
+      // 超时是可选配置：值非法时不该让进程停摆，告警后落回默认值（由下面的分支补）。
+      UE_LOG(LogTemp, Warning, TEXT("[OrbitSDK] --start_timeout is not a positive integer: \"%s\", ignored"),
+             *FString(UTF8_TO_TCHAR(StartTimeoutStr.c_str())));
     }
   }
   if (!FPackageName::IsValidLongPackageName(LaunchMapPackage)) {
