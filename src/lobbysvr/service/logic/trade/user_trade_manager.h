@@ -25,6 +25,7 @@
 #include <logic/item/user_item_operation_handler.h>
 #include <trade/trade_algorithm.h>
 
+#include <chrono>
 #include <list>
 #include <map>
 #include <set>
@@ -267,7 +268,7 @@ class user_trade_manager {
     std::unordered_map<int64_t, std::set<int64_t>> auction_order_map_;       // <auction, <bids>>
     std::map<int32_t, trade_market_order_data> trade_order_;                 // <market_id, data>
     std::unordered_map<int64_t, int64_t>
-        confirmation_ticket_id_index_;  // confirmation_id, order_ticket_id 待领取完成的confirmation
+        confirmation_ticket_id_index_;                     // confirmation_id, order_ticket_id 待领取完成的confirmation
     std::unordered_set<int64_t> merged_confirmation_key_;  // 以合入 删除blob时才能删
     int32_t confirmation_data_version_;                    // 仅用于检查是否保存失败
 
@@ -356,7 +357,7 @@ class user_trade_manager {
   static void clear_client_meta_data(user* owner, atframework::trade::DTradeOrderTicketMeta& meta);
   void unlock_trade_auction_privilege(rpc::context& ctx);
   void lock_trade_auction_privilege();
-  bool is_trade_auction_privilege_unlock();
+  bool is_trade_auction_privilege_unlock(rpc::context& ctx);
   static int32_t get_area_code() { return 0; }
 
   // 返回可下单数 小于0则无限制
@@ -434,7 +435,7 @@ class user_trade_manager {
   void search_rule_log(rpc::context& ctx, const atframework::trade::DTradeOrderTicketSearchRule& search_rule);
   void search_rule_log(rpc::context& ctx, const atframework::trade::CSTradeProductSearchOrderTicketReq& search_rule);
 
-  int32_t is_real_people();
+  int32_t is_real_people(rpc::context& ctx);
 
  private:
   // Order Svr
@@ -487,7 +488,7 @@ class user_trade_manager {
   time_t last_time_clear_op_lock_count_;
   int32_t op_lock_count_;
   time_t op_lock_endtime_;
-  time_t unlock_trade_auction_privilege_timestamp_;
+  std::chrono::system_clock::time_point unlock_trade_auction_privilege_timestamp_;
 
   user* const owner_;
   bool is_dirty_;

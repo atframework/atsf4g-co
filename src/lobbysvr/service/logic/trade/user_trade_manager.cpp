@@ -133,7 +133,7 @@ user_trade_manager::user_trade_manager(user& owner)
       last_time_clear_op_lock_count_(0),
       op_lock_count_(0),
       op_lock_endtime_(0),
-      unlock_trade_auction_privilege_timestamp_(0),
+      unlock_trade_auction_privilege_timestamp_(std::chrono::system_clock::from_time_t(0)),
       owner_(&owner),
       is_dirty_(false),
       is_logic_dirty_(false),
@@ -180,7 +180,7 @@ void user_trade_manager::init_from_table_data(rpc::context& ctx, const PROJECT_N
   op_lock_count_ = player_table.trade_confirm_blob_data().op_lock_count();
   op_lock_endtime_ = player_table.trade_confirm_blob_data().op_lock_endtime();
   unlock_trade_auction_privilege_timestamp_ =
-      static_cast<time_t>(player_table.trade_confirm_blob_data().unlock_trade_auction_privilege().seconds());
+      protobuf_to_system_clock(player_table.trade_confirm_blob_data().unlock_trade_auction_privilege());
 }
 
 int user_trade_manager::dump(rpc::context&, PROJECT_NAMESPACE_ID::table_user& user, bool trade_blob_only) {
@@ -191,15 +191,16 @@ int user_trade_manager::dump(rpc::context&, PROJECT_NAMESPACE_ID::table_user& us
     user.mutable_trade_confirm_blob_data()->set_last_time_clear_op_lock_count(last_time_clear_op_lock_count_);
     user.mutable_trade_confirm_blob_data()->set_op_lock_count(op_lock_count_);
     user.mutable_trade_confirm_blob_data()->set_op_lock_endtime(op_lock_endtime_);
-    user.mutable_trade_confirm_blob_data()->mutable_unlock_trade_auction_privilege()->set_seconds(
-        unlock_trade_auction_privilege_timestamp_);
+    *user.mutable_trade_confirm_blob_data()->mutable_unlock_trade_auction_privilege() =
+        protobuf_from_system_clock(unlock_trade_auction_privilege_timestamp_);
   }
   return 0;
 }
 
-void user_trade_manager::fetch_logic_data(rpc::context&, atframework::trade::DUserTradeMarketLogic& data) {
-  data.set_unlock_trade_auction_privilege_timestamp(unlock_trade_auction_privilege_timestamp_);
-  data.set_is_trade_unlock(is_real_people() == 0);
+void user_trade_manager::fetch_logic_data(rpc::context& ctx, atframework::trade::DUserTradeMarketLogic& data) {
+  data.set_unlock_trade_auction_privilege_timestamp(
+      std::chrono::system_clock::to_time_t(unlock_trade_auction_privilege_timestamp_));
+  data.set_is_trade_unlock(is_real_people(ctx) == 0);
 }
 
 void user_trade_manager::on_saved(rpc::context&) { blob_data_cache_.on_saved(); }
@@ -421,13 +422,13 @@ void user_trade_manager::inc_trade_op_lock_cnt() {
   }
 }
 
-void user_trade_manager::unlock_trade_auction_privilege(EXPLICIT_UNUSED_ATTR rpc::context& ctx) {
-  unlock_trade_auction_privilege_timestamp_ = INT_MAX;
+void user_trade_manager::unlock_trade_auction_privilege(rpc::context& ctx) {
+  unlock_trade_auction_privilege_timestamp_ = ctx.logical_now();
   mark_logic_dirty_notify();
 }
 
 void user_trade_manager::lock_trade_auction_privilege() {
-  unlock_trade_auction_privilege_timestamp_ = 0;
+  unlock_trade_auction_privilege_timestamp_ = (std::chrono::system_clock::time_point::max)();
   mark_logic_dirty_notify();
 }
 
@@ -865,8 +866,8 @@ int32_t user_trade_manager::check_order_publish(
   return 0;
 }
 
-bool user_trade_manager::is_trade_auction_privilege_unlock() {
-  return unlock_trade_auction_privilege_timestamp_ > util::time::time_utility::get_now();
+bool user_trade_manager::is_trade_auction_privilege_unlock(rpc::context& ctx) {
+  return ctx.logical_now() >= unlock_trade_auction_privilege_timestamp_;
 }
 
 int32_t user_trade_manager::sale_order_vaild_amount() {
@@ -966,9 +967,9 @@ void user_trade_manager::search_rule_log(rpc::context& ctx,
   }
   FCTXLOGINFO(ctx, "[TRADE_MARKET] telemetry event={}", *owner_, "TradeClientSearch");
 }
-int32_t user_trade_manager::is_real_people() {
+int32_t user_trade_manager::is_real_people(rpc::context& ctx) {
   // 账号实名与风控由登录链路保证，交易行侧只做交易权限判断
-  if (!is_trade_auction_privilege_unlock()) {
+  if (!is_trade_auction_privilege_unlock(ctx)) {
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ACCOUNT_BID_FAILED;
   }
   return 0;

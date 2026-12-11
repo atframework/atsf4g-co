@@ -699,7 +699,7 @@ rpc::result_code_type user_trade_manager::trade_bid_order_publish(
   int32_t price = req.price();
   int32_t ret = 0;
 
-  ret = is_real_people();
+  ret = is_real_people(ctx);
   if (ret != 0) {
     RPC_RETURN_CODE(ret);
   }
@@ -928,7 +928,7 @@ rpc::result_code_type user_trade_manager::trade_auction_order_publish(
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM);
   }
 
-  if (!is_trade_auction_privilege_unlock()) {
+  if (!is_trade_auction_privilege_unlock(ctx)) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_AUCTION_PRIVILEGE_LOCK);
   }
 
