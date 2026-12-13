@@ -8,7 +8,7 @@
   "aria": {
     "enabled": true,
     "label": {
-      "description": "Aggregate QPS and throughput for encryption and compression combinations at 1000-node fan-in, with 2-node LZ4 and zstd baselines showing the compression bottleneck shift."
+      "description": "Aggregate QPS and throughput for encryption and compression combinations at 1000-node fan-in, with 2-node LZ4, zstd, and Snappy baselines showing the compression bottleneck shift."
     }
   },
   "legend": {
@@ -21,7 +21,10 @@
       "LZ4 (2-node ref)",
       "zstd (1000 nodes)",
       "zstd + AES-128-GCM (1000 nodes)",
-      "zstd (2-node ref)"
+      "zstd (2-node ref)",
+      "Snappy (1000 nodes)",
+      "Snappy + AES-128-GCM (1000 nodes)",
+      "Snappy (2-node ref)"
     ],
     "bottom": 4,
     "left": "center",
@@ -594,6 +597,150 @@
       },
       "itemStyle": {
         "color": "#be697e"
+      }
+    },
+    {
+      "name": "Snappy (1000 nodes)",
+      "type": "line",
+      "xAxisIndex": 0,
+      "yAxisIndex": 0,
+      "data": [
+        4045032,
+        3829403,
+        778479,
+        127388,
+        33447,
+        3761
+      ],
+      "symbol": "emptyTriangle",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2.2,
+        "type": "solid",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy + AES-128-GCM (1000 nodes)",
+      "type": "line",
+      "xAxisIndex": 0,
+      "yAxisIndex": 0,
+      "data": [
+        1764151,
+        1659240,
+        598974,
+        117421,
+        31804,
+        3585
+      ],
+      "symbol": "emptyDiamond",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2,
+        "type": "dashed",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy (2-node ref)",
+      "type": "line",
+      "xAxisIndex": 0,
+      "yAxisIndex": 0,
+      "data": [
+        3967330,
+        3783642,
+        828757,
+        132978,
+        35072,
+        3880
+      ],
+      "symbol": "emptyCircle",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 1.7,
+        "type": "dotted",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy (1000 nodes)",
+      "type": "line",
+      "xAxisIndex": 1,
+      "yAxisIndex": 1,
+      "data": [
+        771.5,
+        934.9,
+        760.2,
+        995.2,
+        1045.2,
+        1101.7
+      ],
+      "symbol": "emptyTriangle",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2.2,
+        "type": "solid",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy + AES-128-GCM (1000 nodes)",
+      "type": "line",
+      "xAxisIndex": 1,
+      "yAxisIndex": 1,
+      "data": [
+        336.5,
+        405.1,
+        584.9,
+        917.4,
+        993.9,
+        1050.2
+      ],
+      "symbol": "emptyDiamond",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2,
+        "type": "dashed",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy (2-node ref)",
+      "type": "line",
+      "xAxisIndex": 1,
+      "yAxisIndex": 1,
+      "data": [
+        756.7,
+        923.7,
+        809.3,
+        1038.9,
+        1096,
+        1136.8
+      ],
+      "symbol": "emptyCircle",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 1.7,
+        "type": "dotted",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
       }
     }
   ]

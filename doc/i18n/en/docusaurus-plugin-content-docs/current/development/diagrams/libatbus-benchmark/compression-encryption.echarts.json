@@ -8,7 +8,7 @@
   "aria": {
     "enabled": true,
     "label": {
-      "description": "QPS and throughput on Linux TCP for no compression, LZ4, and zstd alone and combined with encryption. 200 B is below the 1 KB compression threshold."
+      "description": "QPS and throughput on Linux TCP for no compression, LZ4, zstd, and Snappy alone and combined with encryption. 200 B is below the 1 KB compression threshold."
     }
   },
   "legend": {
@@ -21,7 +21,10 @@
       "LZ4 + ChaCha20-Poly1305",
       "zstd",
       "zstd + AES-128-GCM",
-      "zstd + ChaCha20-Poly1305"
+      "zstd + ChaCha20-Poly1305",
+      "Snappy",
+      "Snappy + AES-128-GCM",
+      "Snappy + ChaCha20-Poly1305"
     ],
     "bottom": 4,
     "left": "center",
@@ -370,6 +373,75 @@
       }
     },
     {
+      "name": "Snappy",
+      "type": "line",
+      "xAxisIndex": 0,
+      "yAxisIndex": 0,
+      "data": [
+        3939818,
+        838760,
+        130920,
+        18112,
+        3892
+      ],
+      "symbol": "circle",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2,
+        "type": "solid",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy + AES-128-GCM",
+      "type": "line",
+      "xAxisIndex": 0,
+      "yAxisIndex": 0,
+      "data": [
+        1629504,
+        619008,
+        123647,
+        17584,
+        3829
+      ],
+      "symbol": "triangle",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2,
+        "type": "dashed",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy + ChaCha20-Poly1305",
+      "type": "line",
+      "xAxisIndex": 0,
+      "yAxisIndex": 0,
+      "data": [
+        935452,
+        450816,
+        103521,
+        15263,
+        3373
+      ],
+      "symbol": "rect",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2,
+        "type": "dotted",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
       "name": "No compression",
       "type": "line",
       "xAxisIndex": 1,
@@ -574,6 +646,75 @@
       },
       "itemStyle": {
         "color": "#cd9344"
+      }
+    },
+    {
+      "name": "Snappy",
+      "type": "line",
+      "xAxisIndex": 1,
+      "yAxisIndex": 1,
+      "data": [
+        751.5,
+        819.1,
+        1022.8,
+        1132,
+        1140.3
+      ],
+      "symbol": "circle",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2,
+        "type": "solid",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy + AES-128-GCM",
+      "type": "line",
+      "xAxisIndex": 1,
+      "yAxisIndex": 1,
+      "data": [
+        310.8,
+        604.5,
+        966,
+        1099,
+        1121.6
+      ],
+      "symbol": "triangle",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2,
+        "type": "dashed",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy + ChaCha20-Poly1305",
+      "type": "line",
+      "xAxisIndex": 1,
+      "yAxisIndex": 1,
+      "data": [
+        178.4,
+        440.3,
+        808.8,
+        954,
+        988.1
+      ],
+      "symbol": "rect",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2,
+        "type": "dotted",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
       }
     }
   ]

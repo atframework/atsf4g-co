@@ -129,13 +129,13 @@
     <a id="lang-link" href="?lang=en">English</a>
   </div>
   <h1 id="page-heading">libatbus 完整性能对比表</h1>
-  <p id="page-subtitle">libatbus <code>4d71928</code> · 770 组单对基线（TCP / 共享内存 / 分配器对照）+ 480 组多节点汇聚（2 / 10 / 100 / 1000 节点）· 单位按 1024 进制换算（1 KB = 1024 B，1 MB = 1024 KB）</p>
+  <p id="page-subtitle">libatbus <code>4d71928</code> · 850 组单对基线（TCP / 共享内存 / 分配器对照）+ 576 组多节点汇聚（2 / 10 / 100 / 1000 节点）· 单位按 1024 进制换算（1 KB = 1024 B，1 MB = 1024 KB）</p>
   <p class="scope-note" id="scope-note">适用范围：本表仅反映底层通信库（libatbus）的性能上限。atsf4g-co 实际业务 RPC 包含可观测性采集、更复杂的 RPC 协议头与协程分发、对象路由与代理转发，性能会低于基础通信库；实际业务承载能力需通过模拟回放真实业务 RPC 进行压测验证。</p>
   <noscript><p>交互筛选需要 JavaScript。原始数据可从下方 CSV 链接下载查看。 / JavaScript is required for interactive filtering; raw CSV datasets are available below.</p></noscript>
 
   <div class="tabs" role="tablist" id="dataset-tabs" aria-label="测试数据集">
-    <button type="button" role="tab" id="tab-single" aria-selected="true">单对连接（770 组）</button>
-    <button type="button" role="tab" id="tab-multi" aria-selected="false">多节点汇聚（480 组）</button>
+    <button type="button" role="tab" id="tab-single" aria-selected="true">单对连接（850 组）</button>
+    <button type="button" role="tab" id="tab-multi" aria-selected="false">多节点汇聚（576 组）</button>
   </div>
 
   <div id="panel-single">
@@ -207,7 +207,7 @@
 
   <h2 id="csv-heading">原始 CSV 下载</h2>
   <ul>
-    <li>Linux · <a href="linux-tcp.csv" download id="csv-ltcp">TCP（mimalloc）</a> · <a href="linux-shm.csv" download id="csv-lshm">共享内存</a> · <a href="multinode.csv" download id="csv-multi">多节点汇聚（480 组）</a></li>
+    <li>Linux · <a href="linux-tcp.csv" download id="csv-ltcp">TCP（mimalloc）</a> · <a href="linux-shm.csv" download id="csv-lshm">共享内存</a> · <a href="multinode.csv" download id="csv-multi">多节点汇聚（576 组）</a></li>
     <li>WSL2 · <a href="wsl-mimalloc-tcp.csv" download id="csv-wmtcp">TCP（mimalloc）</a> · <a href="wsl-tcp.csv" download id="csv-wtcp">TCP（glibc）</a> · <a href="wsl-shm.csv" download id="csv-wshm">共享内存</a></li>
     <li>Windows · <a href="windows-tcp.csv" download id="csv-ntcp">TCP（MSVC）</a> · <a href="windows-shm.csv" download id="csv-nshm">共享内存</a></li>
   </ul>
@@ -225,111 +225,131 @@ environment,crypto,compression,level,payload_size,qps,throughput_Bps,recv_cpu_pe
 linux,aes-128-gcm,lz4,default,200,1684284,336856800,100.0,100.0,16244,30260,0.7656,20,19,aes-128-gcm,lz4,14.0
 linux,aes-128-gcm,lz4,fast,200,1680828,336165600,100.0,100.0,16132,30424,0.7656,20,19,aes-128-gcm,lz4,14.0
 linux,aes-128-gcm,none,default,200,1697263,339452600,100.0,100.0,15200,30356,,21,20,aes-128-gcm,none,14.0
+linux,aes-128-gcm,snappy,default,200,1629504,325900800,100.0,99.9,15904,30200,0.7448,21,20,aes-128-gcm,snappy,14.0
 linux,aes-128-gcm,zstd,default,200,1682364,336472800,100.0,100.0,15716,30312,0.6615,20,19,aes-128-gcm,zstd,14.0
 linux,aes-128-gcm,zstd,high-ratio,200,1660392,332078400,100.0,100.0,15764,30224,0.6562,21,20,aes-128-gcm,zstd,14.0
 linux,aes-192-gcm,none,default,200,1700538,340107600,100.0,100.0,15920,30232,,20,19,aes-192-gcm,none,14.0
 linux,aes-256-gcm,lz4,default,200,1667836,333567200,100.0,100.0,15600,30356,0.7656,20,19,aes-256-gcm,lz4,14.0
 linux,aes-256-gcm,lz4,fast,200,1658280,331656000,100.0,100.0,15824,30300,0.7656,20,19,aes-256-gcm,lz4,14.0
 linux,aes-256-gcm,none,default,200,1679575,335914900,100.0,100.0,15848,30344,,21,20,aes-256-gcm,none,14.0
+linux,aes-256-gcm,snappy,default,200,1624681,324936200,100.0,100.0,15732,30264,0.7448,20,19,aes-256-gcm,snappy,14.0
 linux,aes-256-gcm,zstd,default,200,1653246,330649200,100.0,99.9,15908,29824,0.6615,20,19,aes-256-gcm,zstd,14.0
 linux,aes-256-gcm,zstd,high-ratio,200,1642218,328443600,100.0,100.0,15924,30252,0.6562,20,19,aes-256-gcm,zstd,14.0
 linux,chacha20-poly1305-ietf,lz4,default,200,931898,186379600,100.0,100.0,16024,32164,0.7656,22,21,chacha20-poly1305-ietf,lz4,14.0
 linux,chacha20-poly1305-ietf,lz4,fast,200,932938,186587600,100.0,100.0,15624,32252,0.7656,22,21,chacha20-poly1305-ietf,lz4,14.0
 linux,chacha20-poly1305-ietf,none,default,200,934860,186972000,100.0,100.0,15172,32420,,22,21,chacha20-poly1305-ietf,none,14.0
+linux,chacha20-poly1305-ietf,snappy,default,200,935452,187090400,100.0,100.0,15924,32404,0.7448,22,21,chacha20-poly1305-ietf,snappy,14.0
 linux,chacha20-poly1305-ietf,zstd,default,200,925903,185180600,100.0,100.0,15884,32248,0.6615,22,21,chacha20-poly1305-ietf,zstd,14.0
 linux,chacha20-poly1305-ietf,zstd,high-ratio,200,927235,185447000,100.0,100.0,15952,31924,0.6562,22,21,chacha20-poly1305-ietf,zstd,14.0
 linux,chacha20,none,default,200,314028,62805600,100.0,100.0,15856,27800,,20,19,chacha20,none,14.0
 linux,none,lz4,default,200,4004358,800871600,100.0,100.0,15952,23888,0.7656,0,0,none,lz4,14.0
 linux,none,lz4,fast,200,3993454,798690800,100.0,100.0,15428,28232,0.7656,15,14,none,lz4,14.0
 linux,none,none,default,200,3963154,792630800,100.0,100.0,15552,27996,,15,14,none,none,14.0
+linux,none,snappy,default,200,3939818,787963636,100.0,100.0,15648,27900,0.7448,15,14,none,snappy,14.0
 linux,none,zstd,default,200,3962249,792449800,100.0,100.0,15956,24148,0.6615,0,0,none,zstd,14.0
 linux,none,zstd,high-ratio,200,3978370,795674000,100.0,100.0,15480,28032,0.6562,15,14,none,zstd,14.0
 linux,aes-128-gcm,lz4,default,1024,669344,685408256,100.0,100.0,15820,28244,0.5551,34,33,aes-128-gcm,lz4,14.0
 linux,aes-128-gcm,lz4,fast,1024,662292,678187008,100.0,100.0,15888,28288,0.5551,36,35,aes-128-gcm,lz4,14.0
 linux,aes-128-gcm,none,default,1024,1209518,1238546925,100.0,100.0,15956,30264,,32,31,aes-128-gcm,none,14.0
+linux,aes-128-gcm,snappy,default,1024,619008,633864192,100.0,100.0,15804,30500,0.5079,33,32,aes-128-gcm,snappy,14.0
 linux,aes-128-gcm,zstd,default,1024,172202,176334336,100.0,100.0,16140,30668,0.3524,30,29,aes-128-gcm,zstd,14.0
 linux,aes-128-gcm,zstd,high-ratio,1024,177331,181586605,100.0,100.0,16092,30544,0.3327,30,29,aes-128-gcm,zstd,14.0
 linux,aes-192-gcm,none,default,1024,1250946,1280968704,100.0,100.0,16072,30164,,46,45,aes-192-gcm,none,14.0
 linux,aes-256-gcm,lz4,default,1024,662768,678674432,100.0,100.0,15996,28516,0.5551,29,28,aes-256-gcm,lz4,14.0
 linux,aes-256-gcm,lz4,fast,1024,658608,674414592,100.0,100.0,16052,28248,0.5551,33,32,aes-256-gcm,lz4,14.0
 linux,aes-256-gcm,none,default,1024,1212456,1241554944,100.0,100.0,15936,30344,,46,45,aes-256-gcm,none,14.0
+linux,aes-256-gcm,snappy,default,1024,602400,616857600,100.0,100.0,15536,30404,0.5079,32,31,aes-256-gcm,snappy,14.0
 linux,aes-256-gcm,zstd,default,1024,172595,176737280,100.0,100.0,16240,30448,0.3524,30,29,aes-256-gcm,zstd,14.0
 linux,aes-256-gcm,zstd,high-ratio,1024,171296,175407031,100.0,100.0,15756,30064,0.3327,30,29,aes-256-gcm,zstd,14.0
 linux,chacha20-poly1305-ietf,lz4,default,1024,489162,500901376,100.0,100.0,15668,30352,0.5551,34,33,chacha20-poly1305-ietf,lz4,14.0
 linux,chacha20-poly1305-ietf,lz4,fast,1024,492776,504602624,100.0,100.0,15796,30328,0.5551,34,33,chacha20-poly1305-ietf,lz4,14.0
 linux,chacha20-poly1305-ietf,none,default,1024,712936,730046464,100.0,100.0,15704,30320,,34,33,chacha20-poly1305-ietf,none,14.0
+linux,chacha20-poly1305-ietf,snappy,default,1024,450816,461635584,100.0,100.0,15588,30356,0.5079,32,31,chacha20-poly1305-ietf,snappy,14.0
 linux,chacha20-poly1305-ietf,zstd,default,1024,153577,157263281,100.0,100.0,15772,30468,0.3524,30,29,chacha20-poly1305-ietf,zstd,14.0
 linux,chacha20-poly1305-ietf,zstd,high-ratio,1024,159133,162952192,100.0,100.0,16012,30320,0.3327,30,29,chacha20-poly1305-ietf,zstd,14.0
 linux,chacha20,none,default,1024,81280,83230720,100.0,100.0,15788,32364,,40,39,chacha20,none,14.0
 linux,none,lz4,default,1024,936921,959407104,100.0,100.0,15876,23736,0.5551,0,0,none,lz4,14.0
 linux,none,lz4,fast,1024,927041,949289984,100.0,100.0,15672,29972,0.5551,36,35,none,lz4,14.0
 linux,none,none,default,1024,2508856,2569068544,100.0,100.0,15732,26056,,0,0,none,none,14.0
+linux,none,snappy,default,1024,838760,858890240,100.0,100.0,15748,30020,0.5079,32,31,none,snappy,14.0
 linux,none,zstd,default,1024,184632,189063168,100.0,100.0,15704,32292,0.3524,27,26,none,zstd,14.0
 linux,none,zstd,high-ratio,1024,182661,187045211,100.0,100.0,15948,32260,0.3327,30,29,none,zstd,14.0
 linux,aes-128-gcm,lz4,default,8192,130974,1072939008,100.0,100.0,15980,32188,0.4586,34,33,aes-128-gcm,lz4,14.0
 linux,aes-128-gcm,lz4,fast,8192,134308,1100251136,100.0,100.0,16216,32448,0.4586,43,42,aes-128-gcm,lz4,14.0
 linux,aes-128-gcm,none,default,8192,282212,2311876608,100.0,100.0,15728,28016,,21,20,aes-128-gcm,none,14.0
+linux,aes-128-gcm,snappy,default,8192,123647,1012912128,100.0,100.0,15916,30440,0.3842,37,36,aes-128-gcm,snappy,14.0
 linux,aes-128-gcm,zstd,default,8192,47977,393023488,99.9,99.9,16216,30596,0.2418,38,37,aes-128-gcm,zstd,14.0
 linux,aes-128-gcm,zstd,high-ratio,8192,47982,393064448,100.0,100.0,16008,30576,0.2191,38,37,aes-128-gcm,zstd,14.0
 linux,aes-192-gcm,none,default,8192,280927,2301353984,100.0,100.0,15960,28228,,25,24,aes-192-gcm,none,14.0
 linux,aes-256-gcm,lz4,default,8192,131806,1079754752,100.0,100.0,15960,32456,0.4586,35,34,aes-256-gcm,lz4,14.0
 linux,aes-256-gcm,lz4,fast,8192,134140,1098870784,100.0,100.0,16248,32052,0.4586,35,34,aes-256-gcm,lz4,14.0
 linux,aes-256-gcm,none,default,8192,271995,2228178944,100.0,100.0,15912,26212,,2,1,aes-256-gcm,none,14.0
+linux,aes-256-gcm,snappy,default,8192,123389,1010802688,100.0,100.0,15996,30268,0.3842,37,36,aes-256-gcm,snappy,14.0
 linux,aes-256-gcm,zstd,default,8192,49241,403378176,100.0,100.0,15872,30548,0.2418,38,37,aes-256-gcm,zstd,14.0
 linux,aes-256-gcm,zstd,high-ratio,8192,48075,393826304,100.0,100.0,16116,30404,0.2191,26,25,aes-256-gcm,zstd,14.0
 linux,chacha20-poly1305-ietf,lz4,default,8192,111119,910286848,99.9,99.9,15668,32336,0.4586,45,44,chacha20-poly1305-ietf,lz4,14.0
 linux,chacha20-poly1305-ietf,lz4,fast,8192,108934,892387328,100.0,100.0,15932,32060,0.4586,37,36,chacha20-poly1305-ietf,lz4,14.0
 linux,chacha20-poly1305-ietf,none,default,8192,162638,1332330496,100.0,100.0,15348,40300,,38,37,chacha20-poly1305-ietf,none,14.0
+linux,chacha20-poly1305-ietf,snappy,default,8192,103521,848044032,100.0,100.0,15580,29796,0.3842,34,33,chacha20-poly1305-ietf,snappy,14.0
 linux,chacha20-poly1305-ietf,zstd,default,8192,45838,375504896,100.0,100.0,15860,30508,0.2418,38,37,chacha20-poly1305-ietf,zstd,14.0
 linux,chacha20-poly1305-ietf,zstd,high-ratio,8192,46278,379105280,100.0,100.0,15912,30328,0.2191,38,37,chacha20-poly1305-ietf,zstd,14.0
 linux,chacha20,none,default,8192,10544,86376448,100.0,100.0,15660,33968,,42,41,chacha20,none,14.0
 linux,none,lz4,default,8192,141109,1155964928,100.0,100.0,15712,32096,0.4586,44,43,none,lz4,14.0
 linux,none,lz4,fast,8192,144247,1181671424,100.0,100.0,15392,25944,0.4586,0,0,none,lz4,14.0
 linux,none,none,default,8192,424130,3474472960,100.0,100.0,15636,25868,,0,0,none,none,14.0
+linux,none,snappy,default,8192,130920,1072496640,100.0,99.9,15712,23776,0.3842,0,0,none,snappy,14.0
 linux,none,zstd,default,8192,49024,401604608,100.0,100.0,15668,30296,0.2418,28,27,none,zstd,14.0
 linux,none,zstd,high-ratio,8192,48733,399216640,100.0,100.0,15716,26208,0.2191,0,0,none,zstd,14.0
 linux,aes-128-gcm,lz4,default,65536,21558,1412825088,100.0,100.0,15964,30436,0.4365,10,9,aes-128-gcm,lz4,14.0
 linux,aes-128-gcm,lz4,fast,65536,21372,1400602624,100.0,100.0,16108,30272,0.4365,11,10,aes-128-gcm,lz4,14.0
 linux,aes-128-gcm,none,default,65536,78494,5144182784,100.0,100.0,16108,30304,,5,4,aes-128-gcm,none,14.0
+linux,aes-128-gcm,snappy,default,65536,17584,1152385024,100.0,100.0,15920,30404,0.3623,16,15,aes-128-gcm,snappy,14.0
 linux,aes-128-gcm,zstd,default,65536,8717,571277312,100.0,100.0,15848,26200,0.2383,13,12,aes-128-gcm,zstd,14.0
 linux,aes-128-gcm,zstd,high-ratio,65536,8400,550502400,100.0,100.0,16220,30640,0.2099,14,13,aes-128-gcm,zstd,14.0
 linux,aes-192-gcm,none,default,65536,89603,5872222208,100.0,100.0,15888,28428,,2,1,aes-192-gcm,none,14.0
 linux,aes-256-gcm,lz4,default,65536,20954,1373208576,100.0,100.0,15936,30404,0.4365,10,9,aes-256-gcm,lz4,14.0
 linux,aes-256-gcm,lz4,fast,65536,21023,1377730560,100.0,100.0,15968,30248,0.4365,11,10,aes-256-gcm,lz4,14.0
 linux,aes-256-gcm,none,default,65536,76295,5000069120,100.0,100.0,16016,28292,,2,1,aes-256-gcm,none,14.0
+linux,aes-256-gcm,snappy,default,65536,17600,1153433600,100.0,100.0,15964,30292,0.3623,14,13,aes-256-gcm,snappy,14.0
 linux,aes-256-gcm,zstd,default,65536,8704,570425344,100.0,100.0,16300,26452,0.2383,13,12,aes-256-gcm,zstd,14.0
 linux,aes-256-gcm,zstd,high-ratio,65536,8663,567705600,100.0,100.0,16212,30236,0.2099,25,24,aes-256-gcm,zstd,14.0
 linux,chacha20-poly1305-ietf,lz4,default,65536,18303,1199505408,99.9,99.9,15968,30224,0.4365,12,11,chacha20-poly1305-ietf,lz4,14.0
 linux,chacha20-poly1305-ietf,lz4,fast,65536,17744,1162838016,99.9,100.0,15968,30028,0.4365,12,11,chacha20-poly1305-ietf,lz4,14.0
 linux,chacha20-poly1305-ietf,none,default,65536,30179,1977778176,100.0,100.0,15876,40156,,21,20,chacha20-poly1305-ietf,none,14.0
+linux,chacha20-poly1305-ietf,snappy,default,65536,15263,1000293221,100.0,100.0,15880,30032,0.3623,16,15,chacha20-poly1305-ietf,snappy,14.0
 linux,chacha20-poly1305-ietf,zstd,default,65536,7878,516292608,100.0,100.0,15912,30584,0.2383,14,13,chacha20-poly1305-ietf,zstd,14.0
 linux,chacha20-poly1305-ietf,zstd,high-ratio,65536,8048,527433728,99.9,99.9,15852,30240,0.2099,15,14,chacha20-poly1305-ietf,zstd,14.0
 linux,chacha20,none,default,65536,1366,89520491,100.0,100.0,15740,38188,,8,7,chacha20,none,14.1
 linux,none,lz4,default,65536,21986,1440874496,100.0,100.0,15708,30156,0.4365,12,11,none,lz4,14.0
 linux,none,lz4,fast,65536,21719,1423376384,100.0,100.0,15656,23948,0.4365,0,0,none,lz4,14.0
 linux,none,none,default,65536,92215,6043369472,100.0,100.0,15584,26208,,0,0,none,none,14.0
+linux,none,snappy,default,65536,18112,1186988032,100.0,100.0,15600,24184,0.3623,0,0,none,snappy,14.0
 linux,none,zstd,default,65536,8703,570359808,100.0,100.0,15548,24264,0.2383,0,0,none,zstd,14.0
 linux,none,zstd,high-ratio,65536,8623,565116928,100.0,100.0,15680,30344,0.2099,19,18,none,zstd,14.0
 linux,aes-128-gcm,lz4,default,307200,3332,1023590400,100.0,100.0,15800,36376,0.3832,4,3,aes-128-gcm,lz4,14.0
 linux,aes-128-gcm,lz4,fast,307200,3128,960921600,99.9,100.0,15972,40572,0.3832,4,3,aes-128-gcm,lz4,14.0
 linux,aes-128-gcm,none,default,307200,18090,5557248000,100.0,100.0,15400,26532,,0,0,aes-128-gcm,none,14.0
+linux,aes-128-gcm,snappy,default,307200,3829,1176119641,100.0,100.0,15980,34396,0.3632,5,4,aes-128-gcm,snappy,14.0
 linux,aes-128-gcm,zstd,default,307200,1570,482392822,100.0,100.0,16256,34576,0.2345,7,6,aes-128-gcm,zstd,14.0
 linux,aes-128-gcm,zstd,high-ratio,307200,1610,494592000,100.0,100.0,16036,34140,0.2059,7,6,aes-128-gcm,zstd,14.0
 linux,aes-192-gcm,none,default,307200,17809,5470924800,100.0,100.0,15760,26452,,0,0,aes-192-gcm,none,14.0
 linux,aes-256-gcm,lz4,default,307200,3241,995561239,100.0,100.0,15740,40536,0.3832,5,4,aes-256-gcm,lz4,14.0
 linux,aes-256-gcm,lz4,fast,307200,3332,1023590400,100.0,100.0,15828,40820,0.3832,4,3,aes-256-gcm,lz4,14.0
 linux,aes-256-gcm,none,default,307200,17639,5418615569,100.0,100.0,15720,26496,,0,0,aes-256-gcm,none,14.0
+linux,aes-256-gcm,snappy,default,307200,3813,1171219143,100.0,100.0,15888,34412,0.3632,5,4,aes-256-gcm,snappy,14.0
 linux,aes-256-gcm,zstd,default,307200,1610,494592000,100.0,100.0,15972,34404,0.2345,7,6,aes-256-gcm,zstd,14.0
 linux,aes-256-gcm,zstd,high-ratio,307200,1610,494592000,100.0,100.0,16292,34372,0.2059,7,6,aes-256-gcm,zstd,14.0
 linux,chacha20-poly1305-ietf,lz4,default,307200,2856,877363200,100.0,100.0,15996,30164,0.3832,5,4,chacha20-poly1305-ietf,lz4,14.0
 linux,chacha20-poly1305-ietf,lz4,fast,307200,2759,847490691,100.0,100.0,15644,30156,0.3832,5,4,chacha20-poly1305-ietf,lz4,14.0
 linux,chacha20-poly1305-ietf,none,default,307200,6599,2027212800,100.0,100.0,15668,30400,,2,1,chacha20-poly1305-ietf,none,14.0
+linux,chacha20-poly1305-ietf,snappy,default,307200,3373,1036071129,100.0,100.0,15872,34464,0.3632,27,26,chacha20-poly1305-ietf,snappy,14.0
 linux,chacha20-poly1305-ietf,zstd,default,307200,1514,465100800,100.0,100.0,15740,34256,0.2345,6,5,chacha20-poly1305-ietf,zstd,14.0
 linux,chacha20-poly1305-ietf,zstd,high-ratio,307200,1516,465566366,100.0,100.0,15692,34452,0.2059,7,6,chacha20-poly1305-ietf,zstd,14.0
 linux,chacha20,none,default,307200,285,87422090,100.0,100.0,15708,30260,,2,1,chacha20,none,14.2
 linux,none,lz4,default,307200,3329,1022668800,100.0,100.0,15468,28284,0.3832,0,0,none,lz4,14.0
 linux,none,lz4,fast,307200,3196,981811200,100.0,100.0,15624,28052,0.3832,0,0,none,lz4,14.0
 linux,none,none,default,307200,24778,7611648000,100.0,100.0,15624,23924,,0,0,none,none,14.0
+linux,none,snappy,default,307200,3892,1195721635,100.0,100.0,15960,34192,0.3632,27,26,none,snappy,14.0
 linux,none,zstd,default,307200,1592,489187612,100.0,100.0,15644,34352,0.2345,7,6,none,zstd,14.0
 linux,none,zstd,high-ratio,307200,1588,487779641,100.0,100.0,15468,34420,0.2059,7,6,none,zstd,14.0
 linux_shm,aes-128-gcm,lz4,default,200,2916096,583219200,100.0,100.0,277860,277980,0.7656,0,0,none,none,14.0
@@ -445,221 +465,261 @@ linux_shm,none,zstd,high-ratio,307200,32130,9870182400,100.0,100.0,277672,277540
 wsl_mimalloc,aes-128-gcm,lz4,default,200,2034336,406867200,100.0,99.9,20324,34724,0.7656,36,35,aes-128-gcm,lz4,14.0
 wsl_mimalloc,aes-128-gcm,lz4,fast,200,2000534,400106800,100.0,100.0,20360,30560,0.7656,2,1,aes-128-gcm,lz4,14.0
 wsl_mimalloc,aes-128-gcm,none,default,200,2049114,409822700,100.0,100.0,20172,34720,,25,24,aes-128-gcm,none,14.0
+wsl_mimalloc,aes-128-gcm,snappy,default,200,2096095,419219000,100.0,100.0,20324,34532,0.7448,33,32,aes-128-gcm,snappy,14.0
 wsl_mimalloc,aes-128-gcm,zstd,default,200,2036129,407225800,100.0,100.0,20460,34660,0.6615,35,34,aes-128-gcm,zstd,14.0
 wsl_mimalloc,aes-128-gcm,zstd,high-ratio,200,2011772,402354400,100.0,100.0,20380,34720,0.6562,21,20,aes-128-gcm,zstd,14.0
 wsl_mimalloc,aes-192-gcm,none,default,200,2076933,415386600,100.0,100.0,20460,34916,,20,19,aes-192-gcm,none,14.0
 wsl_mimalloc,aes-256-gcm,lz4,default,200,2089991,417998200,100.0,100.0,20588,34720,0.7656,21,20,aes-256-gcm,lz4,14.0
 wsl_mimalloc,aes-256-gcm,lz4,fast,200,2064566,412913100,100.0,100.0,20392,34720,0.7656,23,22,aes-256-gcm,lz4,14.0
 wsl_mimalloc,aes-256-gcm,none,default,200,2076227,415245400,100.0,100.0,20508,34712,,17,16,aes-256-gcm,none,14.0
+wsl_mimalloc,aes-256-gcm,snappy,default,200,2020347,404069400,100.0,100.0,20584,34704,0.7448,21,20,aes-256-gcm,snappy,14.0
 wsl_mimalloc,aes-256-gcm,zstd,default,200,2034452,406890400,100.0,100.0,20644,34720,0.6615,36,35,aes-256-gcm,zstd,14.0
 wsl_mimalloc,aes-256-gcm,zstd,high-ratio,200,2054738,410947600,100.0,100.0,20384,34528,0.6562,22,21,aes-256-gcm,zstd,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,lz4,default,200,1121472,224294400,100.0,100.0,20204,36580,0.7656,23,22,chacha20-poly1305-ietf,lz4,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,lz4,fast,200,1146432,229286400,100.0,100.0,19752,36440,0.7656,23,22,chacha20-poly1305-ietf,lz4,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,none,default,200,1120128,224025600,100.0,100.0,20328,36576,,23,22,chacha20-poly1305-ietf,none,14.0
+wsl_mimalloc,chacha20-poly1305-ietf,snappy,default,200,1118565,223712900,100.0,100.0,20396,36704,0.7448,23,22,chacha20-poly1305-ietf,snappy,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,zstd,default,200,1123681,224736200,100.0,100.0,20124,36712,0.6615,23,22,chacha20-poly1305-ietf,zstd,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,zstd,high-ratio,200,1130163,226032600,100.0,100.0,20380,36512,0.6562,23,22,chacha20-poly1305-ietf,zstd,14.0
 wsl_mimalloc,chacha20,none,default,200,406236,81247200,100.0,100.0,20324,34712,,23,22,chacha20,none,14.0
 wsl_mimalloc,none,lz4,default,200,4387120,877424000,100.0,100.0,19816,32152,0.7656,14,13,none,lz4,14.0
 wsl_mimalloc,none,lz4,fast,200,4384752,876950400,100.0,100.0,19816,30176,0.7656,0,0,none,lz4,14.0
 wsl_mimalloc,none,none,default,200,4402091,880418100,100.0,100.0,19944,32224,,15,14,none,none,14.0
+wsl_mimalloc,none,snappy,default,200,4541545,908309000,100.0,100.0,19932,32152,0.7448,13,12,none,snappy,14.0
 wsl_mimalloc,none,zstd,default,200,4317889,863577800,100.0,100.0,19944,32164,0.6615,17,16,none,zstd,14.0
 wsl_mimalloc,none,zstd,high-ratio,200,4378032,875606400,100.0,100.0,19904,32356,0.6562,23,22,none,zstd,14.0
 wsl_mimalloc,aes-128-gcm,lz4,default,1024,735262,752907776,100.0,100.0,20452,32612,0.5551,35,34,aes-128-gcm,lz4,14.0
 wsl_mimalloc,aes-128-gcm,lz4,fast,1024,802102,821351936,100.0,100.0,20444,32668,0.5551,56,55,aes-128-gcm,lz4,14.0
 wsl_mimalloc,aes-128-gcm,none,default,1024,1222995,1252346368,100.0,100.0,20644,34796,,39,38,aes-128-gcm,none,14.0
+wsl_mimalloc,aes-128-gcm,snappy,default,1024,705267,722192896,100.0,100.0,20180,34844,0.5079,45,44,aes-128-gcm,snappy,14.0
 wsl_mimalloc,aes-128-gcm,zstd,default,1024,185105,189547008,100.0,100.0,20588,35028,0.3524,31,30,aes-128-gcm,zstd,14.0
 wsl_mimalloc,aes-128-gcm,zstd,high-ratio,1024,184503,188931072,100.0,100.0,20644,35044,0.3327,40,39,aes-128-gcm,zstd,14.0
 wsl_mimalloc,aes-192-gcm,none,default,1024,1196522,1225238016,100.0,100.0,20648,32868,,23,22,aes-192-gcm,none,14.0
 wsl_mimalloc,aes-256-gcm,lz4,default,1024,828121,847995392,100.0,100.0,20384,32680,0.5551,36,35,aes-256-gcm,lz4,14.0
 wsl_mimalloc,aes-256-gcm,lz4,fast,1024,783872,802684928,100.0,100.0,20652,32668,0.5551,29,28,aes-256-gcm,lz4,14.0
 wsl_mimalloc,aes-256-gcm,none,default,1024,1188432,1216954368,100.0,100.0,20588,34656,,29,28,aes-256-gcm,none,14.0
+wsl_mimalloc,aes-256-gcm,snappy,default,1024,703009,719881216,99.9,100.0,20580,34712,0.5079,33,32,aes-256-gcm,snappy,14.0
 wsl_mimalloc,aes-256-gcm,zstd,default,1024,184421,188846673,100.0,100.0,20372,34992,0.3524,32,31,aes-256-gcm,zstd,14.0
 wsl_mimalloc,aes-256-gcm,zstd,high-ratio,1024,183478,187881472,100.0,100.0,20772,35032,0.3327,31,30,aes-256-gcm,zstd,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,lz4,default,1024,618995,633850368,100.0,100.0,20324,34464,0.5551,36,35,chacha20-poly1305-ietf,lz4,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,lz4,fast,1024,562063,575552000,100.0,100.0,20316,32416,0.5551,33,32,chacha20-poly1305-ietf,lz4,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,none,default,1024,747885,765834240,100.0,100.0,19984,34464,,33,32,chacha20-poly1305-ietf,none,14.0
+wsl_mimalloc,chacha20-poly1305-ietf,snappy,default,1024,526848,539492352,100.0,100.0,20340,34456,0.5079,33,32,chacha20-poly1305-ietf,snappy,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,zstd,default,1024,168840,172891648,100.0,100.0,20188,34988,0.3524,52,51,chacha20-poly1305-ietf,zstd,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,zstd,high-ratio,1024,168746,172795904,100.0,100.0,20584,34968,0.3327,35,34,chacha20-poly1305-ietf,zstd,14.0
 wsl_mimalloc,chacha20,none,default,1024,99647,102038889,100.0,100.0,20328,36508,,49,48,chacha20,none,14.0
 wsl_mimalloc,none,lz4,default,1024,1087248,1113341440,100.0,100.0,20016,34148,0.5551,33,32,none,lz4,14.0
 wsl_mimalloc,none,lz4,fast,1024,1042464,1067482624,100.0,100.0,20116,32360,0.5551,37,36,none,lz4,14.0
 wsl_mimalloc,none,none,default,1024,2023668,2072236032,100.0,100.0,19948,34208,,27,26,none,none,14.0
+wsl_mimalloc,none,snappy,default,1024,930713,953049600,99.9,100.0,19872,34224,0.5079,27,26,none,snappy,14.0
 wsl_mimalloc,none,zstd,default,1024,152335,155991040,100.0,100.0,19944,36704,0.3524,50,49,none,zstd,14.0
 wsl_mimalloc,none,zstd,high-ratio,1024,168675,172723200,100.0,100.0,20136,36636,0.3327,50,49,none,zstd,14.0
 wsl_mimalloc,aes-128-gcm,lz4,default,8192,157623,1291247616,100.0,100.0,20640,36824,0.4586,36,35,aes-128-gcm,lz4,14.0
 wsl_mimalloc,aes-128-gcm,lz4,fast,8192,137660,1127707500,100.0,100.0,20580,36960,0.4586,39,38,aes-128-gcm,lz4,14.0
 wsl_mimalloc,aes-128-gcm,none,default,8192,164545,1347952640,100.0,99.9,20312,30820,,0,0,aes-128-gcm,none,14.0
+wsl_mimalloc,aes-128-gcm,snappy,default,8192,138912,1137967104,100.0,100.0,20452,34716,0.3842,55,54,aes-128-gcm,snappy,14.0
 wsl_mimalloc,aes-128-gcm,zstd,default,8192,55650,455884800,100.0,100.0,20580,35184,0.2418,47,46,aes-128-gcm,zstd,14.0
 wsl_mimalloc,aes-128-gcm,zstd,high-ratio,8192,52110,426881024,100.0,100.0,20708,35244,0.2191,51,50,aes-128-gcm,zstd,14.0
 wsl_mimalloc,aes-192-gcm,none,default,8192,161315,1321488384,100.0,99.9,20388,30684,,0,0,aes-192-gcm,none,14.0
 wsl_mimalloc,aes-256-gcm,lz4,default,8192,160806,1317322752,100.0,100.0,20392,36984,0.4586,35,34,aes-256-gcm,lz4,14.0
 wsl_mimalloc,aes-256-gcm,lz4,fast,8192,145085,1188532224,100.0,100.0,20632,37020,0.4586,39,38,aes-256-gcm,lz4,14.0
 wsl_mimalloc,aes-256-gcm,none,default,8192,168240,1378222080,100.0,99.9,20328,30628,,0,0,aes-256-gcm,none,14.0
+wsl_mimalloc,aes-256-gcm,snappy,default,8192,140832,1153695744,100.0,100.0,20512,34660,0.3842,56,55,aes-256-gcm,snappy,14.0
 wsl_mimalloc,aes-256-gcm,zstd,default,8192,56397,462004224,100.0,100.0,20568,35028,0.2418,46,45,aes-256-gcm,zstd,14.0
 wsl_mimalloc,aes-256-gcm,zstd,high-ratio,8192,56650,464072704,100.0,100.0,20584,34976,0.2191,50,49,aes-256-gcm,zstd,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,lz4,default,8192,134783,1104142336,100.0,100.0,20112,36516,0.4586,38,37,chacha20-poly1305-ietf,lz4,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,lz4,fast,8192,134057,1098190848,100.0,100.0,20332,36704,0.4586,39,38,chacha20-poly1305-ietf,lz4,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,none,default,8192,127291,1042763776,100.0,100.0,20172,30432,,2,1,chacha20-poly1305-ietf,none,14.0
+wsl_mimalloc,chacha20-poly1305-ietf,snappy,default,8192,108360,887685120,100.0,99.9,20072,34656,0.3842,55,54,chacha20-poly1305-ietf,snappy,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,zstd,default,8192,55072,451149824,100.0,100.0,20316,36764,0.2418,45,44,chacha20-poly1305-ietf,zstd,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,zstd,high-ratio,8192,54689,448008192,100.0,100.0,20392,37024,0.2191,47,46,chacha20-poly1305-ietf,zstd,14.0
 wsl_mimalloc,chacha20,none,default,8192,13718,112375544,100.0,100.0,20360,38568,,48,47,chacha20,none,14.0
 wsl_mimalloc,none,lz4,default,8192,178661,1463586816,100.0,100.0,19940,30048,0.4586,0,0,none,lz4,14.0
 wsl_mimalloc,none,lz4,fast,8192,181543,1487200256,100.0,100.0,19936,36260,0.4586,37,36,none,lz4,14.0
 wsl_mimalloc,none,none,default,8192,178707,1463963648,100.0,99.9,19880,30304,,0,0,none,none,14.0
+wsl_mimalloc,none,snappy,default,8192,152784,1251606528,100.0,100.0,19880,34404,0.3842,42,41,none,snappy,14.0
 wsl_mimalloc,none,zstd,default,8192,58882,482361344,100.0,100.0,20124,30308,0.2418,0,0,none,zstd,14.0
 wsl_mimalloc,none,zstd,high-ratio,8192,57865,474025984,100.0,100.0,19864,36768,0.2191,51,50,none,zstd,14.0
 wsl_mimalloc,aes-128-gcm,lz4,default,65536,25973,1702166528,100.0,100.0,20584,34844,0.4365,11,10,aes-128-gcm,lz4,14.0
 wsl_mimalloc,aes-128-gcm,lz4,fast,65536,25231,1653506048,100.0,100.0,20576,34676,0.4365,17,16,aes-128-gcm,lz4,14.0
 wsl_mimalloc,aes-128-gcm,none,default,65536,55725,3651960832,100.0,99.9,20316,32736,,0,0,aes-128-gcm,none,14.0
+wsl_mimalloc,aes-128-gcm,snappy,default,65536,21041,1378942976,100.0,100.0,20580,34788,0.3623,36,35,aes-128-gcm,snappy,14.0
 wsl_mimalloc,aes-128-gcm,zstd,default,65536,10313,675872768,100.0,100.0,20840,32868,0.2383,17,16,aes-128-gcm,zstd,14.0
 wsl_mimalloc,aes-128-gcm,zstd,high-ratio,65536,10291,674430976,100.0,100.0,20588,35236,0.2099,16,15,aes-128-gcm,zstd,14.0
 wsl_mimalloc,aes-192-gcm,none,default,65536,53853,3529310208,100.0,99.9,20312,32872,,0,0,aes-192-gcm,none,14.0
 wsl_mimalloc,aes-256-gcm,lz4,default,65536,26302,1723695104,100.0,100.0,20388,34660,0.4365,23,22,aes-256-gcm,lz4,14.0
 wsl_mimalloc,aes-256-gcm,lz4,fast,65536,24932,1633943552,100.0,100.0,20312,34848,0.4365,11,10,aes-256-gcm,lz4,14.0
 wsl_mimalloc,aes-256-gcm,none,default,65536,55511,3637936128,100.0,99.9,20352,32608,,0,0,aes-256-gcm,none,14.0
+wsl_mimalloc,aes-256-gcm,snappy,default,65536,21025,1377894400,100.0,100.0,20512,34780,0.3623,43,42,aes-256-gcm,snappy,14.0
 wsl_mimalloc,aes-256-gcm,zstd,default,65536,10124,663486464,100.0,100.0,20640,34924,0.2383,26,25,aes-256-gcm,zstd,14.0
 wsl_mimalloc,aes-256-gcm,zstd,high-ratio,65536,9966,653131776,100.0,100.0,20376,34916,0.2099,25,24,aes-256-gcm,zstd,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,lz4,default,65536,21363,1400012800,100.0,100.0,20324,34336,0.4365,20,19,chacha20-poly1305-ietf,lz4,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,lz4,fast,65536,22238,1457356800,100.0,100.0,20152,34592,0.4365,13,12,chacha20-poly1305-ietf,lz4,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,none,default,65536,29229,1915551744,100.0,100.0,20196,42652,,7,6,chacha20-poly1305-ietf,none,14.0
+wsl_mimalloc,chacha20-poly1305-ietf,snappy,default,65536,18354,1202814976,99.9,100.0,20324,34532,0.3623,42,41,chacha20-poly1305-ietf,snappy,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,zstd,default,65536,9441,618725376,100.0,100.0,20276,32732,0.2383,14,13,chacha20-poly1305-ietf,zstd,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,zstd,high-ratio,65536,4449,291540268,100.0,100.0,20400,32924,0.2099,16,15,chacha20-poly1305-ietf,zstd,14.0
 wsl_mimalloc,chacha20,none,default,65536,1486,97397375,100.0,100.0,20328,38300,,57,56,chacha20,none,14.1
 wsl_mimalloc,none,lz4,default,65536,25824,1692368896,100.0,100.0,19872,28132,0.4365,0,0,none,lz4,14.0
 wsl_mimalloc,none,lz4,fast,65536,25676,1682669568,100.0,100.0,20072,28132,0.4365,0,0,none,lz4,14.0
 wsl_mimalloc,none,none,default,65536,65097,4266164224,100.0,99.9,19940,30116,,0,0,none,none,14.0
+wsl_mimalloc,none,snappy,default,65536,21344,1398800384,100.0,100.0,20132,28008,0.3623,0,0,none,snappy,14.0
 wsl_mimalloc,none,zstd,default,65536,10164,666107904,100.0,100.0,20224,32420,0.2383,15,14,none,zstd,14.0
 wsl_mimalloc,none,zstd,high-ratio,65536,10278,673579008,100.0,100.0,20076,28320,0.2099,0,0,none,zstd,14.0
 wsl_mimalloc,aes-128-gcm,lz4,default,307200,3682,1131110400,100.0,100.0,20444,44960,0.3832,3,2,aes-128-gcm,lz4,14.0
 wsl_mimalloc,aes-128-gcm,lz4,fast,307200,3635,1116672000,100.0,100.0,20456,40868,0.3832,3,2,aes-128-gcm,lz4,14.0
 wsl_mimalloc,aes-128-gcm,none,default,307200,13673,4200345600,100.0,99.9,20456,30876,,0,0,aes-128-gcm,none,14.0
+wsl_mimalloc,aes-128-gcm,snappy,default,307200,4428,1360194616,100.0,100.0,20680,38796,0.3632,6,5,aes-128-gcm,snappy,14.0
 wsl_mimalloc,aes-128-gcm,zstd,default,307200,1749,537292800,100.0,100.0,20712,39272,0.2345,6,5,aes-128-gcm,zstd,14.0
 wsl_mimalloc,aes-128-gcm,zstd,high-ratio,307200,1883,578457600,100.0,100.0,20436,39320,0.2059,7,6,aes-128-gcm,zstd,14.0
 wsl_mimalloc,aes-192-gcm,none,default,307200,15471,4752691200,100.0,100.0,20588,30696,,0,0,aes-192-gcm,none,14.0
 wsl_mimalloc,aes-256-gcm,lz4,default,307200,3264,1002700800,100.0,100.0,20388,44952,0.3832,4,3,aes-256-gcm,lz4,14.0
 wsl_mimalloc,aes-256-gcm,lz4,fast,307200,3536,1086259200,100.0,100.0,20188,40868,0.3832,4,3,aes-256-gcm,lz4,14.0
 wsl_mimalloc,aes-256-gcm,none,default,307200,10880,3342336000,100.0,99.8,20396,30624,,0,0,aes-256-gcm,none,14.0
+wsl_mimalloc,aes-256-gcm,snappy,default,307200,4380,1345419381,99.9,100.0,20632,38760,0.3632,6,5,aes-256-gcm,snappy,14.0
 wsl_mimalloc,aes-256-gcm,zstd,default,307200,1862,572006400,100.0,100.0,20704,39264,0.2345,7,6,aes-256-gcm,zstd,14.0
 wsl_mimalloc,aes-256-gcm,zstd,high-ratio,307200,1870,574310400,100.0,100.0,20564,39132,0.2059,7,6,aes-256-gcm,zstd,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,lz4,default,307200,3364,1033420800,100.0,100.0,20444,34460,0.3832,4,3,chacha20-poly1305-ietf,lz4,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,lz4,fast,307200,3280,1007616000,100.0,100.0,20176,32352,0.3832,3,2,chacha20-poly1305-ietf,lz4,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,none,default,307200,5629,1729263410,100.0,99.9,19872,32352,,2,1,chacha20-poly1305-ietf,none,14.0
+wsl_mimalloc,chacha20-poly1305-ietf,snappy,default,307200,3929,1207054038,99.9,100.0,20312,38756,0.3632,13,12,chacha20-poly1305-ietf,snappy,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,zstd,default,307200,1806,554803200,100.0,100.0,20324,39012,0.2345,8,7,chacha20-poly1305-ietf,zstd,14.0
 wsl_mimalloc,chacha20-poly1305-ietf,zstd,high-ratio,307200,1510,463872000,100.0,100.0,20120,38828,0.2059,10,9,chacha20-poly1305-ietf,zstd,14.0
 wsl_mimalloc,chacha20,none,default,307200,330,101294603,100.0,100.0,20384,34648,,2,1,chacha20,none,14.2
 wsl_mimalloc,none,lz4,default,307200,3753,1152921600,100.0,100.0,19940,32228,0.3832,0,0,none,lz4,14.0
 wsl_mimalloc,none,lz4,fast,307200,3657,1123276800,100.0,100.0,19820,32224,0.3832,0,0,none,lz4,14.0
 wsl_mimalloc,none,none,default,307200,14432,4433356800,100.0,99.9,19812,28004,,0,0,none,none,14.0
+wsl_mimalloc,none,snappy,default,307200,4524,1389918881,100.0,100.0,19884,32220,0.3632,0,0,none,snappy,14.0
 wsl_mimalloc,none,zstd,default,307200,1682,516710400,100.0,100.0,20128,32616,0.2345,0,0,none,zstd,14.0
 wsl_mimalloc,none,zstd,high-ratio,307200,1791,550145020,100.0,100.0,19944,32488,0.2059,0,0,none,zstd,14.0
 wsl,aes-128-gcm,lz4,default,200,1896380,379276000,100.0,100.0,12556,26004,0.7656,33,32,aes-128-gcm,lz4,14.0
 wsl,aes-128-gcm,lz4,fast,200,1740408,348081600,100.0,100.0,12504,25744,0.7656,21,20,aes-128-gcm,lz4,14.0
 wsl,aes-128-gcm,none,default,200,1847186,369437100,100.0,100.0,12440,26068,,21,20,aes-128-gcm,none,14.0
+wsl,aes-128-gcm,snappy,default,200,1892376,378475200,100.0,100.0,12564,25996,0.7448,30,29,aes-128-gcm,snappy,14.0
 wsl,aes-128-gcm,zstd,default,200,1927662,385532400,100.0,100.0,12504,25812,0.6615,25,24,aes-128-gcm,zstd,14.0
 wsl,aes-128-gcm,zstd,high-ratio,200,1914597,382919300,100.0,100.0,12504,26068,0.6562,33,32,aes-128-gcm,zstd,14.0
 wsl,aes-192-gcm,none,default,200,1900430,380086000,100.0,100.0,12496,26312,,25,24,aes-192-gcm,none,14.0
 wsl,aes-256-gcm,lz4,default,200,1892616,378523200,100.0,100.0,12568,26056,0.7656,25,24,aes-256-gcm,lz4,14.0
 wsl,aes-256-gcm,lz4,fast,200,1827649,365529800,100.0,100.0,12248,26056,0.7656,25,24,aes-256-gcm,lz4,14.0
 wsl,aes-256-gcm,none,default,200,1896482,379296300,100.0,100.0,12492,25876,,33,32,aes-256-gcm,none,14.0
+wsl,aes-256-gcm,snappy,default,200,1410150,282030000,100.0,100.0,12552,25484,0.7448,20,19,aes-256-gcm,snappy,14.0
 wsl,aes-256-gcm,zstd,default,200,1884552,376910300,100.0,100.0,12308,26068,0.6615,33,32,aes-256-gcm,zstd,14.0
 wsl,aes-256-gcm,zstd,high-ratio,200,1850729,370145800,100.0,100.0,12504,26128,0.6562,23,22,aes-256-gcm,zstd,14.0
 wsl,chacha20-poly1305-ietf,lz4,default,200,1101510,220302000,100.0,100.0,12312,25996,0.7656,25,24,chacha20-poly1305-ietf,lz4,14.0
 wsl,chacha20-poly1305-ietf,lz4,fast,200,1103808,220761600,100.0,100.0,12244,26260,0.7656,34,33,chacha20-poly1305-ietf,lz4,14.0
 wsl,chacha20-poly1305-ietf,none,default,200,1102656,220531200,100.0,100.0,12248,25804,,21,20,chacha20-poly1305-ietf,none,14.0
+wsl,chacha20-poly1305-ietf,snappy,default,200,993332,198666400,100.0,100.0,12248,26708,0.7448,27,26,chacha20-poly1305-ietf,snappy,14.0
 wsl,chacha20-poly1305-ietf,zstd,default,200,1098916,219783200,100.0,100.0,12184,26068,0.6615,24,23,chacha20-poly1305-ietf,zstd,14.0
 wsl,chacha20-poly1305-ietf,zstd,high-ratio,200,1101632,220326300,100.0,100.0,12312,26516,0.6562,24,23,chacha20-poly1305-ietf,zstd,14.0
 wsl,chacha20,none,default,200,395306,79061200,100.0,100.0,12200,26388,,37,36,chacha20,none,14.0
 wsl,none,lz4,default,200,4165703,833140600,100.0,100.0,11540,24020,0.7656,12,11,none,lz4,14.0
 wsl,none,lz4,fast,200,4173707,834741400,100.0,100.0,12056,21780,0.7656,0,0,none,lz4,14.0
 wsl,none,none,default,200,4011616,802323100,100.0,100.0,12052,21844,,0,0,none,none,14.0
+wsl,none,snappy,default,200,3984916,796983200,100.0,100.0,12104,21844,0.7448,0,0,none,snappy,14.0
 wsl,none,zstd,default,200,4166038,833207600,100.0,100.0,11920,23504,0.6615,15,14,none,zstd,14.0
 wsl,none,zstd,high-ratio,200,4157783,831556600,100.0,100.0,11992,21972,0.6562,0,0,none,zstd,14.0
 wsl,aes-128-gcm,lz4,default,1024,737172,754864128,100.0,100.0,12760,26320,0.5551,40,39,aes-128-gcm,lz4,14.0
 wsl,aes-128-gcm,lz4,fast,1024,576100,589926400,100.0,100.0,12504,26580,0.5551,40,39,aes-128-gcm,lz4,14.0
 wsl,aes-128-gcm,none,default,1024,1017319,1041734656,100.0,100.0,12564,26120,,43,42,aes-128-gcm,none,14.0
+wsl,aes-128-gcm,snappy,default,1024,664664,680615424,100.0,100.0,12544,26580,0.5079,32,31,aes-128-gcm,snappy,14.0
 wsl,aes-128-gcm,zstd,default,1024,169290,173353257,100.0,100.0,12828,27604,0.3524,54,53,aes-128-gcm,zstd,14.0
 wsl,aes-128-gcm,zstd,high-ratio,1024,162811,166718464,100.0,100.0,13040,27408,0.3327,54,53,aes-128-gcm,zstd,14.0
 wsl,aes-192-gcm,none,default,1024,1148340,1175900160,100.0,100.0,12440,25360,,27,26,aes-192-gcm,none,14.0
 wsl,aes-256-gcm,lz4,default,1024,733234,750831616,100.0,100.0,12528,26064,0.5551,32,31,aes-256-gcm,lz4,14.0
 wsl,aes-256-gcm,lz4,fast,1024,673074,689227264,100.0,100.0,12504,25812,0.5551,31,30,aes-256-gcm,lz4,14.0
 wsl,aes-256-gcm,none,default,1024,1113631,1140357632,100.0,100.0,12308,24972,,27,26,aes-256-gcm,none,14.0
+wsl,aes-256-gcm,snappy,default,1024,702144,718995456,100.0,100.0,12560,26384,0.5079,29,28,aes-256-gcm,snappy,14.0
 wsl,aes-256-gcm,zstd,default,1024,173137,177291776,100.0,100.0,13016,27348,0.3524,54,53,aes-256-gcm,zstd,14.0
 wsl,aes-256-gcm,zstd,high-ratio,1024,174910,179107840,100.0,100.0,13076,27152,0.3327,31,30,aes-256-gcm,zstd,14.0
 wsl,chacha20-poly1305-ietf,lz4,default,1024,565695,579271680,100.0,100.0,12504,26324,0.5551,57,56,chacha20-poly1305-ietf,lz4,14.0
 wsl,chacha20-poly1305-ietf,lz4,fast,1024,567157,580768256,100.0,100.0,12248,26580,0.5551,33,32,chacha20-poly1305-ietf,lz4,14.0
 wsl,chacha20-poly1305-ietf,none,default,1024,740757,758534656,100.0,100.0,12176,26068,,34,33,chacha20-poly1305-ietf,none,14.0
+wsl,chacha20-poly1305-ietf,snappy,default,1024,510003,522242560,100.0,100.0,12308,26692,0.5079,33,32,chacha20-poly1305-ietf,snappy,14.0
 wsl,chacha20-poly1305-ietf,zstd,default,1024,158520,162324480,100.0,100.0,12624,27144,0.3524,45,44,chacha20-poly1305-ietf,zstd,14.0
 wsl,chacha20-poly1305-ietf,zstd,high-ratio,1024,158415,162216535,100.0,100.0,12820,27092,0.3327,32,31,chacha20-poly1305-ietf,zstd,14.0
 wsl,chacha20,none,default,1024,97960,100311081,100.0,100.0,12440,26568,,48,47,chacha20,none,14.0
 wsl,none,lz4,default,1024,998753,1022722560,100.0,100.0,11800,25364,0.5551,37,36,none,lz4,14.0
 wsl,none,lz4,fast,1024,1003661,1027748352,100.0,100.0,12120,21012,0.5551,0,0,none,lz4,14.0
 wsl,none,none,default,1024,1629943,1669061632,100.0,99.9,12032,20944,,0,0,none,none,14.0
+wsl,none,snappy,default,1024,881581,902738432,99.9,100.0,11992,26068,0.5079,31,30,none,snappy,14.0
 wsl,none,zstd,default,1024,183380,187781120,100.0,100.0,11736,21980,0.3524,0,0,none,zstd,14.0
 wsl,none,zstd,high-ratio,1024,180724,185061376,100.0,100.0,12248,26612,0.3327,37,36,none,zstd,14.0
 wsl,aes-128-gcm,lz4,default,8192,157773,1292472320,100.0,100.0,12824,25876,0.4586,35,34,aes-128-gcm,lz4,14.0
 wsl,aes-128-gcm,lz4,fast,8192,56634,463945728,100.0,99.9,12760,26324,0.4586,46,45,aes-128-gcm,lz4,14.1
 wsl,aes-128-gcm,none,default,8192,105716,866025472,100.0,99.9,12064,20820,,0,0,aes-128-gcm,none,14.0
+wsl,aes-128-gcm,snappy,default,8192,140112,1147797504,100.0,100.0,12440,26836,0.3842,34,33,aes-128-gcm,snappy,14.0
 wsl,aes-128-gcm,zstd,default,8192,50183,411095040,100.0,100.0,13012,27280,0.2418,49,48,aes-128-gcm,zstd,14.0
 wsl,aes-128-gcm,zstd,high-ratio,8192,22628,185371620,99.9,100.0,12696,26812,0.2191,45,44,aes-128-gcm,zstd,14.0
 wsl,aes-192-gcm,none,default,8192,133618,1094594560,100.0,99.9,12760,21092,,0,0,aes-192-gcm,none,14.0
 wsl,aes-256-gcm,lz4,default,8192,156046,1278328832,100.0,100.0,12760,25556,0.4586,35,34,aes-256-gcm,lz4,14.0
 wsl,aes-256-gcm,lz4,fast,8192,135647,1111220224,100.0,100.0,12564,25996,0.4586,44,43,aes-256-gcm,lz4,14.0
 wsl,aes-256-gcm,none,default,8192,118819,973361152,100.0,100.0,12824,21068,,0,0,aes-256-gcm,none,14.0
+wsl,aes-256-gcm,snappy,default,8192,135456,1109655552,100.0,100.0,13080,26580,0.3842,49,48,aes-256-gcm,snappy,14.0
 wsl,aes-256-gcm,zstd,default,8192,46116,377778176,100.0,99.9,13016,27156,0.2418,45,44,aes-256-gcm,zstd,14.0
 wsl,aes-256-gcm,zstd,high-ratio,8192,50884,416841728,100.0,100.0,12952,27092,0.2191,49,48,aes-256-gcm,zstd,14.0
 wsl,chacha20-poly1305-ietf,lz4,default,8192,110943,908840960,100.0,100.0,12504,25812,0.4586,51,50,chacha20-poly1305-ietf,lz4,14.0
 wsl,chacha20-poly1305-ietf,lz4,fast,8192,129256,1058861056,100.0,100.0,12440,25812,0.4586,39,38,chacha20-poly1305-ietf,lz4,14.0
 wsl,chacha20-poly1305-ietf,none,default,8192,60312,494073351,100.0,99.9,12376,20880,,2,1,chacha20-poly1305-ietf,none,14.0
+wsl,chacha20-poly1305-ietf,snappy,default,8192,117618,963526656,100.0,100.0,12504,26252,0.3842,49,48,chacha20-poly1305-ietf,snappy,14.0
 wsl,chacha20-poly1305-ietf,zstd,default,8192,15340,125665280,100.0,100.0,12824,26920,0.2418,56,55,chacha20-poly1305-ietf,zstd,13.0
 wsl,chacha20-poly1305-ietf,zstd,high-ratio,8192,50880,416808960,100.0,100.0,12828,26708,0.2191,55,54,chacha20-poly1305-ietf,zstd,14.0
 wsl,chacha20,none,default,8192,13461,110272512,100.0,100.0,12556,26128,,47,46,chacha20,none,14.0
 wsl,none,lz4,default,8192,132602,1086275584,100.0,100.0,11796,25044,0.4586,36,35,none,lz4,14.0
 wsl,none,lz4,fast,8192,140467,1150705664,100.0,100.0,11988,25044,0.4586,37,36,none,lz4,14.0
 wsl,none,none,default,8192,167517,1372299264,100.0,99.9,11736,20360,,0,0,none,none,14.0
+wsl,none,snappy,default,8192,147544,1208676352,100.0,100.0,11992,20688,0.3842,0,0,none,snappy,14.0
 wsl,none,zstd,default,8192,47116,385974272,100.0,100.0,12184,27092,0.2418,34,33,none,zstd,14.0
 wsl,none,zstd,high-ratio,8192,48699,398942208,100.0,100.0,11992,26576,0.2191,49,48,none,zstd,14.0
 wsl,aes-128-gcm,lz4,default,65536,24993,1637941248,100.0,100.0,13076,26516,0.4365,21,20,aes-128-gcm,lz4,14.0
 wsl,aes-128-gcm,lz4,fast,65536,24540,1608253440,100.0,100.0,12952,26252,0.4365,26,25,aes-128-gcm,lz4,14.0
 wsl,aes-128-gcm,none,default,65536,19558,1281753088,100.0,99.9,12632,26068,,44,43,aes-128-gcm,none,14.0
+wsl,aes-128-gcm,snappy,default,65536,16162,1059160064,100.0,100.0,13008,27092,0.3623,42,41,aes-128-gcm,snappy,14.0
 wsl,aes-128-gcm,zstd,default,65536,9958,652607488,100.0,100.0,12952,27400,0.2383,31,30,aes-128-gcm,zstd,14.0
 wsl,aes-128-gcm,zstd,high-ratio,65536,10213,669305223,100.0,100.0,13112,27408,0.2099,35,34,aes-128-gcm,zstd,14.0
 wsl,aes-192-gcm,none,default,65536,20094,1316874230,100.0,100.0,13136,26188,,10,9,aes-192-gcm,none,14.0
 wsl,aes-256-gcm,lz4,default,65536,24679,1617362944,100.0,100.0,12888,26324,0.4365,22,21,aes-256-gcm,lz4,14.0
 wsl,aes-256-gcm,lz4,fast,65536,24148,1582563328,99.9,100.0,12760,26188,0.4365,25,24,aes-256-gcm,lz4,14.0
 wsl,aes-256-gcm,none,default,65536,14290,936490454,99.9,99.9,12824,25808,,17,16,aes-256-gcm,none,14.0
+wsl,aes-256-gcm,snappy,default,65536,15313,1003532276,100.0,100.0,12756,26708,0.3623,24,23,aes-256-gcm,snappy,14.0
 wsl,aes-256-gcm,zstd,default,65536,10016,656407528,100.0,100.0,12760,27408,0.2383,35,34,aes-256-gcm,zstd,14.0
 wsl,aes-256-gcm,zstd,high-ratio,65536,10126,663609287,100.0,100.0,13068,27532,0.2099,37,36,aes-256-gcm,zstd,14.0
 wsl,chacha20-poly1305-ietf,lz4,default,65536,21497,1408794624,100.0,100.0,12564,26324,0.4365,21,20,chacha20-poly1305-ietf,lz4,14.0
 wsl,chacha20-poly1305-ietf,lz4,fast,65536,21768,1426587648,100.0,100.0,12504,26252,0.4365,18,17,chacha20-poly1305-ietf,lz4,14.0
 wsl,chacha20-poly1305-ietf,none,default,65536,28752,1884291072,100.0,100.0,12376,25808,,13,12,chacha20-poly1305-ietf,none,14.0
+wsl,chacha20-poly1305-ietf,snappy,default,65536,11952,783286272,100.0,99.9,12560,26760,0.3623,19,18,chacha20-poly1305-ietf,snappy,14.0
 wsl,chacha20-poly1305-ietf,zstd,default,65536,9759,639533056,100.0,100.0,12504,27028,0.2383,41,40,chacha20-poly1305-ietf,zstd,14.0
 wsl,chacha20-poly1305-ietf,zstd,high-ratio,65536,8875,581632000,99.9,100.0,12860,27080,0.2099,38,37,chacha20-poly1305-ietf,zstd,14.0
 wsl,chacha20,none,default,65536,1626,106577431,100.0,100.0,12440,26320,,57,56,chacha20,none,14.1
 wsl,none,lz4,default,65536,22585,1480130560,100.0,100.0,11992,20736,0.4365,0,0,none,lz4,14.0
 wsl,none,lz4,fast,65536,24447,1602158592,100.0,100.0,12176,25872,0.4365,17,16,none,lz4,14.0
 wsl,none,none,default,65536,23118,1515028480,100.0,99.9,12244,24080,,6,5,none,none,14.0
+wsl,none,snappy,default,65536,15981,1047298048,100.0,100.0,12312,21460,0.3623,0,0,none,snappy,14.0
 wsl,none,zstd,default,65536,9935,651067392,100.0,100.0,12440,21560,0.2383,0,0,none,zstd,14.0
 wsl,none,zstd,high-ratio,65536,10058,659161088,100.0,100.0,12040,21448,0.2099,0,0,none,zstd,14.0
 wsl,aes-128-gcm,lz4,default,307200,3266,1003377069,100.0,100.0,13924,27116,0.3832,4,3,aes-128-gcm,lz4,14.0
 wsl,aes-128-gcm,lz4,fast,307200,2176,668467200,100.0,100.0,13604,27072,0.3832,4,3,aes-128-gcm,lz4,14.0
 wsl,aes-128-gcm,none,default,307200,4594,1411343569,100.0,100.0,13384,27220,,2,1,aes-128-gcm,none,14.0
+wsl,aes-128-gcm,snappy,default,307200,2520,774278764,100.0,100.0,13804,28660,0.3632,6,5,aes-128-gcm,snappy,14.0
 wsl,aes-128-gcm,zstd,default,307200,1748,536985600,100.0,100.0,13788,28840,0.2345,16,15,aes-128-gcm,zstd,14.0
 wsl,aes-128-gcm,zstd,high-ratio,307200,1750,537600000,100.0,100.0,13588,28932,0.2059,10,9,aes-128-gcm,zstd,14.0
 wsl,aes-192-gcm,none,default,307200,4889,1501798877,100.0,100.0,13604,25104,,0,0,aes-192-gcm,none,14.0
 wsl,aes-256-gcm,lz4,default,307200,3407,1046505495,100.0,100.0,13628,26828,0.3832,4,3,aes-256-gcm,lz4,14.0
 wsl,aes-256-gcm,lz4,fast,307200,3498,1074432767,100.0,100.0,13696,27200,0.3832,4,3,aes-256-gcm,lz4,14.0
 wsl,aes-256-gcm,none,default,307200,4806,1476522156,100.0,100.0,13940,25268,,0,0,aes-256-gcm,none,14.0
+wsl,aes-256-gcm,snappy,default,307200,2520,774278764,99.9,100.0,13984,25712,0.3632,4,3,aes-256-gcm,snappy,14.0
 wsl,aes-256-gcm,zstd,default,307200,1758,540131868,100.0,100.0,13704,28776,0.2345,7,6,aes-256-gcm,zstd,14.0
 wsl,aes-256-gcm,zstd,high-ratio,307200,1743,535458167,100.0,100.0,13728,28532,0.2059,13,12,aes-256-gcm,zstd,14.0
 wsl,chacha20-poly1305-ietf,lz4,default,307200,2002,615013786,100.0,100.0,13504,27008,0.3832,4,3,chacha20-poly1305-ietf,lz4,14.0
 wsl,chacha20-poly1305-ietf,lz4,fast,307200,2876,883583234,100.0,100.0,13688,27188,0.3832,4,3,chacha20-poly1305-ietf,lz4,14.0
 wsl,chacha20-poly1305-ietf,none,default,307200,3756,1153918082,100.0,100.0,13684,24788,,2,1,chacha20-poly1305-ietf,none,14.0
+wsl,chacha20-poly1305-ietf,snappy,default,307200,2352,722534400,100.0,100.0,13344,27540,0.3632,5,4,chacha20-poly1305-ietf,snappy,14.0
 wsl,chacha20-poly1305-ietf,zstd,default,307200,1689,518860800,100.0,100.0,13464,28624,0.2345,8,7,chacha20-poly1305-ietf,zstd,14.0
 wsl,chacha20-poly1305-ietf,zstd,high-ratio,307200,1664,511180800,100.0,100.0,13588,28788,0.2059,15,14,chacha20-poly1305-ietf,zstd,14.0
 wsl,chacha20,none,default,307200,291,89372781,100.0,100.0,13872,27408,,3,2,chacha20,none,14.3
 wsl,none,lz4,default,307200,3210,986047552,100.0,100.0,12988,21736,0.3832,0,0,none,lz4,14.0
 wsl,none,lz4,fast,307200,3217,988329129,100.0,100.0,12952,21856,0.3832,0,0,none,lz4,14.0
 wsl,none,none,default,307200,4928,1513881600,99.8,100.0,12824,29328,,3,2,none,none,14.0
+wsl,none,snappy,default,307200,1076,330407952,99.9,99.9,12832,26940,0.3632,5,4,none,snappy,14.1
 wsl,none,zstd,default,307200,1770,543719522,100.0,100.0,12960,28128,0.2345,7,6,none,zstd,14.0
 wsl,none,zstd,high-ratio,307200,1771,544051200,100.0,100.0,12860,28380,0.2059,7,6,none,zstd,14.0
 wsl_shm,aes-128-gcm,lz4,default,200,2640896,528179200,100.0,100.0,274456,274384,0.7656,0,0,none,none,14.0
@@ -775,111 +835,131 @@ wsl_shm,none,zstd,high-ratio,307200,6158,1891737600,100.0,100.0,274536,275004,0.
 windows,aes-128-gcm,lz4,default,200,431228,86245600,99.9,98.2,11632,30108,0.7656,33,32,aes-128-gcm,lz4,14.0
 windows,aes-128-gcm,lz4,fast,200,471648,94329600,99.8,98.6,11624,30036,0.7656,33,32,aes-128-gcm,lz4,14.0
 windows,aes-128-gcm,none,default,200,427430,85486056,98.2,99.5,11624,30104,,33,32,aes-128-gcm,none,14.0
+windows,aes-128-gcm,snappy,default,200,357191,71438247,98.0,97.9,11644,30020,0.7344,33,32,aes-128-gcm,snappy,14.0
 windows,aes-128-gcm,zstd,default,200,470361,94072183,99.8,97.6,11608,30016,0.6615,33,32,aes-128-gcm,zstd,14.0
 windows,aes-128-gcm,zstd,high-ratio,200,430935,86187039,99.7,99.7,11684,30104,0.6562,33,32,aes-128-gcm,zstd,14.0
 windows,aes-192-gcm,none,default,200,395523,79104582,99.3,98.9,11632,30356,,34,33,aes-192-gcm,none,14.0
 windows,aes-256-gcm,lz4,default,200,359778,71955556,99.7,99.6,11648,30124,0.7656,33,32,aes-256-gcm,lz4,14.0
 windows,aes-256-gcm,lz4,fast,200,236370,47274074,87.4,94.5,11636,30416,0.7656,34,33,aes-256-gcm,lz4,14.1
 windows,aes-256-gcm,none,default,200,367898,73579681,99.9,99.5,11592,30652,,38,37,aes-256-gcm,none,14.0
+windows,aes-256-gcm,snappy,default,200,307191,61438247,99.6,99.7,11652,30128,0.7344,37,36,aes-256-gcm,snappy,14.1
 windows,aes-256-gcm,zstd,default,200,422138,84427689,100.1,99.8,11652,30012,0.6615,34,33,aes-256-gcm,zstd,14.0
 windows,aes-256-gcm,zstd,high-ratio,200,417984,83596806,99.8,99.9,11668,30400,0.6562,34,33,aes-256-gcm,zstd,14.0
 windows,chacha20-poly1305-ietf,lz4,default,200,585859,117171800,98.8,99.9,11628,30080,0.7656,33,32,chacha20-poly1305-ietf,lz4,14.0
 windows,chacha20-poly1305-ietf,lz4,fast,200,632604,126520879,99.7,99.7,11636,30328,0.7656,34,33,chacha20-poly1305-ietf,lz4,14.0
 windows,chacha20-poly1305-ietf,none,default,200,623930,124786000,99.7,100.1,11628,30072,,35,34,chacha20-poly1305-ietf,none,14.0
+windows,chacha20-poly1305-ietf,snappy,default,200,477635,95526946,98.2,98.5,11624,29940,0.7344,33,32,chacha20-poly1305-ietf,snappy,14.0
 windows,chacha20-poly1305-ietf,zstd,default,200,603228,120645600,100.0,99.7,11692,30184,0.6615,34,33,chacha20-poly1305-ietf,zstd,14.0
 windows,chacha20-poly1305-ietf,zstd,high-ratio,200,638113,127622600,99.9,99.9,11704,30060,0.6562,33,32,chacha20-poly1305-ietf,zstd,14.0
 windows,chacha20,none,default,200,515762,103152400,98.7,98.0,12388,31080,,32,31,chacha20,none,14.0
 windows,none,lz4,default,200,1200427,240085400,100.0,99.7,11460,29716,0.7656,14,13,none,lz4,14.0
 windows,none,lz4,fast,200,1151237,230247313,99.7,99.7,11444,29672,0.7656,17,16,none,lz4,14.0
 windows,none,none,default,200,1157072,231414400,99.8,99.5,11448,30092,,25,24,none,none,14.0
+windows,none,snappy,default,200,1135940,227188000,99.9,99.2,11468,30768,0.7344,29,28,none,snappy,14.0
 windows,none,zstd,default,200,1271393,254278600,99.3,99.9,11432,28932,0.6615,13,12,none,zstd,14.0
 windows,none,zstd,high-ratio,200,1258140,251628000,99.7,99.7,11408,29676,0.6562,19,18,none,zstd,14.0
 windows,aes-128-gcm,lz4,default,1024,208732,213741914,99.9,99.5,11704,29744,0.5551,44,43,aes-128-gcm,lz4,14.0
 windows,aes-128-gcm,lz4,fast,1024,192088,196698202,97.6,97.7,11716,29508,0.5551,46,45,aes-128-gcm,lz4,14.0
 windows,aes-128-gcm,none,default,1024,185293,189739732,100.0,99.9,11732,29592,,55,54,aes-128-gcm,none,14.0
+windows,aes-128-gcm,snappy,default,1024,172744,176889856,99.2,99.2,11744,29528,0.5049,52,51,aes-128-gcm,snappy,14.0
 windows,aes-128-gcm,zstd,default,1024,121077,123982848,99.8,99.9,11828,30280,0.3524,42,41,aes-128-gcm,zstd,14.0
 windows,aes-128-gcm,zstd,high-ratio,1024,122987,125938715,99.7,99.7,11816,30256,0.3327,42,41,aes-128-gcm,zstd,14.0
 windows,aes-192-gcm,none,default,1024,169011,173067230,99.6,99.6,11764,29340,,55,54,aes-192-gcm,none,14.0
 windows,aes-256-gcm,lz4,default,1024,180219,184544382,99.3,99.7,11724,29604,0.5551,49,48,aes-256-gcm,lz4,14.0
 windows,aes-256-gcm,lz4,fast,1024,164800,168755257,98.1,98.1,11708,29520,0.5551,30,29,aes-256-gcm,lz4,14.0
 windows,aes-256-gcm,none,default,1024,149042,152618922,99.8,99.8,11728,29312,,55,54,aes-256-gcm,none,14.0
+windows,aes-256-gcm,snappy,default,1024,142948,146378964,99.3,99.5,11732,29548,0.5049,52,51,aes-256-gcm,snappy,14.1
 windows,aes-256-gcm,zstd,default,1024,113096,115809912,99.6,99.6,11820,30384,0.3524,42,41,aes-256-gcm,zstd,14.1
 windows,aes-256-gcm,zstd,high-ratio,1024,113566,116291584,99.7,100.0,11840,30244,0.3327,25,24,aes-256-gcm,zstd,14.0
 windows,chacha20-poly1305-ietf,lz4,default,1024,182830,187217420,100.0,99.9,11696,28924,0.5551,43,42,chacha20-poly1305-ietf,lz4,14.0
 windows,chacha20-poly1305-ietf,lz4,fast,1024,178865,183157760,99.2,99.3,11684,28936,0.5551,42,41,chacha20-poly1305-ietf,lz4,14.0
 windows,chacha20-poly1305-ietf,none,default,1024,161971,165858304,99.8,99.7,11724,29276,,46,45,chacha20-poly1305-ietf,none,14.0
+windows,chacha20-poly1305-ietf,snappy,default,1024,261815,268098106,99.6,99.7,11636,29968,0.5049,48,47,chacha20-poly1305-ietf,snappy,14.0
 windows,chacha20-poly1305-ietf,zstd,default,1024,135242,138487348,99.8,99.7,11892,30264,0.3524,42,41,chacha20-poly1305-ietf,zstd,14.0
 windows,chacha20-poly1305-ietf,zstd,high-ratio,1024,135922,139184128,99.7,99.8,11844,30292,0.3327,18,17,chacha20-poly1305-ietf,zstd,14.0
 windows,chacha20,none,default,1024,211987,217074688,99.4,99.0,11712,29460,,48,47,chacha20,none,14.0
 windows,none,lz4,default,1024,362141,370832384,99.9,99.5,11556,28596,0.5551,35,34,none,lz4,14.0
 windows,none,lz4,fast,1024,370329,379216896,99.7,99.0,11524,28968,0.5551,38,37,none,lz4,14.0
 windows,none,none,default,1024,220528,225820672,99.8,98.2,11536,28288,,29,28,none,none,14.0
+windows,none,snappy,default,1024,434033,444449725,99.7,99.6,11516,29160,0.5049,40,39,none,snappy,14.0
 windows,none,zstd,default,1024,161872,165756797,99.9,100.1,11656,29932,0.3524,9,8,none,zstd,14.0
 windows,none,zstd,high-ratio,1024,156854,160618072,99.6,98.9,11684,30016,0.3327,9,8,none,zstd,14.0
 windows,aes-128-gcm,lz4,default,8192,28207,231073147,98.3,98.3,11916,29436,0.4586,49,48,aes-128-gcm,lz4,14.0
 windows,aes-128-gcm,lz4,fast,8192,44207,362146839,96.1,95.4,11924,29568,0.4586,55,54,aes-128-gcm,lz4,14.0
 windows,aes-128-gcm,none,default,8192,25423,208266475,99.9,99.5,11852,28476,,49,48,aes-128-gcm,none,14.0
+windows,aes-128-gcm,snappy,default,8192,40159,328985498,99.8,99.1,11768,29624,0.3844,50,49,aes-128-gcm,snappy,14.1
 windows,aes-128-gcm,zstd,default,8192,25075,205411343,99.9,99.7,11964,30300,0.2418,13,12,aes-128-gcm,zstd,15.0
 windows,aes-128-gcm,zstd,high-ratio,8192,24667,202074757,99.7,99.8,11992,30284,0.2191,50,49,aes-128-gcm,zstd,14.0
 windows,aes-192-gcm,none,default,8192,22822,186957824,99.6,100.0,11908,28460,,49,48,aes-192-gcm,none,14.0
 windows,aes-256-gcm,lz4,default,8192,24300,199065600,97.9,98.5,11888,29572,0.4586,55,54,aes-256-gcm,lz4,14.0
 windows,aes-256-gcm,lz4,fast,8192,27692,226855385,95.9,95.5,11904,29564,0.4586,49,48,aes-256-gcm,lz4,14.0
 windows,aes-256-gcm,none,default,8192,21424,175503186,100.0,100.0,11856,28504,,50,49,aes-256-gcm,none,14.0
+windows,aes-256-gcm,snappy,default,8192,32196,263749632,99.6,99.9,11760,29652,0.3844,50,49,aes-256-gcm,snappy,14.1
 windows,aes-256-gcm,zstd,default,8192,22888,187496739,99.6,100.0,11940,30388,0.2418,39,38,aes-256-gcm,zstd,14.1
 windows,aes-256-gcm,zstd,high-ratio,8192,22703,185980541,99.8,99.8,11964,30272,0.2191,50,49,aes-256-gcm,zstd,14.0
 windows,chacha20-poly1305-ietf,lz4,default,8192,54785,448800480,99.0,99.7,11912,29548,0.4586,50,49,chacha20-poly1305-ietf,lz4,14.0
 windows,chacha20-poly1305-ietf,lz4,fast,8192,53100,434995200,96.1,95.6,11912,28928,0.4586,46,45,chacha20-poly1305-ietf,lz4,14.0
 windows,chacha20-poly1305-ietf,none,default,8192,49498,405483540,99.5,100.0,11824,27736,,52,51,chacha20-poly1305-ietf,none,13.0
+windows,chacha20-poly1305-ietf,snappy,default,8192,62154,509166831,99.6,99.8,11744,29664,0.3844,45,44,chacha20-poly1305-ietf,snappy,14.0
 windows,chacha20-poly1305-ietf,zstd,default,8192,32040,262471680,99.8,100.0,11976,30068,0.2418,11,10,chacha20-poly1305-ietf,zstd,14.0
 windows,chacha20-poly1305-ietf,zstd,high-ratio,8192,32415,265545070,99.7,99.6,11904,30340,0.2191,47,46,chacha20-poly1305-ietf,zstd,14.0
 windows,chacha20,none,default,8192,31833,260771840,99.9,99.3,11860,27644,,43,42,chacha20,none,14.0
 windows,none,lz4,default,8192,90771,743596032,99.7,99.8,11716,28792,0.4586,28,27,none,lz4,14.0
 windows,none,lz4,fast,8192,75900,621772800,99.8,99.9,11728,28768,0.4586,23,22,none,lz4,14.0
 windows,none,none,default,8192,129143,1057935360,99.8,99.6,11632,20612,,0,0,none,none,14.0
+windows,none,snappy,default,8192,75128,615447528,99.4,99.3,11608,28296,0.3844,32,31,none,snappy,14.0
 windows,none,zstd,default,8192,56611,463760496,99.9,98.2,11804,29564,0.2418,11,10,none,zstd,14.0
 windows,none,zstd,high-ratio,8192,56786,465194411,99.8,98.1,11804,29452,0.2191,11,10,none,zstd,14.0
 windows,aes-128-gcm,lz4,default,65536,3917,256715369,99.7,99.7,11904,28192,0.4365,11,10,aes-128-gcm,lz4,14.0
 windows,aes-128-gcm,lz4,fast,65536,3941,258281239,99.5,99.7,11880,28180,0.4365,11,10,aes-128-gcm,lz4,14.1
 windows,aes-128-gcm,none,default,65536,2028,132903345,99.8,99.6,11900,28196,,2,1,aes-128-gcm,none,14.1
+windows,aes-128-gcm,snappy,default,65536,4392,287822612,99.3,99.5,11860,28424,0.3619,22,21,aes-128-gcm,snappy,14.1
 windows,aes-128-gcm,zstd,default,65536,3890,254920071,99.6,99.8,12232,29580,0.2383,21,20,aes-128-gcm,zstd,14.1
 windows,aes-128-gcm,zstd,high-ratio,65536,4025,263782400,99.8,99.8,12268,29648,0.2099,24,23,aes-128-gcm,zstd,14.0
 windows,aes-192-gcm,none,default,65536,1818,119144448,99.8,99.8,11920,28160,,2,1,aes-192-gcm,none,14.1
 windows,aes-256-gcm,lz4,default,65536,3407,223278870,99.8,99.2,11892,28196,0.4365,11,10,aes-256-gcm,lz4,14.0
 windows,aes-256-gcm,lz4,fast,65536,3396,222560256,99.7,100.0,11888,29288,0.4365,11,10,aes-256-gcm,lz4,14.1
 windows,aes-256-gcm,none,default,65536,1591,104294553,99.3,100.0,11904,28224,,2,1,aes-256-gcm,none,14.1
+windows,aes-256-gcm,snappy,default,65536,4013,262994267,99.8,99.6,11880,28504,0.3619,23,22,aes-256-gcm,snappy,14.1
 windows,aes-256-gcm,zstd,default,65536,3339,218800429,99.7,99.8,12304,29680,0.2383,33,32,aes-256-gcm,zstd,14.1
 windows,aes-256-gcm,zstd,high-ratio,65536,3335,218583365,99.7,99.8,12228,29628,0.2099,33,32,aes-256-gcm,zstd,14.1
 windows,chacha20-poly1305-ietf,lz4,default,65536,8106,531234816,99.7,99.5,11840,28416,0.4365,10,9,chacha20-poly1305-ietf,lz4,14.0
 windows,chacha20-poly1305-ietf,lz4,fast,65536,8241,540097986,99.7,99.8,11848,28476,0.4365,19,18,chacha20-poly1305-ietf,lz4,14.0
 windows,chacha20-poly1305-ietf,none,default,65536,3762,246577565,99.7,99.5,11864,27972,,2,1,chacha20-poly1305-ietf,none,14.0
+windows,chacha20-poly1305-ietf,snappy,default,65536,7967,522129629,99.6,99.5,11804,28348,0.3619,22,21,chacha20-poly1305-ietf,snappy,14.0
 windows,chacha20-poly1305-ietf,zstd,default,65536,4746,311020502,99.7,99.9,12196,29372,0.2383,30,29,chacha20-poly1305-ietf,zstd,14.0
 windows,chacha20-poly1305-ietf,zstd,high-ratio,65536,5169,338733477,99.6,99.5,12248,29600,0.2099,33,32,chacha20-poly1305-ietf,zstd,14.0
 windows,chacha20,none,default,65536,3115,204144640,99.7,99.8,11892,27864,,2,1,chacha20,none,14.0
 windows,none,lz4,default,65536,8637,566034432,99.8,99.2,11700,28180,0.4365,10,9,none,lz4,14.0
 windows,none,lz4,fast,65536,9358,613262450,99.5,99.0,11696,27988,0.4365,9,8,none,lz4,14.0
 windows,none,none,default,65536,7948,520847360,99.8,99.6,11644,27068,,8,7,none,none,14.0
+windows,none,snappy,default,65536,11464,751304704,99.7,99.3,11672,27976,0.3619,22,21,none,snappy,14.0
 windows,none,zstd,default,65536,6026,394911459,99.8,99.8,11876,29396,0.2383,24,23,none,zstd,14.0
 windows,none,zstd,high-ratio,65536,5989,392495824,99.8,99.3,11852,29144,0.2099,22,21,none,zstd,14.0
 windows,aes-128-gcm,lz4,default,307200,849,260812800,99.8,99.5,12508,28564,0.3832,8,7,aes-128-gcm,lz4,14.0
 windows,aes-128-gcm,lz4,fast,307200,841,258306306,100.0,100.0,12568,28616,0.3832,3,2,aes-128-gcm,lz4,14.1
 windows,aes-128-gcm,none,default,307200,277,85179580,99.8,99.4,12840,27964,,6,5,aes-128-gcm,none,14.1
+windows,aes-128-gcm,snappy,default,307200,1039,319133068,99.9,99.9,12472,28716,0.3629,2,1,aes-128-gcm,snappy,14.0
 windows,aes-128-gcm,zstd,default,307200,665,204190476,99.5,99.8,12608,29964,0.2345,9,8,aes-128-gcm,zstd,14.0
 windows,aes-128-gcm,zstd,high-ratio,307200,750,230400000,99.6,99.4,12564,29908,0.2059,8,7,aes-128-gcm,zstd,14.0
 windows,aes-192-gcm,none,default,307200,277,85098625,99.7,98.5,12776,27924,,2,1,aes-192-gcm,none,14.3
 windows,aes-256-gcm,lz4,default,307200,685,210494538,99.8,99.9,12544,28588,0.3832,8,7,aes-256-gcm,lz4,14.1
 windows,aes-256-gcm,lz4,fast,307200,701,215407171,99.6,99.8,12528,28564,0.3832,3,2,aes-256-gcm,lz4,14.1
 windows,aes-256-gcm,none,default,307200,270,83092596,99.9,98.9,12780,27928,,2,1,aes-256-gcm,none,14.0
+windows,aes-256-gcm,snappy,default,307200,838,257532934,99.7,99.5,12568,28916,0.3629,3,2,aes-256-gcm,snappy,14.1
 windows,aes-256-gcm,zstd,default,307200,655,201142857,99.6,99.8,12560,29940,0.2345,2,1,aes-256-gcm,zstd,14.0
 windows,aes-256-gcm,zstd,high-ratio,307200,610,187392000,99.6,99.5,12556,29948,0.2059,10,9,aes-256-gcm,zstd,14.1
 windows,chacha20-poly1305-ietf,lz4,default,307200,1621,497971200,99.8,99.1,12584,28568,0.3832,3,2,chacha20-poly1305-ietf,lz4,14.0
 windows,chacha20-poly1305-ietf,lz4,fast,307200,1623,498625723,99.6,99.8,12520,28720,0.3832,7,6,chacha20-poly1305-ietf,lz4,14.0
 windows,chacha20-poly1305-ietf,none,default,307200,435,133498501,97.5,97.2,12776,27892,,2,1,chacha20-poly1305-ietf,none,14.0
+windows,chacha20-poly1305-ietf,snappy,default,307200,1901,584017582,99.7,99.9,12504,28948,0.3629,3,2,chacha20-poly1305-ietf,snappy,14.0
 windows,chacha20-poly1305-ietf,zstd,default,307200,933,286617600,99.7,99.0,12540,29908,0.2345,10,9,chacha20-poly1305-ietf,zstd,14.0
 windows,chacha20-poly1305-ietf,zstd,high-ratio,307200,860,264192000,99.4,99.6,12588,29908,0.2059,10,9,chacha20-poly1305-ietf,zstd,14.0
 windows,chacha20,none,default,307200,530,162779283,99.6,99.0,12580,27860,,2,1,chacha20,none,14.0
 windows,none,lz4,default,307200,1518,466329600,98.3,98.6,12260,28044,0.3832,10,9,none,lz4,14.0
 windows,none,lz4,fast,307200,1493,458653892,99.0,99.0,12268,28076,0.3832,8,7,none,lz4,14.0
 windows,none,none,default,307200,2819,865996800,100.0,99.6,12184,26228,,3,2,none,none,14.0
+windows,none,snappy,default,307200,2474,759867333,99.7,99.5,12276,28564,0.3629,7,6,none,snappy,14.0
 windows,none,zstd,default,307200,998,306585600,99.7,99.9,12376,29880,0.2345,12,11,none,zstd,14.0
 windows,none,zstd,high-ratio,307200,968,297369600,99.7,99.7,12304,29836,0.2059,11,10,none,zstd,14.0
 windows_shm,aes-128-gcm,lz4,default,200,1091840,218368000,99.9,99.6,273856,273896,0.7656,0,0,none,none,15.0
@@ -1116,6 +1196,30 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
 2,chacha20-poly1305-ietf,zstd,high-ratio,8192,46536,363.6,9.00,99.9,15952,467776,35416,1.00,1,0,467776,130,26188,26188,0,0,23832,yes,
 2,chacha20-poly1305-ietf,zstd,high-ratio,32768,15086,471.4,9.00,100.0,16020,150778,11415,1.00,1,0,150778,147,28500,28500,0,0,23830,yes,
 2,chacha20-poly1305-ietf,zstd,high-ratio,307200,1540,451.1,9.00,99.9,15960,15434,1168,1.00,1,0,15434,135,28512,28512,0,1,23829,yes,
+2,none,snappy,default,200,3967330,756.7,9.00,100.0,15972,39723328,3007748,1.00,1,0,39723328,2093,24192,24192,0,0,24099,yes,
+2,none,snappy,default,256,3783642,923.7,9.00,100.0,15636,38002682,2877029,1.00,1,0,38002682,2408,26240,26240,0,0,24096,yes,
+2,none,snappy,default,1024,828757,809.3,9.00,100.0,15996,8301114,628491,1.00,1,0,8301114,13841,24060,24060,0,0,24096,yes,
+2,none,snappy,default,8192,132978,1038.9,9.00,100.0,15980,1331561,100822,1.00,1,0,1331561,62927,24152,24152,0,0,24099,yes,
+2,none,snappy,default,32768,35072,1096.0,9.00,100.0,15656,350829,26562,1.00,1,0,350829,24262,25916,25916,0,0,24095,yes,
+2,none,snappy,default,307200,3880,1136.8,9.02,100.0,15824,38838,2940,1.00,1,0,38838,2766,28280,28280,0,1,24093,yes,
+2,aes-128-gcm,snappy,default,200,1646090,314.0,9.00,100.0,16036,16435529,1244173,1.00,1,0,16435529,988,26220,26220,0,0,24096,yes,
+2,aes-128-gcm,snappy,default,256,1564236,381.9,9.00,100.0,16004,15658895,1185741,1.00,1,0,15658895,1028,26172,26172,0,0,24095,yes,
+2,aes-128-gcm,snappy,default,1024,616704,602.3,9.00,100.0,16044,6179402,467782,1.00,1,0,6179402,22928,24068,24068,0,0,24099,yes,
+2,aes-128-gcm,snappy,default,8192,123909,968.0,9.00,100.0,16020,1239977,93881,1.00,1,0,1239977,61185,24052,24052,0,1,24099,yes,
+2,aes-128-gcm,snappy,default,32768,33856,1058.0,9.00,100.0,15972,339029,25668,1.00,1,0,339029,23451,28284,28284,0,0,24092,yes,
+2,aes-128-gcm,snappy,default,307200,3781,1107.6,9.02,100.0,15968,37754,2858,1.00,1,0,37754,2638,28392,28392,0,0,24093,yes,
+2,aes-256-gcm,snappy,default,200,1594584,304.1,9.00,100.0,16028,16012248,1212498,1.00,1,0,16012248,944,26188,26188,0,0,24095,yes,
+2,aes-256-gcm,snappy,default,256,1557720,380.3,9.00,100.0,15880,15542414,1176921,1.00,1,0,15542414,1020,26196,26196,0,0,24095,yes,
+2,aes-256-gcm,snappy,default,1024,616512,602.1,9.00,100.0,15952,6157367,466220,1.00,1,0,6157367,14478,24272,24272,0,1,24097,yes,
+2,aes-256-gcm,snappy,default,8192,121175,946.7,9.00,100.0,16180,1213185,91852,1.00,1,0,1213185,63556,24180,24180,0,0,24099,yes,
+2,aes-256-gcm,snappy,default,32768,33600,1050.0,9.00,100.0,16064,336212,25457,1.00,1,0,336212,27337,28456,28456,0,0,24091,yes,
+2,aes-256-gcm,snappy,default,307200,3756,1100.5,9.01,100.0,16076,37596,2847,1.00,1,0,37596,1888,28084,28084,0,0,24090,yes,
+2,chacha20-poly1305-ietf,snappy,default,200,924984,176.4,9.00,100.0,15924,9213228,697602,1.00,1,0,9213228,1234,26228,26228,0,1,24096,yes,
+2,chacha20-poly1305-ietf,snappy,default,256,906192,221.2,9.00,100.0,15956,9058393,685826,1.00,1,0,9058393,1581,26188,26188,0,0,24095,yes,
+2,chacha20-poly1305-ietf,snappy,default,1024,452928,442.3,9.00,100.0,16048,4534459,343338,1.00,1,0,4534459,17304,24272,24272,0,0,24098,yes,
+2,chacha20-poly1305-ietf,snappy,default,8192,103968,812.3,9.00,100.0,15932,1039015,78666,1.00,1,0,1039015,50909,24108,24108,0,0,24099,yes,
+2,chacha20-poly1305-ietf,snappy,default,32768,29792,931.0,9.00,100.0,15952,298110,22572,1.00,1,0,298110,22595,28212,28212,0,0,24091,yes,
+2,chacha20-poly1305-ietf,snappy,default,307200,3282,961.7,9.01,100.0,15968,32858,2488,1.00,1,0,32858,3397,26308,26308,0,1,24095,yes,
 10,none,none,default,200,4113924,784.7,9.00,100.0,15880,41401451,3182279,1.00,9,0,41401451,3548116,23820,24120,0,0,23596,yes,
 10,none,none,default,256,3919568,956.9,9.00,100.0,15940,39538367,2992837,1.00,9,0,39538367,3679471,25852,26168,0,1,23570,yes,
 10,none,none,default,1024,2168813,2118.0,9.00,100.0,15988,21821105,1651613,1.00,9,0,21821105,3726172,25912,26240,0,0,23602,yes,
@@ -1236,6 +1340,30 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
 10,chacha20-poly1305-ietf,zstd,high-ratio,8192,107984,843.6,9.02,100.0,16284,1109877,83993,1.00,9,0,1109877,1576229,26120,26452,0,0,23648,yes,
 10,chacha20-poly1305-ietf,zstd,high-ratio,32768,35911,1122.2,9.02,100.0,16036,370420,28035,1.00,9,0,370420,787782,28188,28556,0,0,23612,yes,
 10,chacha20-poly1305-ietf,zstd,high-ratio,307200,4239,1242.0,9.13,100.0,17900,43660,3304,1.03,9,0,43660,93699,28180,28484,0,0,23618,yes,
+10,none,snappy,default,200,4196880,800.5,9.00,100.0,15828,42250173,3198832,1.00,9,0,42250173,3678832,23800,24140,0,0,23856,yes,
+10,none,snappy,default,256,3949714,964.3,9.00,100.0,15964,39824055,3014690,1.00,9,0,39824055,3689674,25840,26232,0,0,23842,yes,
+10,none,snappy,default,1024,805222,786.3,9.01,100.0,15700,8231678,623046,1.00,9,0,8231678,3633175,23772,24204,0,0,23834,yes,
+10,none,snappy,default,8192,130519,1019.7,9.01,100.0,15700,1334015,100978,1.00,9,0,1334015,3038417,23792,24220,0,0,23869,yes,
+10,none,snappy,default,32768,34694,1084.2,9.01,100.0,15996,355704,26929,1.00,9,0,355704,1817274,25804,26156,0,0,23902,yes,
+10,none,snappy,default,307200,3870,1133.7,9.06,100.0,17748,39548,2993,1.01,9,0,39548,315629,25944,28284,0,1,23900,yes,
+10,aes-128-gcm,snappy,default,200,1840749,351.1,9.00,100.0,15944,18713366,1416392,1.00,9,0,18713366,3639128,26028,26384,0,0,23805,yes,
+10,aes-128-gcm,snappy,default,256,1736722,424.0,9.00,100.0,16004,17602566,1332518,1.00,9,0,17602566,3652588,26096,26396,0,0,23834,yes,
+10,aes-128-gcm,snappy,default,1024,612827,598.5,9.01,100.0,16024,6309037,477487,1.00,9,0,6309037,3588274,24092,24472,0,0,23852,yes,
+10,aes-128-gcm,snappy,default,8192,122230,954.9,9.01,100.0,15988,1243817,94150,1.00,9,0,1243817,3004519,24064,24352,0,1,23871,yes,
+10,aes-128-gcm,snappy,default,32768,33489,1046.5,9.01,100.0,15984,342256,25905,1.00,9,0,342256,1777870,26048,28440,0,0,23879,yes,
+10,aes-128-gcm,snappy,default,307200,3740,1095.6,9.14,100.0,18144,38197,2891,1.02,9,0,38197,312918,26052,28428,0,0,23902,yes,
+10,aes-256-gcm,snappy,default,200,1787138,340.9,9.01,99.9,16024,18109605,1370901,1.00,9,0,18109605,3637720,26116,26468,0,0,23824,yes,
+10,aes-256-gcm,snappy,default,256,1689807,412.6,9.01,100.0,16140,17135249,1297142,1.00,9,0,17135249,3636610,26084,26404,0,1,23824,yes,
+10,aes-256-gcm,snappy,default,1024,608256,594.0,9.01,100.0,15876,6287871,475957,1.00,9,0,6287871,3578348,23972,24480,0,0,23837,yes,
+10,aes-256-gcm,snappy,default,8192,121304,947.7,9.01,100.0,16140,1238420,93742,1.00,9,0,1238420,2976803,24052,24336,0,0,23874,yes,
+10,aes-256-gcm,snappy,default,32768,33245,1038.9,9.01,100.0,15960,339686,25712,1.00,9,0,339686,1785004,28136,28508,0,0,23871,yes,
+10,aes-256-gcm,snappy,default,307200,3731,1093.2,9.11,100.0,18000,38097,2884,1.02,9,0,38097,311749,26116,28224,0,0,23901,yes,
+10,chacha20-poly1305-ietf,snappy,default,200,938601,179.0,9.01,100.0,16020,9625920,728684,1.00,9,0,9625920,3624565,26072,26272,0,1,23828,yes,
+10,chacha20-poly1305-ietf,snappy,default,256,909750,222.1,9.00,100.0,15880,9380618,709900,1.00,9,0,9380618,3637089,25940,26276,0,0,23829,yes,
+10,chacha20-poly1305-ietf,snappy,default,1024,444934,434.5,9.01,100.0,15872,4600788,348202,1.00,9,0,4600788,3518948,23872,24364,0,0,23857,yes,
+10,chacha20-poly1305-ietf,snappy,default,8192,102315,799.3,9.01,100.0,15996,1049974,79489,1.00,9,0,1049974,2889881,23976,24224,0,0,23874,yes,
+10,chacha20-poly1305-ietf,snappy,default,32768,29497,921.8,9.01,100.0,15804,302877,22928,1.00,9,0,302877,1703904,28132,28268,0,0,23869,yes,
+10,chacha20-poly1305-ietf,snappy,default,307200,3310,969.8,9.06,100.0,17884,33931,2568,1.01,9,0,33931,291681,26040,28292,0,1,23895,yes,
 100,none,none,default,200,3971805,757.6,10.04,99.8,15848,43850699,3318252,1.01,99,0,43850699,4422068,23796,24252,0,0,21100,yes,
 100,none,none,default,256,3826952,934.3,10.04,100.0,15628,41847508,3098897,1.01,99,0,41847508,4440857,25820,26304,0,0,20802,yes,
 100,none,none,default,1024,2076158,2027.5,10.02,100.0,15972,21898378,1653581,1.00,99,0,21898378,4446265,25836,26316,0,0,20709,yes,
@@ -1356,6 +1484,30 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
 100,chacha20-poly1305-ietf,zstd,high-ratio,8192,106385,831.1,10.42,100.0,17972,1213922,90965,1.06,99,0,1557412,1675751,25736,26208,0,0,21163,yes,
 100,chacha20-poly1305-ietf,zstd,high-ratio,32768,34873,1089.8,11.12,99.8,19976,399713,29534,1.03,99,0,491275,776672,28072,28548,0,0,20722,yes,
 100,chacha20-poly1305-ietf,zstd,high-ratio,307200,4100,1201.1,10.37,99.9,26332,46948,3377,1.19,99,0,53074,47078,27816,28316,0,1,20761,yes,
+100,none,snappy,default,200,4089846,780.1,10.06,99.8,16000,45118841,3351570,1.01,99,0,45118841,4416501,23784,24268,0,0,21332,yes,
+100,none,snappy,default,256,3855208,941.2,10.03,100.0,15888,42080192,3176103,1.01,99,0,42080192,4435876,25820,26324,0,0,21098,yes,
+100,none,snappy,default,1024,800620,781.9,11.08,99.9,15932,9456675,701586,1.01,99,0,9456675,4419173,23632,24212,0,1,21778,yes,
+100,none,snappy,default,8192,129609,1012.6,11.15,100.0,17588,1544726,116346,1.03,99,0,1602390,3668829,23788,24256,0,1,21787,yes,
+100,none,snappy,default,32768,34546,1079.6,11.21,99.7,17820,410779,30900,1.04,99,0,449570,2133027,25816,26320,0,0,20947,yes,
+100,none,snappy,default,307200,3773,1105.2,10.59,99.9,30424,44796,3358,1.26,99,0,46592,269794,24860,27524,0,0,21282,yes,
+100,aes-128-gcm,snappy,default,200,1820313,347.2,11.08,99.9,17856,21743896,1614366,1.02,99,0,21927742,4394433,26052,26512,0,1,21088,yes,
+100,aes-128-gcm,snappy,default,256,1708287,417.1,11.07,100.0,17940,20214019,1496116,1.01,99,0,20214019,4410829,26068,26508,0,1,21202,yes,
+100,aes-128-gcm,snappy,default,1024,607377,593.1,11.20,100.0,17792,7255414,535534,1.03,99,0,7866118,4292644,24040,24476,0,0,21585,yes,
+100,aes-128-gcm,snappy,default,8192,119726,935.4,11.12,99.9,18148,1428853,107400,1.03,99,0,1518655,3603197,24008,24436,0,0,21798,yes,
+100,aes-128-gcm,snappy,default,32768,32599,1018.7,11.26,99.9,20136,389537,28712,1.04,99,0,431467,2032408,26052,28532,0,1,20817,yes,
+100,aes-128-gcm,snappy,default,307200,3684,1079.4,11.63,100.0,32404,44009,3217,1.33,99,0,45784,266653,25084,27716,0,0,21257,yes,
+100,aes-256-gcm,snappy,default,200,1773260,338.2,11.07,99.9,18252,21201658,1573991,1.01,99,0,21642951,4384561,26088,26512,0,0,21079,yes,
+100,aes-256-gcm,snappy,default,256,1646902,402.1,11.08,99.9,17888,19693612,1459327,1.02,99,0,19693612,4409954,26108,26548,0,0,21146,yes,
+100,aes-256-gcm,snappy,default,1024,603957,589.8,11.09,100.0,17880,7210956,542994,1.03,99,0,7369909,4333966,24048,24484,0,0,21806,yes,
+100,aes-256-gcm,snappy,default,8192,119328,932.2,11.15,100.0,17936,1422653,107216,1.03,99,0,1500367,3600332,24036,24516,0,0,21826,yes,
+100,aes-256-gcm,snappy,default,32768,32145,1004.5,11.13,99.8,19836,383383,28494,1.03,99,0,421686,2023622,25980,28544,0,0,20764,yes,
+100,aes-256-gcm,snappy,default,307200,3668,1074.5,11.24,99.9,32376,43910,3209,1.33,99,0,45608,265959,25180,27724,0,0,21249,yes,
+100,chacha20-poly1305-ietf,snappy,default,200,929050,177.2,11.20,100.0,17816,11066427,832876,1.04,99,0,11794294,4386898,25900,26408,0,0,21544,yes,
+100,chacha20-poly1305-ietf,snappy,default,256,911032,222.4,11.18,100.0,17876,10867843,802232,1.03,99,0,11717628,4359306,25904,26432,0,0,21481,yes,
+100,chacha20-poly1305-ietf,snappy,default,1024,442864,432.5,11.24,100.0,17768,5264240,388706,1.04,99,0,5878350,4215247,23880,24360,0,0,21808,yes,
+100,chacha20-poly1305-ietf,snappy,default,8192,101925,796.3,11.12,100.0,17752,1209423,90961,1.03,99,0,1331300,3466343,23880,24384,0,0,21868,yes,
+100,chacha20-poly1305-ietf,snappy,default,32768,29233,913.5,11.18,99.8,19736,346681,25572,1.03,99,0,405581,1994008,27904,28440,0,0,20765,yes,
+100,chacha20-poly1305-ietf,snappy,default,307200,3261,955.3,11.24,99.9,32192,39755,2919,1.20,99,0,41613,250206,25092,27544,0,0,21217,yes,
 1000,none,none,default,200,4086905,779.5,11.94,99.7,36468,51920627,2810166,1.63,999,0,63641247,4270947,15576,16092,1048576,2,8935,yes,
 1000,none,none,default,256,3743824,914.0,11.16,100.0,36068,47479707,2050074,1.71,999,0,50175566,4414110,15544,16096,1048576,2,10918,yes,
 1000,none,none,default,1024,1970577,1924.4,11.40,100.0,36208,24391027,1000206,1.22,999,0,25234549,4463303,15568,16080,1048576,9,8804,yes,
@@ -1476,6 +1628,30 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
 1000,chacha20-poly1305-ietf,zstd,high-ratio,8192,104216,814.2,14.04,100.0,42824,1425141,56742,5.58,999,0,2574944,1084349,17512,18032,1048576,2,8773,yes,
 1000,chacha20-poly1305-ietf,zstd,high-ratio,32768,34233,1069.8,12.64,100.0,48720,452103,18230,5.28,999,0,767179,531088,17856,18356,1048576,2,8494,yes,
 1000,chacha20-poly1305-ietf,zstd,high-ratio,307200,4114,1205.2,13.36,99.9,116160,57111,2239,11.84,999,0,76689,31425,17912,20344,1048576,2,8688,yes,
+1000,none,snappy,default,200,4045032,771.5,12.63,99.9,36176,51286502,2263805,2.03,999,0,53872014,4414958,15572,16084,1048576,2,11443,yes,
+1000,none,snappy,default,256,3829403,934.9,11.62,99.7,36328,48206469,2672940,1.26,999,0,50737404,4409852,15552,17680,1048576,2,11233,yes,
+1000,none,snappy,default,1024,778479,760.2,13.69,100.0,36304,10330877,435479,4.06,999,0,13798862,4154324,15568,16088,1048576,2,11363,yes,
+1000,none,snappy,default,8192,127388,995.2,12.46,99.6,38308,1685628,90363,2.26,999,0,2270188,3474182,15568,17092,1048576,2,12103,yes,
+1000,none,snappy,default,32768,33447,1045.2,11.16,99.7,48460,456652,11560,3.29,999,0,705053,1957619,15568,16084,1048576,22,9549,yes,
+1000,none,snappy,default,307200,3761,1101.7,14.42,99.9,172116,56491,2200,6.31,999,0,69034,241375,17604,18132,1048576,3,10113,yes,
+1000,aes-128-gcm,snappy,default,200,1764151,336.5,13.27,100.0,40556,23398644,1003889,3.84,999,0,31078466,4136465,15772,16292,1048576,2,10802,yes,
+1000,aes-128-gcm,snappy,default,256,1659240,405.1,12.89,100.0,40544,21509250,862440,3.66,999,0,29539220,4130388,15772,18320,1048576,4,9836,yes,
+1000,aes-128-gcm,snappy,default,1024,598974,584.9,13.95,99.9,40544,8087675,336804,5.55,999,0,14615404,3790893,15848,18284,1048576,3,9864,yes,
+1000,aes-128-gcm,snappy,default,8192,117421,917.4,12.52,99.6,44668,1578838,84480,1.61,999,0,2140772,3400125,15820,16292,1048576,2,12057,yes,
+1000,aes-128-gcm,snappy,default,32768,31804,993.9,13.61,99.9,52984,451213,11982,2.60,999,0,645379,1859061,15892,18324,1048576,20,8542,yes,
+1000,aes-128-gcm,snappy,default,307200,3585,1050.2,14.45,99.7,179964,52933,2351,6.08,999,0,67821,235362,17608,18336,1048576,2,8964,yes,
+1000,aes-256-gcm,snappy,default,200,1665992,317.8,13.28,100.0,40524,21840227,936987,3.46,999,0,28288452,4228818,15844,16296,1048576,3,11441,yes,
+1000,aes-256-gcm,snappy,default,256,1606998,392.3,13.37,100.0,40508,21039574,898589,3.72,999,0,28180692,4170319,15820,18176,1048576,2,10236,yes,
+1000,aes-256-gcm,snappy,default,1024,594883,580.9,13.12,99.9,40504,7975756,329522,4.84,999,0,14890327,3782063,15772,18300,1048576,2,9674,yes,
+1000,aes-256-gcm,snappy,default,8192,117097,914.8,12.56,99.6,44676,1565599,83038,1.88,999,0,2159683,3398208,15840,16328,1048576,2,12124,yes,
+1000,aes-256-gcm,snappy,default,32768,32065,1002.0,13.79,100.0,54884,445068,17212,6.32,999,0,604795,1957418,15776,18320,1048576,4,10208,yes,
+1000,aes-256-gcm,snappy,default,307200,3598,1054.1,14.78,99.7,179540,53586,2846,4.02,999,0,66471,235554,17600,18328,1048576,1,8997,yes,
+1000,chacha20-poly1305-ietf,snappy,default,200,915716,174.7,14.19,100.0,40188,12748915,525295,5.85,999,0,26138799,3656024,15680,16204,1048576,2,10082,yes,
+1000,chacha20-poly1305-ietf,snappy,default,256,886610,216.5,12.86,99.7,40520,12025636,292666,2.84,999,0,26061408,3604853,15664,18160,1048576,23,8535,yes,
+1000,chacha20-poly1305-ietf,snappy,default,1024,436997,426.8,14.21,99.8,40404,6076715,250235,5.78,999,0,13823165,3381866,15684,18036,1048576,2,9253,yes,
+1000,chacha20-poly1305-ietf,snappy,default,8192,99891,780.4,11.88,100.0,44492,1337261,55929,4.86,999,0,2091612,3189087,15684,16196,1048576,2,11855,yes,
+1000,chacha20-poly1305-ietf,snappy,default,32768,28523,891.3,14.40,99.7,50184,405318,9325,4.13,999,0,745315,1716495,17692,18224,1048576,25,6770,yes,
+1000,chacha20-poly1305-ietf,snappy,default,307200,3239,949.0,14.65,100.0,179104,49805,1930,6.16,999,0,61542,225531,17464,18196,1048576,2,8944,yes,
 </script>
 
 <script>
@@ -1491,11 +1667,11 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
     langText: '简体中文',
     langHref: 'matrix.html',
     heading: 'libatbus Full Benchmark Matrix',
-    subtitleHtml: 'libatbus <code>4d71928</code> · 770 single-pair runs (TCP / shm:// / allocator comparison) + 480 multi-node fan-in runs (2 / 10 / 100 / 1000 nodes) · Binary units (1 KB = 1024 B, 1 MB = 1024 KB)',
+    subtitleHtml: 'libatbus <code>4d71928</code> · 850 single-pair runs (TCP / shm:// / allocator comparison) + 576 multi-node fan-in runs (2 / 10 / 100 / 1000 nodes) · Binary units (1 KB = 1024 B, 1 MB = 1024 KB)',
     scopeNote: 'Scope: These measurements cover only the underlying communication library (libatbus). Real business RPCs in atsf4g-co add observability instrumentation, richer RPC headers and coroutine dispatch, and object routing/proxy forwarding, so application RPC throughput is lower. Measure actual service capacity by replaying realistic business RPC workloads.',
     tabsAria: 'Benchmark datasets',
-    tabSingle: 'Single Pair (770 runs)',
-    tabMulti: 'Multi-Node Fan-In (480 runs)',
+    tabSingle: 'Single Pair (850 runs)',
+    tabMulti: 'Multi-Node Fan-In (576 runs)',
     lblView: 'Compare by',
     optViewConfig: 'Fixed environment, compare algorithms',
     optViewEnv: 'Fixed configuration, compare environments',
@@ -1511,7 +1687,7 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
     optMSrss: 'Sender peak RSS (MB)',
     singleRegionAria: 'Single-pair benchmark matrix',
     metricNote: 'Each cell shows QPS and payload throughput. Click any cell for detailed metrics.',
-    flagsHtml: 'Note: "Compressed size" uses the original size as 100% (for example, 24% means ~76% reduction), measured by the sender compressing the test payload at the requested level; the send path currently uses <code>kBalanced</code> (LZ4 <code>accel=6</code>, zstd <code>level 3</code>), so wire rates across levels of the same algorithm are nearly identical. ‡ 200 B is below the 1 KB compression threshold and is not compressed. † <code>shm://</code> disables encryption and compression by design (negotiated as <code>none/none</code>); all rows measure plaintext shared memory. With the 4 ms write timeout in this build, the receiver missed 1–5 messages in one WSL2 run and five Windows runs.',
+    flagsHtml: 'Note: "Compressed size" uses the original size as 100% (for example, 24% means ~76% reduction), measured by the sender compressing the test payload at the requested level; the send path currently uses <code>kBalanced</code> (LZ4 <code>accel=6</code>, zstd <code>level 3</code>; Snappy has a single level), so wire rates across levels of the same algorithm are nearly identical. ‡ 200 B is below the 1 KB compression threshold and is not compressed. † <code>shm://</code> disables encryption and compression by design (negotiated as <code>none/none</code>); all rows measure plaintext shared memory. With the 4 ms write timeout in this build, the receiver missed 1–5 messages in one WSL2 run and five Windows runs. The Snappy runs were added later on <code>4c0691c</code>; shared memory and the TCP repeats were not rerun with it.',
     lblMview: 'Compare by',
     optMvNodes: 'Fixed node count, compare algorithms',
     optMvCfg: 'Fixed configuration, compare 2 / 10 / 100 / 1000 nodes',
@@ -1531,7 +1707,7 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
     csvHeading: 'Raw CSV Downloads',
     csvLtcp: 'TCP (mimalloc)',
     csvLshm: 'Shared memory',
-    csvMulti: 'Multi-node fan-in (480 runs)',
+    csvMulti: 'Multi-node fan-in (576 runs)',
     csvWmtcp: 'TCP (mimalloc)',
     csvWtcp: 'TCP (glibc)',
     csvWshm: 'Shared memory',
@@ -1563,7 +1739,7 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
     },
     noteShm: 'shm:// disables encryption and compression by design; this row measures plaintext shared memory.',
     noteSmall: '200 B is below the 1 KB compression threshold; no compression was applied.',
-    noteBalanced: 'The send path currently packs with kBalanced (LZ4 accel=6, zstd level 3); compressed size below was measured separately at the requested level.',
+    noteBalanced: 'The send path currently packs with kBalanced (LZ4 accel=6, zstd level 3; Snappy has a single level); compressed size below was measured separately at the requested level.',
     noteMultiSmall: 'Below the 1 KB compression threshold; no compression was applied.',
     noteMultiInterval: (sec) => 'During high-fan-in saturation, a single poll() drained arriving data continuously; max sample interval was ' + sec + ' s.',
     sFields: {
@@ -1598,11 +1774,11 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
     langText: 'English',
     langHref: 'matrix.html?lang=en',
     heading: 'libatbus 完整性能对比表',
-    subtitleHtml: 'libatbus <code>4d71928</code> · 770 组单对基线（TCP / 共享内存 / 分配器对照）+ 480 组多节点汇聚（2 / 10 / 100 / 1000 节点）· 单位按 1024 进制换算（1 KB = 1024 B，1 MB = 1024 KB）',
+    subtitleHtml: 'libatbus <code>4d71928</code> · 850 组单对基线（TCP / 共享内存 / 分配器对照）+ 576 组多节点汇聚（2 / 10 / 100 / 1000 节点）· 单位按 1024 进制换算（1 KB = 1024 B，1 MB = 1024 KB）',
     scopeNote: '适用范围：本表仅反映底层通信库（libatbus）的性能上限。atsf4g-co 实际业务 RPC 包含可观测性采集、更复杂的 RPC 协议头与协程分发、对象路由与代理转发，性能会低于基础通信库；实际业务承载能力需通过模拟回放真实业务 RPC 进行压测验证。',
     tabsAria: '测试数据集',
-    tabSingle: '单对连接（770 组）',
-    tabMulti: '多节点汇聚（480 组）',
+    tabSingle: '单对连接（850 组）',
+    tabMulti: '多节点汇聚（576 组）',
     lblView: '对比方式',
     optViewConfig: '固定环境，比较算法配置',
     optViewEnv: '固定配置，比较环境与通道',
@@ -1618,7 +1794,7 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
     optMSrss: '发送端峰值 RSS（MB）',
     singleRegionAria: '单对连接性能对比',
     metricNote: '每格显示 QPS 与 payload 吞吐量。点击任意单元格可查看详细指标。',
-    flagsHtml: '说明：“压缩后体积”以原始大小为 100%（例如 24% 表示体积缩小约 76%），由发送端按请求档位单独压缩测试文本测得；当前发送路径打包固定使用 <code>kBalanced</code>（LZ4 <code>accel=6</code>、zstd <code>level 3</code>），因此同算法不同档位的线上速率基本一致。‡ 200 B 低于 1 KB 压缩阈值，实际不压缩。† <code>shm://</code> 按设计不启用加密和压缩，协商结果为 <code>none/none</code>，实测均为明文共享内存速率。测试版本的写入超时为 4 ms，WSL2 有 1 组、Windows 有 5 组各少收到 1 至 5 条消息。',
+    flagsHtml: '说明：“压缩后体积”以原始大小为 100%（例如 24% 表示体积缩小约 76%），由发送端按请求档位单独压缩测试文本测得；当前发送路径打包固定使用 <code>kBalanced</code>（LZ4 <code>accel=6</code>、zstd <code>level 3</code>；Snappy 只有一档），因此同算法不同档位的线上速率基本一致。‡ 200 B 低于 1 KB 压缩阈值，实际不压缩。† <code>shm://</code> 按设计不启用加密和压缩，协商结果为 <code>none/none</code>，实测均为明文共享内存速率。测试版本的写入超时为 4 ms，WSL2 有 1 组、Windows 有 5 组各少收到 1 至 5 条消息。Snappy 组合为后补数据，测自 <code>4c0691c</code>，没有补测 <code>shm://</code> 和复测。',
     lblMview: '对比方式',
     optMvNodes: '固定节点数，比较算法配置',
     optMvCfg: '固定配置，比较 2 / 10 / 100 / 1000 节点',
@@ -1638,7 +1814,7 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
     csvHeading: '原始 CSV 下载',
     csvLtcp: 'TCP（mimalloc）',
     csvLshm: '共享内存',
-    csvMulti: '多节点汇聚（480 组）',
+    csvMulti: '多节点汇聚（576 组）',
     csvWmtcp: 'TCP（mimalloc）',
     csvWtcp: 'TCP（glibc）',
     csvWshm: '共享内存',
@@ -1670,7 +1846,7 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
     },
     noteShm: 'shm:// 按设计不启用加密与压缩，本行实测的是明文共享内存速率。',
     noteSmall: '200 B 低于 1 KB 压缩阈值，协议栈实际未执行压缩。',
-    noteBalanced: '当前发送路径打包固定使用 kBalanced（LZ4 accel=6、zstd level 3）；下方压缩后体积为发送端按请求档位单独测得。',
+    noteBalanced: '当前发送路径打包固定使用 kBalanced（LZ4 accel=6、zstd level 3；Snappy 只有一档）；下方压缩后体积为发送端按请求档位单独测得。',
     noteMultiSmall: '低于 1 KB 压缩阈值，实际未执行压缩。',
     noteMultiInterval: (sec) => '高并发满载期间单次 poll() 持续处理已到达数据，最长采样间隔为 ' + sec + ' s。',
     sFields: {
@@ -1778,6 +1954,7 @@ nodes,crypto,compression,level,payload_size,qps,mbps,plateau_sec,receiver_cpu_pe
     'lz4/default': 'LZ4 default',
     'zstd/default': 'zstd default',
     'zstd/high-ratio': 'zstd high-ratio',
+    'snappy/default': 'Snappy',
   };
   function configLabel(crypto, compLevel) {
     if (crypto === 'none' && compLevel === 'none/default') return T.plainNone;

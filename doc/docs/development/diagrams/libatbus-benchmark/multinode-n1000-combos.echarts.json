@@ -8,7 +8,7 @@
   "aria": {
     "enabled": true,
     "label": {
-      "description": "1000 节点汇聚下各类加密与压缩组合的聚合 QPS 与聚合吞吐量，并叠加 2 节点 LZ4 与 zstd 对照线展示多发送端下的压缩瓶颈转移。"
+      "description": "1000 节点汇聚下各类加密与压缩组合的聚合 QPS 与聚合吞吐量，并叠加 2 节点 LZ4、zstd 与 Snappy 对照线展示多发送端下的压缩瓶颈转移。"
     }
   },
   "legend": {
@@ -21,7 +21,10 @@
       "LZ4（2 节点对照）",
       "zstd（1000 节点）",
       "zstd + AES-128-GCM（1000 节点）",
-      "zstd（2 节点对照）"
+      "zstd（2 节点对照）",
+      "Snappy（1000 节点）",
+      "Snappy + AES-128-GCM（1000 节点）",
+      "Snappy（2 节点对照）"
     ],
     "bottom": 4,
     "left": "center",
@@ -594,6 +597,150 @@
       },
       "itemStyle": {
         "color": "#be697e"
+      }
+    },
+    {
+      "name": "Snappy（1000 节点）",
+      "type": "line",
+      "xAxisIndex": 0,
+      "yAxisIndex": 0,
+      "data": [
+        4045032,
+        3829403,
+        778479,
+        127388,
+        33447,
+        3761
+      ],
+      "symbol": "emptyTriangle",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2.2,
+        "type": "solid",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy + AES-128-GCM（1000 节点）",
+      "type": "line",
+      "xAxisIndex": 0,
+      "yAxisIndex": 0,
+      "data": [
+        1764151,
+        1659240,
+        598974,
+        117421,
+        31804,
+        3585
+      ],
+      "symbol": "emptyDiamond",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2,
+        "type": "dashed",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy（2 节点对照）",
+      "type": "line",
+      "xAxisIndex": 0,
+      "yAxisIndex": 0,
+      "data": [
+        3967330,
+        3783642,
+        828757,
+        132978,
+        35072,
+        3880
+      ],
+      "symbol": "emptyCircle",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 1.7,
+        "type": "dotted",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy（1000 节点）",
+      "type": "line",
+      "xAxisIndex": 1,
+      "yAxisIndex": 1,
+      "data": [
+        771.5,
+        934.9,
+        760.2,
+        995.2,
+        1045.2,
+        1101.7
+      ],
+      "symbol": "emptyTriangle",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2.2,
+        "type": "solid",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy + AES-128-GCM（1000 节点）",
+      "type": "line",
+      "xAxisIndex": 1,
+      "yAxisIndex": 1,
+      "data": [
+        336.5,
+        405.1,
+        584.9,
+        917.4,
+        993.9,
+        1050.2
+      ],
+      "symbol": "emptyDiamond",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 2,
+        "type": "dashed",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
+      }
+    },
+    {
+      "name": "Snappy（2 节点对照）",
+      "type": "line",
+      "xAxisIndex": 1,
+      "yAxisIndex": 1,
+      "data": [
+        756.7,
+        923.7,
+        809.3,
+        1038.9,
+        1096,
+        1136.8
+      ],
+      "symbol": "emptyCircle",
+      "symbolSize": 6,
+      "lineStyle": {
+        "width": 1.7,
+        "type": "dotted",
+        "color": "#9a60b4"
+      },
+      "itemStyle": {
+        "color": "#9a60b4"
       }
     }
   ]

@@ -29,6 +29,8 @@ Adding senders made little difference to the total receive rate at 200 B. At 300
 
 The December 12–13, 2026 runs used a static build of libatbus `4d71928` and protocol version 6. TCP uses the low 32 bits of the payload’s XXH3-64 checksum. Shared memory (`shm://`) uses all 64 bits. The tests exercised framing, Protobuf encoding and decoding, and the handshake, including X25519 key exchange for encrypted connections.
 
+Snappy was added after the first round. Linux, WSL2 and Windows were each built and run again from `4c0691c`, which differs from `4d71928` only in the shared memory write timeout change and in Snappy support in the benchmark tools. The `shm://` and TCP repeat runs were not repeated.
+
 | Environment | CPU and memory | Compiler | Allocator | Crypto library |
 | --- | --- | --- | --- | --- |
 | Debian 13, LXC | Ryzen 9 9950X, 12 vCPUs, 24 GB | GCC 14.2, `-O3` | mimalloc 2.1.9 | OpenSSL 3.5.7 |
@@ -57,7 +59,7 @@ Sent and received counts matched in every single-pair TCP run. The `seq_gaps` an
 
 ![Plaintext TCP message rates and throughput on Linux, WSL2 and Windows](./diagrams/libatbus-benchmark/tcp-platforms.echarts.json)
 
-With mimalloc on both systems, WSL2 throughput ranged from 70% to 130% of Linux throughput in 101 of 110 cases. The largest gap was at 8 KB in plaintext, where WSL2 reached 42% of Linux throughput. Switching to glibc on WSL2 still gave about 1.3 GB/s at that size. The cause remains unclear.
+With mimalloc on both systems, WSL2 throughput ranged from 70% to 130% of Linux throughput in 121 of 130 cases. The largest gap was at 8 KB in plaintext, where WSL2 reached 42% of Linux throughput. Switching to glibc on WSL2 still gave about 1.3 GB/s at that size. The cause remains unclear.
 
 Windows reached 9% to 30% of Linux plaintext TCP throughput. Across 110 TCP configurations, the median difference between two runs was 14.5% on Windows and 5.3% on WSL2. The hosts also differed in CPU and crypto library, so the platform comparisons are approximate.
 
@@ -69,7 +71,7 @@ The same binary ran with glibc and with mimalloc loaded via `LD_PRELOAD`. Solid 
 
 The largest differences were for large, uncompressed messages. Across two glibc runs, plaintext throughput ranged from 1.41 to 1.82 GB/s at 64 KB and from 1.41 to 1.62 GB/s at 300 KB. With mimalloc, throughput reached **3.97 GB/s and 4.13 GB/s**, respectively. Peak resident memory (RSS) at the receiver increased by 6.0 to 8.1 MB.
 
-Mimalloc was faster in 97 of 110 cases against the first glibc run and in 62 against the repeat run. With compression enabled, the median difference from the glibc repeat run stayed within 11% at each payload size.
+Mimalloc was faster in 115 of 130 cases against the first glibc run and in 62 of 110 against the repeat run. With compression enabled, the median difference from the glibc repeat run stayed within 11% at each payload size.
 
 ## Encryption and compression {#crypto-compression}
 
@@ -101,10 +103,13 @@ Compression starts at a body size of 1024 B, so the 200 B and 256 B messages mar
 | None | 5.63 GB/s | 4.79 GB/s | 1.84 GB/s | 100% |
 | LZ4 | 1.34 GB/s | 1.32 GB/s | 1.12 GB/s | 43.6% |
 | zstd | 543.9 MB/s | 544.8 MB/s | 492.4 MB/s | 23.8% |
+| Snappy | 1.11 GB/s | 1.07 GB/s | 954.0 MB/s | 36.2% |
 
-![Linux TCP rates with LZ4 and zstd alone and in combination with encryption](./diagrams/libatbus-benchmark/compression-encryption.echarts.json)
+![Linux TCP rates with LZ4, zstd and Snappy alone and in combination with encryption](./diagrams/libatbus-benchmark/compression-encryption.echarts.json)
 
 LZ4 reduced the text to 43.6% of its original size. Adding AES-128-GCM reduced throughput by just 1.9% compared with LZ4 alone. Zstd reduced the text to 23.8% but processed only about 544 MB/s. The CSV records sizes measured separately at the requested level. The tested build used `kBalanced` when sending messages, so these throughput figures cannot rank compression levels.
+
+Snappy reduced the text to 36.2% and reached 1.11 GB/s, between LZ4 and zstd in both compressed size and throughput. Adding AES-128-GCM cost only 2.9%. From 1 KB to 300 KB, Snappy delivered 2.1 to 4.5 times the throughput of zstd. From 1 KB to 64 KB it was 7% to 18% slower than LZ4, and at 300 KB it was 17% faster.
 
 ## Shared memory and TCP {#shm-vs-tcp}
 
@@ -130,7 +135,7 @@ The tested build used a 4 ms write timeout. If a sender paused mid-write for lon
 
 ## Multiple senders and one receiver {#multinode-scaling}
 
-On Linux, the receiver had CPU 0 to itself. Senders shared the other 11 logical CPUs. Node counts include the receiver. Each sender had a 1 MB buffer limit at 1000 nodes and 8 MB otherwise. The 480 results cover 20 configurations, six payload sizes and four node counts. Two cases required reruns with the same settings.
+On Linux, the receiver had CPU 0 to itself. Senders shared the other 11 logical CPUs. Node counts include the receiver. Each sender had a 1 MB buffer limit at 1000 nodes and 8 MB otherwise. The 576 results cover 24 configurations, six payload sizes and four node counts. Two cases required reruns with the same settings.
 
 The table gives aggregate plaintext TCP receive rates in messages per second.
 
@@ -143,21 +148,23 @@ The table gives aggregate plaintext TCP receive rates in messages per second.
 
 ![Aggregate plaintext TCP rates and throughput for 2, 10, 100 and 1000 nodes on Linux](./diagrams/libatbus-benchmark/multinode-baseline.echarts.json)
 
-Receiver CPU usage stayed between 99.6% and 100% across all 480 runs. As the node count grew from 2 to 1000, the 200 B rate stayed between 3.95 and 4.11 million messages per second. Rates at 1 KB, 32 KB and 300 KB fell by 24%, 15% and 28%, respectively. The 8 KB rate peaked at 10 nodes.
+Receiver CPU usage stayed between 99.6% and 100% across all 576 runs. As the node count grew from 2 to 1000, the 200 B rate stayed between 3.95 and 4.11 million messages per second. Rates at 1 KB, 32 KB and 300 KB fell by 24%, 15% and 28%, respectively. The 8 KB rate peaked at 10 nodes.
 
-![Encryption and compression at 1000 nodes with dotted two-node references for LZ4 and zstd](./diagrams/libatbus-benchmark/multinode-n1000-combos.echarts.json)
+![Encryption and compression at 1000 nodes with dotted two-node references for LZ4, zstd and Snappy](./diagrams/libatbus-benchmark/multinode-n1000-combos.echarts.json)
 
 Multiple senders can compress in parallel. With `lz4@fast` and 300 KB messages, the receive rate rose from 3,400 messages per second at 2 nodes to 13,300 at 10 nodes. The receiver still decompressed on one core. At 1000 nodes the two LZ4 settings delivered 11,700 to 11,900 messages per second, below the plaintext rate of 18,500.
 
-**Saturation can delay timers on the same thread.** Across the 120 runs at 1000 nodes, receiver RSS peaked at 348.2 MB. In 106 runs, at least one sampling interval exceeded 1.5 seconds. The longest was 15.6 seconds. A single `poll()` call can keep draining incoming data across connections. Sampling and timers must wait for it to return. This interval does not measure individual message latency.
+Snappy showed no such lift. From 2 to 1000 nodes, its aggregate rate for 1 KB messages stayed between 778,000 and 829,000 messages per second, and for 300 KB messages between 3,761 and 3,880. At 1000 nodes, Snappy trailed LZ4 at every size from 1 KB up, and also trailed zstd at 32 KB and 300 KB. One explanation is that the receiver's single-core limit for decompressing Snappy is close to the compression speed of one sender, so extra senders add nothing. Why the receiver handles Snappy messages so much more slowly than LZ4 remains unexplained.
+
+**Saturation can delay timers on the same thread.** Across the 144 runs at 1000 nodes, receiver RSS peaked at 348.2 MB. In 129 runs, at least one sampling interval exceeded 1.5 seconds. The longest was 15.6 seconds. A single `poll()` call can keep draining incoming data across connections. Sampling and timers must wait for it to return. This interval does not measure individual message latency.
 
 ## Limitations {#boundaries}
 
-These runs measured one-way throughput under continuous load on one host. They did not measure P50 or P99 latency, physical networks, bidirectional traffic, multiple hops or in-process `mem://`. During a single Linux plaintext TCP run at 8 KB, the rate dropped from 463,000–610,000 to 337,000–385,000 messages per second. Small differences at this size are inconclusive.
+These runs measured one-way throughput under continuous load on one host. They did not measure P50 or P99 latency, physical networks, bidirectional traffic, multiple hops or in-process `mem://`. During a single Linux plaintext TCP run at 8 KB, the rate dropped from 463,000–610,000 to 337,000–385,000 messages per second. Small differences at this size are inconclusive. The Snappy results come from a later batch of runs, so their comparison with the first-round LZ4 and zstd results crosses batches.
 
 ## Data {#benchmark-data}
 
-The [interactive results table](pathname:///benchmarks/libatbus/matrix.html?lang=en) covers 770 single-pair and 480 multi-node runs. The WSL2 and Windows TCP repeats are separate downloads. The [full report](https://github.com/atframework/libatbus/blob/4c0691cfe612ee22ff723b1457b4884427b14709/docs/Benchmark.md) includes build and reproduction steps.
+The [interactive results table](pathname:///benchmarks/libatbus/matrix.html?lang=en) covers 850 single-pair and 576 multi-node runs. The WSL2 and Windows TCP repeats are separate downloads. The [full report](https://github.com/atframework/libatbus/blob/4c0691cfe612ee22ff723b1457b4884427b14709/docs/Benchmark.md) includes build and reproduction steps.
 
 | Platform | CSV |
 | --- | --- |
@@ -169,4 +176,4 @@ The [interactive results table](pathname:///benchmarks/libatbus/matrix.html?lang
 
 Use TCP when local traffic requires encryption. If plaintext is acceptable and most messages are at least 1 KB, try shared memory on Windows. On Linux, compare both transports at representative message sizes. Include mimalloc in tests with frequent large, uncompressed messages.
 
-Start with compression off when bandwidth is plentiful. On constrained links, test real messages to weigh LZ4’s speed against the bandwidth saved by zstd. If the receiver thread also runs time-sensitive callbacks, measure timer delays under load.
+Start with compression off when bandwidth is plentiful. On constrained links, test real messages to weigh LZ4’s speed against the bandwidth saved by zstd. Snappy fell between the two in both compressed size and throughput, and its aggregate rate did not rise with more senders. If the receiver thread also runs time-sensitive callbacks, measure timer delays under load.

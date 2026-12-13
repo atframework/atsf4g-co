@@ -29,6 +29,8 @@ title: libatbus 性能测试
 
 测试于 2026 年 12 月 12 日至 13 日运行，使用 libatbus `4d71928` 静态库和第 6 版协议。TCP 帧校验取负载 XXH3-64 的低 32 位，`shm://` 使用完整的 64 位。测试包含帧封装、Protobuf 编解码和握手，加密连接使用 X25519 交换密钥。
 
+Snappy 是首轮测试之后补测的。Linux、WSL2 和 Windows 各用 `4c0691c`（只比 `4d71928` 多出共享内存写入超时的修改和压测工具的 Snappy 支持）单独构建并单独运行，没有补测 `shm://` 和 TCP 复测。
+
 | 环境 | CPU 和内存 | 编译器 | 分配器 | 加密库 |
 | --- | --- | --- | --- | --- |
 | Debian 13，LXC | Ryzen 9 9950X，12 vCPU，24 GB | GCC 14.2，`-O3` | mimalloc 2.1.9 | OpenSSL 3.5.7 |
@@ -57,7 +59,7 @@ QPS 是接收端每秒收到的应用消息数。吞吐量按原始负载计算�
 
 ![Linux、WSL2 和 Windows 上明文 TCP 的 QPS 和吞吐量](./diagrams/libatbus-benchmark/tcp-platforms.echarts.json)
 
-Linux 和 WSL2 都用 mimalloc 时，110 组中有 101 组的 WSL2 吞吐量为 Linux 的 70% 至 130%。8 KB 明文消息的差距最大，WSL2 只有 Linux 的 42%。在 WSL2 上换用 glibc 后，8 KB 吞吐量仍在 1.3 GB/s 左右，原因尚未查明。
+Linux 和 WSL2 都用 mimalloc 时，130 组中有 121 组的 WSL2 吞吐量为 Linux 的 70% 至 130%。8 KB 明文消息的差距最大，WSL2 只有 Linux 的 42%。在 WSL2 上换用 glibc 后，8 KB 吞吐量仍在 1.3 GB/s 左右，原因尚未查明。
 
 Windows 明文 TCP 吞吐量为 Linux 的 9% 至 30%。复测全部 110 组 TCP 配置时，Windows 两次结果的偏差中位数为 14.5%，WSL2 为 5.3%。两台机器的 CPU 和加密库也不同，跨平台比较只能估计大致差距。
 
@@ -69,7 +71,7 @@ Windows 明文 TCP 吞吐量为 Linux 的 9% 至 30%。复测全部 110 组 TCP 
 
 差距最明显的是未压缩的大消息。两轮 glibc 测试中，64 KB 明文吞吐量为 1.41 至 1.82 GB/s，300 KB 为 1.41 至 1.62 GB/s。用 mimalloc 后分别达到 **3.97 GB/s 和 4.13 GB/s**，接收端峰值常驻内存（RSS）增加了 6.0 至 8.1 MB。
 
-在 110 组测试中，mimalloc 有 97 组比 glibc 首轮快，和 glibc 复测结果相比则有 62 组更快。启用压缩后，按消息大小分别比较，mimalloc 和 glibc 复测结果的差异中位数都在 11% 以内。
+在 130 组测试中，mimalloc 有 115 组比 glibc 首轮快。和 glibc 复测结果相比，110 组中有 62 组更快。启用压缩后，按消息大小分别比较，mimalloc 和 glibc 复测结果的差异中位数都在 11% 以内。
 
 ## 加密和压缩 {#crypto-compression}
 
@@ -101,10 +103,13 @@ Windows 上，8 KB 及以上消息使用 AES-GCM 时，吞吐量只有明文的 
 | 不压缩 | 5.63 GB/s | 4.79 GB/s | 1.84 GB/s | 100% |
 | LZ4 | 1.34 GB/s | 1.32 GB/s | 1.12 GB/s | 43.6% |
 | zstd | 543.9 MB/s | 544.8 MB/s | 492.4 MB/s | 23.8% |
+| Snappy | 1.11 GB/s | 1.07 GB/s | 954.0 MB/s | 36.2% |
 
-![Linux TCP 使用 LZ4、zstd 以及搭配不同加密算法时的性能](./diagrams/libatbus-benchmark/compression-encryption.echarts.json)
+![Linux TCP 使用 LZ4、zstd、Snappy 以及搭配不同加密算法时的性能](./diagrams/libatbus-benchmark/compression-encryption.echarts.json)
 
 这组文本用 LZ4 压缩后还剩 43.6%，再用 AES-128-GCM 加密，吞吐量只比单用 LZ4 低 1.9%。zstd 能压到 23.8%，但每秒只能处理约 544 MB。CSV 按指定等级单独测量压缩后的大小，测试版本发送消息时固定用 `kBalanced`，不能用表中的吞吐量判断不同压缩等级的快慢。
+
+Snappy 把这组文本压到 36.2%，吞吐量为 1.11 GB/s，压缩后大小和吞吐量都介于 LZ4 和 zstd 之间。叠加 AES-128-GCM 后，吞吐量只降低 2.9%。1 KB 至 300 KB 消息上，Snappy 的吞吐量是 zstd 的 2.1 至 4.5 倍；1 KB 至 64 KB 时比 LZ4 慢 7% 至 18%，300 KB 时比 LZ4 快 17%。
 
 ## 共享内存与 TCP {#shm-vs-tcp}
 
@@ -130,7 +135,7 @@ Windows 上，1 KB 及以上消息用共享内存时的吞吐量为 TCP 的 4.1 
 
 ## 多个发送端共用一个接收端 {#multinode-scaling}
 
-Linux 上，接收端独占 CPU 0，发送端共用其余 11 个逻辑核。节点总数包含接收端。1000 个节点时，每个发送端的缓冲区上限设为 1 MB，其余组为 8 MB。20 种配置、6 种消息大小和 4 种节点数共 480 组，其中 2 组按原配置重测后计入统计。
+Linux 上，接收端独占 CPU 0，发送端共用其余 11 个逻辑核。节点总数包含接收端。1000 个节点时，每个发送端的缓冲区上限设为 1 MB，其余组为 8 MB。24 种配置、6 种消息大小和 4 种节点数共 576 组，其中 2 组按原配置重测后计入统计。
 
 下表为明文 TCP 的总接收速率，单位为条/秒。
 
@@ -143,21 +148,23 @@ Linux 上，接收端独占 CPU 0，发送端共用其余 11 个逻辑核。节�
 
 ![Linux 上 2、10、100 和 1000 个节点的明文 TCP 总接收速率和吞吐量](./diagrams/libatbus-benchmark/multinode-baseline.echarts.json)
 
-480 组测试中，接收端的 CPU 占用都在 99.6% 至 100% 之间。节点数从 2 增至 1000 时，200 B 消息的 QPS 保持在 395 万至 411 万之间，1 KB、32 KB 和 300 KB 消息的 QPS 分别下降 24%、15% 和 28%。8 KB 在 10 个节点时最快。
+576 组测试中，接收端的 CPU 占用都在 99.6% 至 100% 之间。节点数从 2 增至 1000 时，200 B 消息的 QPS 保持在 395 万至 411 万之间，1 KB、32 KB 和 300 KB 消息的 QPS 分别下降 24%、15% 和 28%。8 KB 在 10 个节点时最快。
 
-![1000 个节点的加密和压缩测试，点线为 2 个节点的 LZ4 和 zstd 结果](./diagrams/libatbus-benchmark/multinode-n1000-combos.echarts.json)
+![1000 个节点的加密和压缩测试，点线为 2 个节点的 LZ4、zstd 和 Snappy 结果](./diagrams/libatbus-benchmark/multinode-n1000-combos.echarts.json)
 
 多个发送端可以并行压缩。用 `lz4@fast` 发送 300 KB 消息时，总接收速率从 2 个节点的每秒 3400 条升至 10 个节点的 1.33 万条。接收端仍要用一个核解压。1000 个节点时，两种 LZ4 配置每秒收到 1.17 万至 1.19 万条，低于明文的 1.85 万条。
 
-**满载会推迟同线程的定时器。** 1000 个节点的 120 组测试中，接收端峰值 RSS 最高为 348.2 MB。有 106 组出现过超过 1.5 秒的采样间隔，最长达 15.6 秒。一次 `poll()` 会持续处理各连接上已到达的数据，返回事件循环后才能采样和执行定时器。这个间隔不能当作单条消息的延迟。
+Snappy 没有出现这种抬升。节点数从 2 增至 1000 时，1 KB 消息的总接收速率在每秒 77.8 万至 82.9 万条之间，300 KB 消息在每秒 3761 至 3880 条之间。1000 个节点时，Snappy 在 1 KB 及以上各档都低于 LZ4，32 KB 和 300 KB 还低于 zstd。一种解释是接收端解压 Snappy 的单核上限与单个发送端的压缩速度相近，多出的发送端用不上。接收端处理 Snappy 压缩消息为什么比 LZ4 慢这么多，原因尚未查明。
+
+**满载会推迟同线程的定时器。** 1000 个节点的 144 组测试中，接收端峰值 RSS 最高为 348.2 MB。有 129 组出现过超过 1.5 秒的采样间隔，最长达 15.6 秒。一次 `poll()` 会持续处理各连接上已到达的数据，返回事件循环后才能采样和执行定时器。这个间隔不能当作单条消息的延迟。
 
 ## 测试局限 {#boundaries}
 
-测试只测了同机单向满载吞吐量，未测 P50 或 P99 延迟、跨机网络、双向并发、多跳转发和进程内 `mem://`。Linux 的 8 KB 明文 TCP 测试中，接收速率在同一次运行内从每秒 46.3 万至 61 万条降到 33.7 万至 38.5 万条，不能据此判断小幅差异。
+测试只测了同机单向满载吞吐量，未测 P50 或 P99 延迟、跨机网络、双向并发、多跳转发和进程内 `mem://`。Linux 的 8 KB 明文 TCP 测试中，接收速率在同一次运行内从每秒 46.3 万至 61 万条降到 33.7 万至 38.5 万条，不能据此判断小幅差异。Snappy 的数据来自后补的另一批测试，和首轮的 LZ4、zstd 结果不是同一批次。
 
 ## 原始数据 {#benchmark-data}
 
-[交互式性能对比表](pathname:///benchmarks/libatbus/matrix.html)包含 770 组单对测试和 480 组多节点测试。WSL2 和 Windows 的两份 TCP 复测数据单独列出。构建和复现步骤见[完整报告](https://github.com/atframework/libatbus/blob/4c0691cfe612ee22ff723b1457b4884427b14709/docs/Benchmark.md)。
+[交互式性能对比表](pathname:///benchmarks/libatbus/matrix.html)包含 850 组单对测试和 576 组多节点测试。WSL2 和 Windows 的两份 TCP 复测数据单独列出。构建和复现步骤见[完整报告](https://github.com/atframework/libatbus/blob/4c0691cfe612ee22ff723b1457b4884427b14709/docs/Benchmark.md)。
 
 | 平台 | CSV |
 | --- | --- |
@@ -169,4 +176,4 @@ Linux 上，接收端独占 CPU 0，发送端共用其余 11 个逻辑核。节�
 
 同机通信需要加密时用 TCP。允许明文时，Windows 上以 1 KB 及以上消息为主的服务可优先试用共享内存。Linux 上先按实际消息大小比较两种通道，大量收发未压缩的大消息时也可测试 mimalloc。
 
-带宽充足时，建议先关闭压缩。带宽受限时，用实际报文比较 LZ4 的处理速度和 zstd 节省的带宽。若接收线程还要按时执行定时器，压测时应同时记录定时器延迟。
+带宽充足时，建议先关闭压缩。带宽受限时，用实际报文比较 LZ4 的处理速度和 zstd 节省的带宽。Snappy 的压缩后大小和吞吐量都介于两者之间，总接收速率也不随发送端增加而提升。若接收线程还要按时执行定时器，压测时应同时记录定时器延迟。
