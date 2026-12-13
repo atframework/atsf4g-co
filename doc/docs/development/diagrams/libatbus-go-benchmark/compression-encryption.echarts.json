@@ -8,7 +8,7 @@
   "aria": {
     "enabled": true,
     "label": {
-      "description": "libatbus-go 在 Linux TCP 下无压缩、snappy、lz4、zlib 和 zstd 单独使用及叠加 AES-128-GCM 的 QPS 与吞吐量。"
+      "description": "Linux TCP 下四种压缩算法的 QPS 和吞吐量，另列出不压缩、snappy 和 lz4 搭配 AES-128-GCM 的结果。"
     }
   },
   "legend": {
@@ -167,11 +167,11 @@
       "xAxisIndex": 0,
       "yAxisIndex": 0,
       "data": [
-        919243,
-        597441,
-        207007,
-        30042,
-        6669
+        2675841,
+        1967617,
+        454837,
+        74485,
+        19186
       ],
       "symbol": "circle",
       "symbolSize": 6,
@@ -190,11 +190,11 @@
       "xAxisIndex": 0,
       "yAxisIndex": 0,
       "data": [
-        664016,
-        419825,
-        154235,
-        19599,
-        4294
+        805940,
+        663189,
+        291649,
+        47898,
+        9667
       ],
       "symbol": "triangle",
       "symbolSize": 6,
@@ -213,11 +213,11 @@
       "xAxisIndex": 0,
       "yAxisIndex": 0,
       "data": [
-        957877,
-        374944,
-        90344,
-        12333,
-        2256
+        2591962,
+        442439,
+        97613,
+        13562,
+        2374
       ],
       "symbol": "circle",
       "symbolSize": 6,
@@ -236,11 +236,11 @@
       "xAxisIndex": 0,
       "yAxisIndex": 0,
       "data": [
-        672740,
-        317894,
-        84929,
-        11679,
-        2180
+        794730,
+        370479,
+        90835,
+        12639,
+        2311
       ],
       "symbol": "triangle",
       "symbolSize": 6,
@@ -259,11 +259,11 @@
       "xAxisIndex": 0,
       "yAxisIndex": 0,
       "data": [
-        922624,
-        313088,
-        75148,
-        9133,
-        1355
+        2569304,
+        362289,
+        78483,
+        10068,
+        1483
       ],
       "symbol": "rect",
       "symbolSize": 6,
@@ -282,11 +282,11 @@
       "xAxisIndex": 0,
       "yAxisIndex": 0,
       "data": [
-        669860,
-        268078,
-        70699,
-        8893,
-        1340
+        806577,
+        320369,
+        73072,
+        9425,
+        1409
       ],
       "symbol": "diamond",
       "symbolSize": 6,
@@ -305,11 +305,11 @@
       "xAxisIndex": 0,
       "yAxisIndex": 0,
       "data": [
-        934676,
-        7176,
-        7524,
-        1867,
-        452
+        2592120,
+        87623,
+        24256,
+        2712,
+        521
       ],
       "symbol": "emptyRect",
       "symbolSize": 6,
@@ -328,11 +328,11 @@
       "xAxisIndex": 0,
       "yAxisIndex": 0,
       "data": [
-        900069,
-        4469,
-        4118,
-        1577,
-        565
+        2635004,
+        122194,
+        33558,
+        4816,
+        879
       ],
       "symbol": "emptyCircle",
       "symbolSize": 6,
@@ -351,11 +351,11 @@
       "xAxisIndex": 1,
       "yAxisIndex": 1,
       "data": [
-        175.3,
-        583.4,
-        1617.2,
-        1877.6,
-        1953.8
+        510.4,
+        1921.5,
+        3553.4,
+        4655.3,
+        5620.8
       ],
       "symbol": "circle",
       "symbolSize": 6,
@@ -374,11 +374,11 @@
       "xAxisIndex": 1,
       "yAxisIndex": 1,
       "data": [
-        126.7,
-        410,
-        1205,
-        1224.9,
-        1258
+        153.7,
+        647.6,
+        2278.5,
+        2993.6,
+        2832.1
       ],
       "symbol": "triangle",
       "symbolSize": 6,
@@ -397,11 +397,11 @@
       "xAxisIndex": 1,
       "yAxisIndex": 1,
       "data": [
-        182.7,
-        366.2,
-        705.8,
-        770.8,
-        661.1
+        494.4,
+        432.1,
+        762.6,
+        847.6,
+        695.4
       ],
       "symbol": "circle",
       "symbolSize": 6,
@@ -420,11 +420,11 @@
       "xAxisIndex": 1,
       "yAxisIndex": 1,
       "data": [
-        128.3,
-        310.4,
-        663.5,
-        729.9,
-        638.7
+        151.6,
+        361.8,
+        709.6,
+        790,
+        677.1
       ],
       "symbol": "triangle",
       "symbolSize": 6,
@@ -443,11 +443,11 @@
       "xAxisIndex": 1,
       "yAxisIndex": 1,
       "data": [
-        176,
-        305.8,
-        587.1,
-        570.8,
-        397
+        490.1,
+        353.8,
+        613.2,
+        629.3,
+        434.5
       ],
       "symbol": "rect",
       "symbolSize": 6,
@@ -466,11 +466,11 @@
       "xAxisIndex": 1,
       "yAxisIndex": 1,
       "data": [
-        127.8,
-        261.8,
-        552.3,
-        555.8,
-        392.6
+        153.8,
+        312.9,
+        570.9,
+        589.1,
+        412.8
       ],
       "symbol": "diamond",
       "symbolSize": 6,
@@ -489,11 +489,11 @@
       "xAxisIndex": 1,
       "yAxisIndex": 1,
       "data": [
-        178.3,
-        7,
-        58.8,
-        116.7,
-        132.5
+        494.4,
+        85.6,
+        189.5,
+        169.5,
+        152.5
       ],
       "symbol": "emptyRect",
       "symbolSize": 6,
@@ -512,11 +512,11 @@
       "xAxisIndex": 1,
       "yAxisIndex": 1,
       "data": [
-        171.7,
-        4.4,
-        32.2,
-        98.6,
-        165.6
+        502.6,
+        119.3,
+        262.2,
+        301,
+        257.6
       ],
       "symbol": "emptyCircle",
       "symbolSize": 6,
