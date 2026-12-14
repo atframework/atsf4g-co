@@ -426,25 +426,55 @@ TRADE_SDK_COMMON_API void normalize(std::unordered_map<int32_t, std::vector<int6
 
 TRADE_SDK_COMMON_API bool initialize_product_label_and_custom_index(
     const atfw::trade::DTradeMarketProductKey &product_key, atfw::trade::DTradeOrderTicketLabel &label,
-    std::unordered_map<int32_t, std::vector<int64_t>> & /*custom_index*/) {
+    std::unordered_map<int32_t, std::vector<int64_t>> &custom_index) {
   auto product_cfg =
       excel::get_ExcelTradeCommodity_by_id_market_id(product_key.trade_product_id(), product_key.trade_market_id());
-  if (!product_cfg) {
+  if (product_cfg == nullptr) {
     return false;
   }
-
-  // TODO(any): 这个接口需要业务层接入，后面考虑移植到其他模块中
   auto item_cfg = excel::get_ExcelItemType_by_type_id(product_cfg->item_id());
-  if (!item_cfg) {
+  if (item_cfg == nullptr) {
     return false;
   }
 
+  label.Clear();
   label.set_major_index_type(item_cfg->major_type());
   label.set_minor_index_type(item_cfg->minor_type());
   label.set_rarity(item_cfg->rarity());
+  label.set_recommend_score(item_cfg->score());
 
-  // TODO(any): custom_index 里可以补充职业限定、装备子类型等？
+  // 业务扩展的索引类型和值在这里统一填充，示例商品没有额外分类。
+  custom_index.clear();
   return true;
+}
+
+TRADE_SDK_COMMON_API bool initialize_product_label_and_custom_index(
+    const atfw::trade::DTradeMarketProductKey &product_key, atfw::trade::DTradeOrderTicketDetail &detail) {
+  std::unordered_map<int32_t, std::vector<int64_t>> custom_index;
+  auto &label = *detail.mutable_label();
+  if (!initialize_product_label_and_custom_index(product_key, label, custom_index)) {
+    return false;
+  }
+  normalize(label);
+  normalize(custom_index);
+  assign_custom_index(custom_index, *detail.mutable_custom_index_type());
+  return true;
+}
+
+TRADE_SDK_COMMON_API void assign_custom_index(
+    const std::unordered_map<int32_t, std::vector<int64_t>> &custom_index,
+    google::protobuf::RepeatedPtrField<atfw::trade::DTradeIndexCustomTypeKey> &output) {
+  output.Clear();
+  output.Reserve(static_cast<int>(custom_index.size()));
+  for (const auto &entry : custom_index) {
+    auto *group = output.Add();
+    group->set_type_id(entry.first);
+    group->mutable_type_value()->Add(entry.second.begin(), entry.second.end());
+  }
+  std::sort(output.begin(), output.end(),
+            [](const atfw::trade::DTradeIndexCustomTypeKey &left, const atfw::trade::DTradeIndexCustomTypeKey &right) {
+              return left.type_id() < right.type_id();
+            });
 }
 
 TRADE_SDK_COMMON_API bool product_key_is_valid(const atfw::trade::DTradeMarketProductKey &key) {

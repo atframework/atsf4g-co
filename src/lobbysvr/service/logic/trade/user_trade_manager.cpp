@@ -465,6 +465,7 @@ void user_trade_manager::clear_publish_order_data(trade_order_publish_data& trad
   auto& detail = *trade_ticket_detail.mutable_ticket_detail();
   // 抹除无用数据
   detail.mutable_detail()->clear_label();
+  detail.mutable_detail()->clear_custom_index_type();
   detail.mutable_detail()->clear_publisher();
   detail.mutable_detail()->clear_confirmation();
   detail.mutable_detail()->clear_item_data();
@@ -800,10 +801,17 @@ int32_t user_trade_manager::get_item_data_from_basic(
       return PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
     }
     auto entry = container->find_entry(basic);
-    if (nullptr == entry) {
+    if (nullptr == entry || entry->item_instance().item_basic().type_id() != basic.type_id() ||
+        entry->item_instance().item_basic().guid() != basic.guid()) {
       return PROJECT_NAMESPACE_ID::EN_ERR_ITEM_NOT_FOUND;
     }
-    protobuf_copy_message(*out.Add(), entry->item_instance());
+    if (basic.count() <= 0) {
+      return PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
+    }
+    // 道具属性来自容器，订单数量必须与实际扣除的数量一致。
+    auto* item = out.Add();
+    protobuf_copy_message(*item, entry->item_instance());
+    item->mutable_item_basic()->set_count(basic.count());
   }
   return PROJECT_NAMESPACE_ID::EN_SUCCESS;
 }

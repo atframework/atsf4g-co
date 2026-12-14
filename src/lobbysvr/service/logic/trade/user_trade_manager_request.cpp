@@ -21,11 +21,13 @@
 #include <config/excel_config_const_index.h>
 
 #include <Trade/Trade.h>
+#include <logic/item/user_item_container_manager.h>
 #include <logic/item/user_item_manager.h>
 #include <rpc/rpc_async_invoke.h>
 #include <rpc/rpc_context.h>
 #include <rpc/trade/search.h>
 #include <trade/sharding.h>
+#include <trade/trade_algorithm.h>
 #include <trade/trade_rpc.h>
 
 #include <algorithm>
@@ -39,29 +41,18 @@
 #include "logic/trade/global_trade_cache_manager.h"
 
 namespace {
-// 构造仅含类型与数量的道具基础信息（交易行货币、成本等虚拟道具）
-inline void fill_item_basic(PROJECT_NAMESPACE_ID::DItemBasic& out, int32_t type_id, int64_t count) {
+// 扣款需要本玩家的容器位置，订单中的货币快照只记录类型和数量。
+inline void fill_currency_cost(user& owner, PROJECT_NAMESPACE_ID::DItemBasic& out, int32_t type_id, int64_t count) {
   out.set_type_id(type_id);
   out.set_count(count);
+  auto* position = out.mutable_position();
+  position->set_container_guid(owner.get_user_item_container_manager().get_virtual_inventory_container_guid());
+  position->mutable_grid_position()->set_virtual_inventory(true);
 }
 
 inline void fill_item_basic(PROJECT_NAMESPACE_ID::DItemInstance& out, int32_t type_id, int64_t count) {
   out.mutable_item_basic()->set_type_id(type_id);
   out.mutable_item_basic()->set_count(count);
-}
-
-// 商品标签：大类取道具模板的 EnItemType，稀有度由后续业务补充
-inline bool create_ticket_label(const PROJECT_NAMESPACE_ID::DItemInstance& item,
-                                atframework::trade::DTradeOrderTicketLabel& out) {
-  auto item_type_option = ItemAlgorithmTypeOption::GetItemType(item.item_basic().type_id());
-  if (nullptr == item_type_option) {
-    return false;
-  }
-
-  out.Clear();
-  out.set_major_index_type(static_cast<int32_t>(item_type_option->item_type));
-  out.set_minor_index_type(0);
-  return true;
 }
 
 // 多个道具基础信息是否可以在不触发堆叠上限的前提下合并为一单：
@@ -208,8 +199,7 @@ rpc::result_code_type user_trade_manager::trade_purchase_order_publish(
   }
 
   google::protobuf::RepeatedPtrField<PROJECT_NAMESPACE_ID::DItemBasic> origin_cost_item;
-  auto origin_cost_item_ptr = origin_cost_item.Add();
-  fill_item_basic(*origin_cost_item_ptr, currency_type, price);
+  fill_currency_cost(*owner_, *origin_cost_item.Add(), currency_type, price);
 
   PROJECT_NAMESPACE_ID::DItemInstance cost_item;
   fill_item_basic(cost_item, currency_type, price);
@@ -468,7 +458,7 @@ rpc::result_code_type user_trade_manager::trade_sales_order_publish(
   profile.set_price_max(current_max_price);
 
   atframework::trade::DTradeOrderTicketDetail& detail_data = *publish_data.mutable_ticket_detail()->mutable_detail();
-  if (!create_ticket_label(detail_data.item_data(), *detail_data.mutable_label())) {
+  if (!atframework::trade_api::initialize_product_label_and_custom_index(trade_product_key, detail_data)) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_CREATE_LABEL_FAILED);
   }
 
@@ -784,8 +774,7 @@ rpc::result_code_type user_trade_manager::trade_bid_order_publish(
   int32_t currency_type = market_row->currency_type();
 
   google::protobuf::RepeatedPtrField<PROJECT_NAMESPACE_ID::DItemBasic> origin_cost_item;
-  auto origin_cost_item_ptr = origin_cost_item.Add();
-  fill_item_basic(*origin_cost_item_ptr, currency_type, price);
+  fill_currency_cost(*owner_, *origin_cost_item.Add(), currency_type, price);
 
   PROJECT_NAMESPACE_ID::DItemInstance cost_item;
   fill_item_basic(cost_item, currency_type, price);
@@ -1076,7 +1065,7 @@ rpc::result_code_type user_trade_manager::trade_auction_order_publish(
   profile.set_price_max(current_max_price);
 
   atframework::trade::DTradeOrderTicketDetail& detail_data = *publish_data.mutable_ticket_detail()->mutable_detail();
-  if (!create_ticket_label(detail_data.item_data(), *detail_data.mutable_label())) {
+  if (!atframework::trade_api::initialize_product_label_and_custom_index(trade_product_key, detail_data)) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_CREATE_LABEL_FAILED);
   }
 
@@ -1250,7 +1239,7 @@ rpc::result_code_type user_trade_manager::trade_auction_fetch_order_info(
               ->mutable_meta()
               ->mutable_auction_order()
               ->mutable_auction_order_meta()
-              ->set_current_price(ret_data.order().meta().auction_order().auction_order_meta().current_price());
+              ->set_current_price(ticket_ptr->meta().auction_order().auction_order_meta().current_price());
         }
       }
     }
@@ -1281,13 +1270,17 @@ rpc::result_code_type user_trade_manager::trade_auction_index(rpc::context& ctx,
   }
 
   if (req.search_rule_type_id() != 0) {
-    auto commodity_row =
-        excel::get_ExcelTradeCommodity_by_id_market_id(req.search_rule_type_id(), req.search_rule().trade_market_id());
+    const int32_t market_id = req.search_rule().trade_market_id();
+    auto commodity_row = excel::get_ExcelTradeCommodity_by_id_market_id(req.search_rule_type_id(), market_id);
+    if (commodity_row == nullptr) {
+      // 同一道具在本市场的多个商品共用道具分类。
+      commodity_row = excel::get_ExcelTradeCommodity_by_market_id_item_id(market_id, req.search_rule_type_id(), 0);
+    }
     if (commodity_row == nullptr) {
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_PRODUCT_NOT_FOUND_IN_TABLE);
     }
 
-    auto item_row = excel::get_ExcelItemType_by_type_id(req.search_rule_type_id());
+    auto item_row = excel::get_ExcelItemType_by_type_id(commodity_row->item_id());
     if (item_row == nullptr) {
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM);
     }

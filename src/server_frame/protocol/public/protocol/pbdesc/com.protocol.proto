@@ -504,7 +504,6 @@ service LobbysvrClientService {
       module_name: "trade"
       api_name: "拍卖 买物品发布"
       frequency_limit: { frequency_limit_ms: 3000 frequency_limit_count: 3 }
-      disable: true
     };
   };
 
@@ -513,7 +512,6 @@ service LobbysvrClientService {
       module_name: "trade"
       api_name: "拍卖 卖物品发布"
       frequency_limit: { frequency_limit_ms: 3000 frequency_limit_count: 3 }
-      disable: true
     };
   };
 
@@ -522,7 +520,6 @@ service LobbysvrClientService {
       module_name: "trade"
       api_name: "拍卖 拉取订单详情"
       frequency_limit: { frequency_limit_ms: 1000 frequency_limit_count: 10 }
-      disable: true
     };
   };
 
@@ -531,7 +528,6 @@ service LobbysvrClientService {
       module_name: "trade"
       api_name: "拍卖 索引订单"
       frequency_limit: { frequency_limit_ms: 20000 frequency_limit_count: 60 }
-      disable: true
     };
   };
 
@@ -573,7 +569,6 @@ service LobbysvrClientService {
       module_name: "trade"
       api_name: "拍卖 推荐"
       frequency_limit: { frequency_limit_ms: 10000 frequency_limit_count: 20 }
-      disable: true
     };
   };
 

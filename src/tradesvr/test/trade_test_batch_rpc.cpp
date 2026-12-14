@@ -176,6 +176,32 @@ CASE_TEST(trade_sdk, search_view_bound_exclude_distinguishes_price_mode_and_rari
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_sdk, custom_index_assignment_replaces_all_types_and_preserves_int64_values) {
+  atfw::trade::DTradeOrderTicketDetail detail;
+  detail.add_custom_index_type()->set_type_id(99);
+  const int64_t large_value = int64_t{1} << 40;
+  std::unordered_map<int32_t, std::vector<int64_t>> indexes{{42, {large_value, -3}}, {7, {900}}};
+  atfw::trade_api::normalize(indexes);
+  atfw::trade_api::assign_custom_index(indexes, *detail.mutable_custom_index_type());
+  CASE_EXPECT_EQ(2, detail.custom_index_type_size());
+  if (detail.custom_index_type_size() == 2) {
+    const auto& first = detail.custom_index_type(0);
+    const auto& second = detail.custom_index_type(1);
+    CASE_EXPECT_EQ(7, first.type_id());
+    CASE_EXPECT_EQ(1, first.type_value_size());
+    if (first.type_value_size() == 1) CASE_EXPECT_EQ(900, first.type_value(0));
+    CASE_EXPECT_EQ(42, second.type_id());
+    CASE_EXPECT_EQ(2, second.type_value_size());
+    if (second.type_value_size() == 2) {
+      CASE_EXPECT_EQ(-3, second.type_value(0));
+      CASE_EXPECT_EQ(large_value, second.type_value(1));
+    }
+  }
+  atfw::trade_api::assign_custom_index({}, *detail.mutable_custom_index_type());
+  CASE_EXPECT_TRUE(detail.custom_index_type().empty());
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_sdk, custom_index_view_key_match) {
   atfw::trade::DTradeOrderTicketSearchRule rule;
   rule.set_major_index_type(11);

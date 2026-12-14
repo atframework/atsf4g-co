@@ -33,12 +33,16 @@ static bool init_user_item_container_manager_handle() {
       [](rpc::context&, PROJECT_NAMESPACE_ID::SCUserGetInfoRsp& rsp, user& user_inst) {
         user_inst.get_user_item_container_manager().dump_virtual_inventory(*rsp.mutable_user_virtual_inventory());
       });
-  PROJECT_NAMESPACE_ID::EnItemType item_types[] = {PROJECT_NAMESPACE_ID::EN_ITEM_TYPE_COIN,
-                                                   PROJECT_NAMESPACE_ID::EN_ITEM_TYPE_VIRTUAL};
+  const PROJECT_NAMESPACE_ID::EnItemType item_types[] = {PROJECT_NAMESPACE_ID::EN_ITEM_TYPE_COIN,
+                                                         PROJECT_NAMESPACE_ID::EN_ITEM_TYPE_VIRTUAL,
+                                                         PROJECT_NAMESPACE_ID::EN_ITEM_TYPE_ITEM};
   user_item_manager::register_item_type_handler(
       item_types, atfw::component::memory::stl::make_strong_rc<user_container_item_operation_handler>());
+  // 普通道具按指定格子操作，不能自动分配到虚拟仓库。
+  const PROJECT_NAMESPACE_ID::EnItemType virtual_types[] = {PROJECT_NAMESPACE_ID::EN_ITEM_TYPE_COIN,
+                                                            PROJECT_NAMESPACE_ID::EN_ITEM_TYPE_VIRTUAL};
   user_item_container_manager::register_find_position_handle(
-      item_types,
+      virtual_types,
       [](rpc::context&, user& user_inst,
          google::protobuf::RepeatedPtrField<PROJECT_NAMESPACE_ID::DItemInstance>& data) -> bool {
         google::protobuf::RepeatedPtrField<PROJECT_NAMESPACE_ID::DItemBasic> empty;

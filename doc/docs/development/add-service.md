@@ -63,8 +63,26 @@ generate_for_pb_add_ss_service(
 各进程直接链接的 SDK 见 `src/tradesvr/service/CMakeLists.txt`。
 各进程在自己的 `service/<role>/app/trade_<role>_main.cpp` 中定义 `main_module`。
 该模块负责注册服务端 handler，也是该进程的生命周期扩展点。
-当前请求/响应 RPC 返回 `EN_ERR_NOT_IMPLEMENTED`，单向 RPC 沿用无响应语义。
-业务 action 位于各自的 `service/<role>/logic/action/`。
+业务 action 位于各自的 `service/<role>/logic/action/`。单向 RPC 不返回响应。
+
+客户端通过 `LobbysvrClientService` 的 `trade_auction_order_publish` 挂单，通过
+`trade_bid_order_publish` 竞价或一口价购买。卖家可用 `trade_order_cancel` 撤销尚无人出价的订单。
+`trade_auction_fetch_order_info`、`trade_auction_index` 和 `trade_auction_recommend_order_ticket`
+分别用于拉取详情、分类搜索和推荐。
+
+竞价和预购从玩家的虚拟仓库扣款，领取货币时可以省略目标位置。普通道具需要接入方注册
+格子容器并提供道具的格子配置。挂单时指定来源格子和数量，领取成交或撤单退回的道具时
+用 `target_position` 指定接收方的格子。示例大厅默认只初始化虚拟仓库。
+
+在 `resource/ExcelTables/TradeMarket.xlsx` 的 `Commodity` 表中，用 `item_id` 关联
+`Item.xlsx` 的 `type_id`。挂单和商品索引共用道具的 `major_type`、`minor_type`、`rarity` 和
+`score`，只有正分参与评分推荐。分类搜索的 `search_rule_type_id` 优先匹配本市场的商品 ID，
+找不到时再匹配本市场的道具类型 ID。传 0 时直接使用 `search_rule` 中的分类。不限最高价时将
+`max_price` 设为 `-1`。
+
+大厅发布同质化卖单和拍卖卖单时，与索引服共用 `initialize_product_label_and_custom_index`。
+业务需要额外分类时，在该函数中按索引类型填入一个或多个值。大厅将这些值写入
+`DTradeOrderTicketDetail.custom_index_type`，搜索和推荐使用相同的类型和值。示例商品不预设自定义索引。
 
 每个进程在 `install/cloud-native/charts/tradesvr-<role>/` 下有独立 chart。默认本地部署的第 9 组
 配置各角色的实例。类型 ID 跟随 `svr.hpa.config.proto` 中 `logic_discovery_selector_cfg`

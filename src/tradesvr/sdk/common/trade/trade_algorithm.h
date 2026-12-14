@@ -101,6 +101,14 @@ TRADE_SDK_COMMON_API bool initialize_product_label_and_custom_index(
     const atfw::trade::DTradeMarketProductKey &product_key, atfw::trade::DTradeOrderTicketLabel &label,
     std::unordered_map<int32_t, std::vector<int64_t>> &custom_index);
 
+// 挂单时将与商品索引相同的标签和自定义索引写入订单详情。
+TRADE_SDK_COMMON_API bool initialize_product_label_and_custom_index(
+    const atfw::trade::DTradeMarketProductKey &product_key, atfw::trade::DTradeOrderTicketDetail &detail);
+
+TRADE_SDK_COMMON_API void assign_custom_index(
+    const std::unordered_map<int32_t, std::vector<int64_t>> &custom_index,
+    google::protobuf::RepeatedPtrField<atfw::trade::DTradeIndexCustomTypeKey> &output);
+
 TRADE_SDK_COMMON_API bool product_key_is_valid(const atfw::trade::DTradeMarketProductKey &key);
 
 TRADE_SDK_COMMON_API bool price_key_is_valid(const atfw::trade::DTradeStandardPriceKey &key);

@@ -62,8 +62,29 @@ Each role SDK links its RPC protocol and depends on `sdk::trade-common-sdk`. The
 protocol, and its algorithms live under `src/tradesvr/sdk/common/trade/`.
 The direct SDK dependencies for each process are declared in `src/tradesvr/service/CMakeLists.txt`.
 Each process defines its own `main_module` in `service/<role>/app/trade_<role>_main.cpp` for handler registration
-and process-specific lifecycle hooks. Request/response RPCs currently return `EN_ERR_NOT_IMPLEMENTED`.
-One-way RPCs retain their no-response behavior. Add business logic in the role's `service/<role>/logic/action/` directory.
+and process-specific lifecycle hooks. Add business logic in the role's `service/<role>/logic/action/` directory.
+One-way RPCs return no response.
+
+Clients list auctions through `LobbysvrClientService` using `trade_auction_order_publish` and bid or buy out an
+auction using `trade_bid_order_publish`. Sellers can use `trade_order_cancel` before anyone bids.
+Use `trade_auction_fetch_order_info` for details, `trade_auction_index` for category searches, and
+`trade_auction_recommend_order_ticket` for recommendations.
+
+Bids and purchase orders debit the player's virtual inventory. Clients can omit the target position when
+claiming currency. For ordinary items, register a grid container and provide the item's grid configuration.
+Specify the source cell and quantity when listing an item. Set `target_position` to the recipient's cell when
+claiming a purchase or a returned item. The sample lobby initializes only the virtual inventory by default.
+
+In the `Commodity` sheet of `resource/ExcelTables/TradeMarket.xlsx`, map `item_id` to `type_id` in `Item.xlsx`.
+Listings and the product index share the item's `major_type`, `minor_type`, `rarity`, and `score`. Only positive
+scores qualify for score-based recommendations. Category searches resolve `search_rule_type_id` first as a
+product ID and then as an item type ID in the same market. Pass 0 to use the category in `search_rule` directly.
+Set `max_price` to `-1` for no upper price limit.
+
+The lobby and the index service share `initialize_product_label_and_custom_index` for both homogeneous sales
+and auction listings. To add a custom category, populate one or more values per index type in that function.
+The lobby stores them in `DTradeOrderTicketDetail.custom_index_type`. Search and recommendation filters use
+the same types and values. The sample products define no custom indexes.
 
 Each process has a chart under `install/cloud-native/charts/tradesvr-<role>/`. Group 9 in the default local deployment
 defines the instances for each role. The type IDs match the `logic_discovery_selector_cfg` field numbers in

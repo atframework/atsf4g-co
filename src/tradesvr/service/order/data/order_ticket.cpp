@@ -549,7 +549,6 @@ int32_t order_ticket::load(rpc::context& ctx,
 
   protobuf_copy_message(label_, immutable_db_data.order_ticket_data_immutable().label());
   atfw::trade_api::normalize(label_);
-  atfw::trade_api::normalize(label_custom_index_);
 
   meta_.set_label_cache_rarity(label_.rarity());
   meta_.set_recommend_score(label_.recommend_score());
@@ -568,6 +567,7 @@ int32_t order_ticket::load(rpc::context& ctx,
         data.emplace_back(tag_value);
       }
     }
+    atfw::trade_api::normalize(label_custom_index_);
   }
 
   std::vector<order_ticket_wal_publisher_type::log_pointer> storage;
@@ -740,17 +740,7 @@ int32_t order_ticket::dump_mutable(rpc::context& ctx, atfw::trade::DTradeOrderTi
 int32_t order_ticket::dump_immutable(atfw::trade::DTradeOrderTicketDetailImmutable& immutable_detail) {
   protobuf_copy_message(*immutable_detail.mutable_item_data(), item_);
   protobuf_copy_message(*immutable_detail.mutable_label(), label_);
-  immutable_detail.mutable_custom_index_type()->Reserve(static_cast<int>(label_custom_index_.size()));
-  for (const auto& custom_index : label_custom_index_) {
-    auto* output = immutable_detail.add_custom_index_type();
-    if (nullptr == output) {
-      continue;
-    }
-    output->set_type_id(custom_index.first);
-    for (int64_t value : custom_index.second) {
-      output->add_type_value(value);
-    }
-  }
+  atfw::trade_api::assign_custom_index(label_custom_index_, *immutable_detail.mutable_custom_index_type());
   protobuf_copy_message(*immutable_detail.mutable_publisher(), publisher_);
   return PROJECT_NAMESPACE_ID::err::EN_SUCCESS;
 }
@@ -759,17 +749,7 @@ int32_t order_ticket::dump_snapshot(rpc::context& ctx, atfw::trade::DTradeOrderT
   // immutable
   protobuf_copy_message(*detail.mutable_item_data(), item_);
   protobuf_copy_message(*detail.mutable_label(), label_);
-  detail.mutable_custom_index_type()->Reserve(static_cast<int>(label_custom_index_.size()));
-  for (const auto& custom_index : label_custom_index_) {
-    auto* output = detail.add_custom_index_type();
-    if (nullptr == output) {
-      continue;
-    }
-    output->set_type_id(custom_index.first);
-    for (int64_t value : custom_index.second) {
-      output->add_type_value(value);
-    }
-  }
+  atfw::trade_api::assign_custom_index(label_custom_index_, *detail.mutable_custom_index_type());
   protobuf_copy_message(*detail.mutable_publisher(), publisher_);
 
   // mutable

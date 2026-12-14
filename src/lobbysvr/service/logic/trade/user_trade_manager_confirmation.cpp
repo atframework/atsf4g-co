@@ -258,12 +258,14 @@ int32_t user_trade_manager::user_trade_manager_data_cache::receive_confirmation_
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_TICKET_CONFIRMATION_ITEM_NOT_ENOUGH;
   }
 
-  // 目标格子由客户端指定时优先使用
+  auto& manager = owner_->get_user_item_manager();
+  // 未指定目标时按接收方的容器规则分配，不能沿用卖家的格子。
   if (data.has_target_position()) {
     protobuf_copy_message(*item.mutable_item_basic()->mutable_position(), data.target_position());
+  } else if (!manager.find_position(ctx, items)) {
+    return PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
   }
 
-  auto& manager = owner_->get_user_item_manager();
   item_algorithm::ItemOperationSource reason;
   reason.major_reason = PROJECT_NAMESPACE_ID::EN_ITEM_FLOW_REASON_MAJOR_TRADE;
   reason.minor_reason = PROJECT_NAMESPACE_ID::EN_ITEM_FLOW_REASON_MINOR_TRADE_RECEIVED;
