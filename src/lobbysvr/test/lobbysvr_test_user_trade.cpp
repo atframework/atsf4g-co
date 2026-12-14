@@ -123,7 +123,7 @@ void check_auction_requests(atfw::testing::runtime& test, const atfw::testing::m
   CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ITEM_MAJOR_TYPE_EQUIPMENT, label.major_index_type());
   CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ITEM_MINOR_TYPE_NONE, label.minor_index_type());
   CASE_EXPECT_EQ(20, label.rarity());
-  CASE_EXPECT_EQ(301000, label.recommend_score());
+  CASE_EXPECT_EQ(1, label.recommend_score());
 
   trade::DTradeOrderTicketDetail detail;
   detail.add_custom_index_type()->set_type_id(42);
@@ -423,7 +423,7 @@ void check_auction_costs(atfw::testing::runtime& test, const atfw::testing::mock
         CASE_EXPECT_EQ(1, detail.item_data().item_basic().count());
         CASE_EXPECT_EQ(kItemTypeId, detail.item_data().item_basic().type_id());
         CASE_EXPECT_EQ(20, detail.label().rarity());
-        CASE_EXPECT_EQ(301000, detail.label().recommend_score());
+        CASE_EXPECT_EQ(1, detail.label().recommend_score());
         trade::DTradeOrderTicketLabel label;
         std::unordered_map<int32_t, std::vector<int64_t>> indexes;
         CASE_EXPECT_TRUE(atfw::trade_api::initialize_product_label_and_custom_index(key, label, indexes));

@@ -9794,7 +9794,7 @@ CASE_TEST(trade_order, published_auction_uses_item_table_for_search_and_recommen
           CASE_EXPECT_EQ(1, orders.size());
           if (orders.size() == 1) {
             CASE_EXPECT_EQ(ticket, orders.Get(0).trade_order_ticket_id());
-            CASE_EXPECT_EQ(301000, orders.Get(0).recommend_score());
+            CASE_EXPECT_EQ(1, orders.Get(0).recommend_score());
           }
         }
         RPC_RETURN_CODE(0);

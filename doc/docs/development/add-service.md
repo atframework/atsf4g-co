@@ -75,10 +75,12 @@ generate_for_pb_add_ss_service(
 用 `target_position` 指定接收方的格子。示例大厅默认只初始化虚拟仓库。
 
 在 `resource/ExcelTables/TradeMarket.xlsx` 的 `Commodity` 表中，用 `item_id` 关联
-`Item.xlsx` 的 `type_id`。挂单和商品索引共用道具的 `major_type`、`minor_type`、`rarity` 和
-`score`，只有正分参与评分推荐。分类搜索的 `search_rule_type_id` 优先匹配本市场的商品 ID，
-找不到时再匹配本市场的道具类型 ID。传 0 时直接使用 `search_rule` 中的分类。不限最高价时将
-`max_price` 设为 `-1`。
+`Item.xlsx` 的 `type_id`。挂单和商品索引共用道具的 `major_type`、`minor_type` 和 `rarity`。
+分类搜索的 `search_rule_type_id` 优先匹配本市场的商品 ID，找不到时再匹配本市场的道具类型 ID。
+传 0 时直接使用 `search_rule` 中的分类。不限最高价时将 `max_price` 设为 `-1`。
+
+商品标签的推荐分由 `calculate_recommend_score` 计算，默认返回 `1`。挂单时传入商品键和
+道具实例，索引服生成标签时只提供商品键。只有正分订单参与评分推荐。
 
 大厅发布同质化卖单和拍卖卖单时，与索引服共用 `initialize_product_label_and_custom_index`。
 业务需要额外分类时，在该函数中按索引类型填入一个或多个值。大厅将这些值写入

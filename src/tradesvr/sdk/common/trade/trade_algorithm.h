@@ -97,6 +97,10 @@ TRADE_SDK_COMMON_API void normalize(atfw::trade::DTradeOrderTicketSearchRule &ru
 
 TRADE_SDK_COMMON_API void normalize(std::unordered_map<int32_t, std::vector<int64_t>> &custom_index);
 
+// 挂单时传入道具实例，索引服生成商品标签时没有实例。
+TRADE_SDK_COMMON_API int64_t calculate_recommend_score(const atfw::trade::DTradeMarketProductKey &product_key,
+                                                       const atfw::shared::DItemInstance *item);
+
 TRADE_SDK_COMMON_API bool initialize_product_label_and_custom_index(
     const atfw::trade::DTradeMarketProductKey &product_key, atfw::trade::DTradeOrderTicketLabel &label,
     std::unordered_map<int32_t, std::vector<int64_t>> &custom_index);

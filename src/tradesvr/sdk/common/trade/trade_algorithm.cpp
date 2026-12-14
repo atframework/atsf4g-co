@@ -424,9 +424,16 @@ TRADE_SDK_COMMON_API void normalize(std::unordered_map<int32_t, std::vector<int6
   }
 }
 
-TRADE_SDK_COMMON_API bool initialize_product_label_and_custom_index(
-    const atfw::trade::DTradeMarketProductKey &product_key, atfw::trade::DTradeOrderTicketLabel &label,
-    std::unordered_map<int32_t, std::vector<int64_t>> &custom_index) {
+TRADE_SDK_COMMON_API int64_t calculate_recommend_score(const atfw::trade::DTradeMarketProductKey & /*product_key*/,
+                                                       const atfw::shared::DItemInstance * /*item*/) {
+  // TODO(any): 根据商品和道具实例计算推荐分，业务规则接入前统一返回 1。
+  return 1;
+}
+
+static bool initialize_product_label_and_custom_index(const atfw::trade::DTradeMarketProductKey &product_key,
+                                                      atfw::trade::DTradeOrderTicketLabel &label,
+                                                      std::unordered_map<int32_t, std::vector<int64_t>> &custom_index,
+                                                      const atfw::shared::DItemInstance *item) {
   auto product_cfg =
       excel::get_ExcelTradeCommodity_by_id_market_id(product_key.trade_product_id(), product_key.trade_market_id());
   if (product_cfg == nullptr) {
@@ -441,7 +448,7 @@ TRADE_SDK_COMMON_API bool initialize_product_label_and_custom_index(
   label.set_major_index_type(item_cfg->major_type());
   label.set_minor_index_type(item_cfg->minor_type());
   label.set_rarity(item_cfg->rarity());
-  label.set_recommend_score(item_cfg->score());
+  label.set_recommend_score(calculate_recommend_score(product_key, item));
 
   // 业务扩展的索引类型和值在这里统一填充，示例商品没有额外分类。
   custom_index.clear();
@@ -449,10 +456,17 @@ TRADE_SDK_COMMON_API bool initialize_product_label_and_custom_index(
 }
 
 TRADE_SDK_COMMON_API bool initialize_product_label_and_custom_index(
+    const atfw::trade::DTradeMarketProductKey &product_key, atfw::trade::DTradeOrderTicketLabel &label,
+    std::unordered_map<int32_t, std::vector<int64_t>> &custom_index) {
+  return initialize_product_label_and_custom_index(product_key, label, custom_index, nullptr);
+}
+
+TRADE_SDK_COMMON_API bool initialize_product_label_and_custom_index(
     const atfw::trade::DTradeMarketProductKey &product_key, atfw::trade::DTradeOrderTicketDetail &detail) {
   std::unordered_map<int32_t, std::vector<int64_t>> custom_index;
   auto &label = *detail.mutable_label();
-  if (!initialize_product_label_and_custom_index(product_key, label, custom_index)) {
+  const auto *item = detail.has_item_data() ? &detail.item_data() : nullptr;
+  if (!initialize_product_label_and_custom_index(product_key, label, custom_index, item)) {
     return false;
   }
   normalize(label);

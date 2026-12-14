@@ -76,10 +76,13 @@ Specify the source cell and quantity when listing an item. Set `target_position`
 claiming a purchase or a returned item. The sample lobby initializes only the virtual inventory by default.
 
 In the `Commodity` sheet of `resource/ExcelTables/TradeMarket.xlsx`, map `item_id` to `type_id` in `Item.xlsx`.
-Listings and the product index share the item's `major_type`, `minor_type`, `rarity`, and `score`. Only positive
-scores qualify for score-based recommendations. Category searches resolve `search_rule_type_id` first as a
-product ID and then as an item type ID in the same market. Pass 0 to use the category in `search_rule` directly.
-Set `max_price` to `-1` for no upper price limit.
+Listings and the product index share the item's `major_type`, `minor_type`, and `rarity`.
+Category searches resolve `search_rule_type_id` first as a product ID and then as an item type ID in the same
+market. Pass 0 to use the category in `search_rule` directly. Set `max_price` to `-1` for no upper price limit.
+
+The label's recommendation score comes from `calculate_recommend_score`, which returns `1` by default.
+The lobby passes the product key and item instance. The index service supplies only the product key.
+Only orders with a positive score qualify for score-based recommendations.
 
 The lobby and the index service share `initialize_product_label_and_custom_index` for both homogeneous sales
 and auction listings. To add a custom category, populate one or more values per index type in that function.
