@@ -2,6 +2,7 @@
 
 #include "config/excel_config_trade_market_index.h"
 
+#include <log/log_wrapper.h>
 #include <random/random_generator.h>
 
 // clang-format off
@@ -25,6 +26,8 @@
 namespace excel {
 
 EXCEL_CONFIG_LOADER_API void setup_trade_market_index(config_group_t& group) {
+  // 版本未变的全量重载可能复用同一个配置组，不能重复追加索引。
+  group.trade_market_index = {};
   for (const auto& data : group.ExcelTradeMarket.get_all_of_id()) {
     if (data.second->calculate_pool_id() > 0) {
       group.trade_market_index.calculate_pool_sharing_market_config_[data.second->calculate_pool_id()].insert(
@@ -42,13 +45,14 @@ EXCEL_CONFIG_LOADER_API void setup_trade_market_index(config_group_t& group) {
     }
     auto& market = group.trade_market_index.market_config_[data.second->id()];
     for (const auto& id_data : *row) {
-      int32_t sp_min = id_data->sp_min();
-      int32_t sp_max = id_data->sp_max();
-      int32_t range = id_data->range();
-      while (sp_min <= sp_max) {
-        market.valid_price_.insert(sp_min);
-        market.valid_price_vec_.push_back(sp_min);
-        sp_min += range;
+      const auto range = id_data->range();
+      if (range <= 0) {
+        FWLOGERROR("Invalid trade price range step {} for market {}", range, data.second->id());
+        continue;
+      }
+      for (int64_t price = id_data->sp_min(); price <= id_data->sp_max(); price += range) {
+        market.valid_price_.insert(price);
+        market.valid_price_vec_.push_back(price);
       }
     }
     std::sort(market.valid_price_vec_.begin(), market.valid_price_vec_.end());

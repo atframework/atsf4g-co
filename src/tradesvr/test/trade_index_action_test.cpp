@@ -387,5 +387,17 @@ CASE_TEST(trade_index, order_sync_load_and_heartbeat_repair_the_replica) {
     CASE_EXPECT_EQ(0, deal->deal_count());
   }
   CASE_EXPECT_EQ(sent_count + 2, test.transport().outbound_count());
+
+  atfw::trade::SSTradeGetProductPermilleReq permille;
+  const auto replica_slots = atfw::trade_api::get_index_slot_id_range_of_group(
+      atfw::trade_api::get_index_slot_group_id(key), atfw::trade_api::EnIndexSlotType::kReplicate);
+  permille.set_slot_id(replica_slots.first);
+  *permille.mutable_trade_product_key() = key;
+  const auto empty_distribution = request<actions::task_action_fetch_product_price_permille>(
+      test, packer::get_full_name_of_fetch_product_price_permille(), permille, 12);
+  CASE_EXPECT_EQ(0, empty_distribution.result_code());
+  CASE_EXPECT_TRUE(empty_distribution.has_info());
+  CASE_EXPECT_EQ(key.trade_product_id(), empty_distribution.info().trade_product_key().trade_product_id());
+  CASE_EXPECT_EQ(0, empty_distribution.info().permille_size());
 }
 }  // namespace

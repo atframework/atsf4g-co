@@ -1984,10 +1984,16 @@ void global_order_manager::fetch_product_by_index(rpc::context& ctx, const atfw:
                    server_node->get_discovery_info().id(), logic_config::me()->get_local_server_id());
         break;
       }
-      auto it_find = slot_data->local_slot_product_price_stat_index.find(key);
-      if (it_find == slot_data->local_slot_product_price_stat_index.end()) {
-        // slot 本地未产生记录 或者扩容 等情况 属于符合预期直接跳过
-        break;
+      if (slot_data->local_slot_product_price_stat_index.find(key) ==
+          slot_data->local_slot_product_price_stat_index.end()) {
+        // 合法商品没有挂单或成交时也要返回当前周期的空快照，否则索引服无法建立首个周期。
+        if (!excel::get_ExcelTradeCommodity_by_id_market_id(key.trade_product_id(), key.trade_market_id())) {
+          break;
+        }
+        const auto current_cycle = get_current_product_standard_price_calculate_cycle_ts(key);
+        if (current_cycle <= 0 || (order_key.cycle_id() != 0 && order_key.cycle_id() != current_cycle)) {
+          break;
+        }
       }
 
       auto* mute_order_info = rsp.add_product_detail();

@@ -25,6 +25,7 @@
 #include "config/excel_config_mail_index.h"
 #include "config/excel_config_matching_index.h"
 #include "config/excel_config_rank_index.h"
+#include "config/excel_config_trade_market_index.h"
 
 #include "config/excel/config_manager.h"
 #include "config/excel_config_const_index.h"
@@ -121,6 +122,7 @@ static void excel_config_callback_on_reload_all(excel::config_manager::config_gr
 
   // 自定义跨表索引在这之后初始化
   setup_const_config(*group);
+  setup_trade_market_index(*group);
 }
 
 static void excel_config_callback_logger(const excel::config_manager::log_caller_info_t& caller, const char* content) {

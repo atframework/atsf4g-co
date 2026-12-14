@@ -23,6 +23,8 @@
 #include <atframework/testing/ss_action.h>
 #include <config/excel/config_manager.h>
 #include <config/excel/config_set_ExcelTradeCommodity.h>
+#include <config/excel_config_trade_market_index.h>
+#include <config/excel_config_wrapper.h>
 #include <config/extern_service_types.h>
 #include <config/logic_config.h>
 #include <frame/test_macros.h>
@@ -12044,6 +12046,85 @@ CASE_TEST(trade_order, product_heartbeat_and_standard_price_sync_flush_to_index)
 
 CASE_TEST(trade_order, product_heartbeat_replays_removal_after_index_send_fails) {
   run_product_heartbeat_and_standard_price_sync(true);
+}
+
+CASE_TEST(trade_order, product_load_supplies_cycle_and_price_before_first_order) {
+  constexpr int32_t area = 191;
+  static constexpr auto order_type = atfw::trade::DTradeOrderTicketMeta::kSalesOrder;
+  constexpr int32_t market_id = 1;
+  constexpr int32_t product_id = 3010000;
+  static constexpr int64_t standard_price = 50;
+  atfw::trade::DTradeMarketProductKey product;
+  product.set_area_code(area);
+  product.set_trade_market_id(market_id);
+  product.set_trade_product_id(product_id);
+  const auto slot_id = atfw::trade_api::get_sales_slot_id(product, 0);
+  run_order_case(
+      area, order_type,
+      [product, slot_id](rpc::context& ctx, atfw::testing::runtime& runtime) -> rpc::result_code_type {
+        if (!add_local_order_node(runtime)) RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_INIT);
+        logic_server_last_common_module()->reload();
+        // Load the generated TradeMarket.xlsx data through the production group-loaded hooks.
+        {
+          auto* excel_config = logic_config::me()->mutable_logic_cfg()->mutable_excel();
+          const bool was_enabled = excel_config->enable();
+          excel_config->set_enable(true);
+          const auto configured = excel_config_wrapper_reload_all(false);
+          excel_config->set_enable(was_enabled);
+          if (configured < 0) RPC_RETURN_CODE(configured);
+        }
+        if (!excel::get_ExcelTradeCommodity_by_id_market_id(product_id, market_id)) {
+          RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND);
+        }
+        auto price_config = excel::get_trade_product_cfg_by_calculate_pool_id_and_product_id(kPricePool, product_id);
+        CASE_EXPECT_TRUE(static_cast<bool>(price_config));
+
+        atfw::trade::DTradeStandardPriceKey price_key;
+        price_key.set_area_code(product.area_code());
+        price_key.set_price_pool_id(kPricePool);
+        price_key.set_trade_product_id(product.trade_product_id());
+        auto cleanup = gsl::finally([&] { trade_order_slot_recovery_test::clear_standard_price(price_key); });
+
+        atfw::trade::SSTradeOrderProductLoadReq pull;
+        auto* requested = pull.add_product_order_key();
+        *requested->mutable_product_key() = product;
+        requested->set_order_slot_id(slot_id);
+        requested->set_order_type(order_type);
+        requested->set_need_price_pool(true);
+        const auto server = logic_config::me()->get_local_server_id();
+        atfw::trade::SSTradeOrderProductLoadRsp response;
+        auto result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::load_product_from_order(ctx, server, pull, response));
+        if (result < 0) RPC_RETURN_CODE(result);
+        CASE_EXPECT_EQ(0, response.result_code());
+        CASE_EXPECT_EQ(1, response.product_detail_size());
+        if (response.product_detail_size() != 1) RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND);
+        const auto& snapshot = response.product_detail(0);
+        const auto version = snapshot.order_slot_data_version();
+        CASE_EXPECT_TRUE(version > 0);
+        CASE_EXPECT_EQ(slot_id, snapshot.order_slot_id());
+        CASE_EXPECT_EQ(order_type, snapshot.order_type());
+        CASE_EXPECT_EQ(product.trade_product_id(), snapshot.product_key().trade_product_id());
+        CASE_EXPECT_TRUE(snapshot.cycle_id() > 0);
+        CASE_EXPECT_EQ(snapshot.cycle_id(), snapshot.cycle_begin_time().seconds());
+        CASE_EXPECT_TRUE(snapshot.cycle_end_time().seconds() > snapshot.cycle_id());
+        CASE_EXPECT_EQ(0, snapshot.price_ranges_size());
+        CASE_EXPECT_EQ(0, snapshot.order_deal_statistics().deal_count());
+        CASE_EXPECT_EQ(0, snapshot.product_single_price_statistics().min_price());
+        CASE_EXPECT_TRUE(snapshot.has_price_pool());
+        CASE_EXPECT_EQ(snapshot.cycle_id(), snapshot.price_pool().total_standard_price().timestamp().seconds());
+        CASE_EXPECT_EQ(standard_price, snapshot.price_pool().total_standard_price().standard_price());
+
+        atfw::trade::SSTradeOrderProductLoadRsp repeated;
+        result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::load_product_from_order(ctx, server, pull, repeated));
+        if (result < 0) RPC_RETURN_CODE(result);
+        CASE_EXPECT_EQ(0, repeated.result_code());
+        CASE_EXPECT_EQ(1, repeated.product_detail_size());
+        if (repeated.product_detail_size() == 1) {
+          CASE_EXPECT_EQ(version, repeated.product_detail(0).order_slot_data_version());
+        }
+        RPC_RETURN_CODE(0);
+      },
+      slot_id);
 }
 
 CASE_TEST(trade_order, empty_product_stat_flush_does_not_recreate_collected_area) {
