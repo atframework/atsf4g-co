@@ -33,6 +33,19 @@ static FString GSCOrbitSDK_NormalizeMapPackage(const FString &MapPath) {
 }
 
 /**
+ * 初始化失败：记录原因后让进程立即停止。
+ *
+ * 不用 UE_LOG(Fatal)：Linux 上 Fatal 会 raise 一个 SIGSEGV 去触发 crash handler，
+ * 外部看到的是"崩溃 + 调用栈"，真实原因（连不上 Agent、参数不对）反而被埋在一堆符号里。
+ * 这里用 RequestExitWithStatus(force=true, 1) 直接退出：日志已经 flush，退出码非 0
+ * 让外层知道不是正常结束，同时不会产出 crash 报告。
+ */
+static void GSCOrbitSDK_StopOnInitFailure(const FString &Reason) {
+  UE_LOG(LogGSCOrbitSDK, Error, TEXT("[OrbitSDK] startup failed: %s"), *Reason);
+  FGenericPlatformMisc::RequestExitWithStatus(/*bForce=*/true, /*ReturnCode=*/1, TEXT("GSCOrbitSDK::InitSDK"));
+}
+
+/**
  * 解析下发参数里的整数。
  *
  * 不用 std::stoi：这条链路上没有任何 catch，`find_custom_launch_argument` 在参数缺失时
@@ -115,7 +128,11 @@ int FGSCOrbitSDK::InitSDK() {
       argc, argv, std::string((TCHAR_TO_UTF8(*FPaths::ProjectContentDir()))) + "OrbitConfig/orbit_config.yaml", true,
       BuildCallbacks());
   if (Result != 0) {
-    UE_LOG(LogTemp, Fatal, TEXT("[OrbitSDK] Orbit SDK Init Failed Ret: %d"), Result);
+    // 具体原因看紧邻的 "init rejected: ..." 那行：
+    // -1..-6 来自 launch-argument 校验（缺 -id / --orbit-agent-endpoint / --orbit-client-id 等）；
+    // -101..-110 来自 runtime 初始化，其中 -108 是 atapp init 失败（最常见的是连不上 Agent）。
+    GSCOrbitSDK_StopOnInitFailure(FString::Printf(
+        TEXT("Orbit SDK init returned %d (see the preceding \"init rejected\" log for the exact reason)"), Result));
     return Result;
   }
   if (!ORBIT_CLIENT_SDK_NAMESPACE_ID::orbit_client_sdk_easy_api::enabled()) {
@@ -124,7 +141,7 @@ int FGSCOrbitSDK::InitSDK() {
   }
   // 获取第一个参数 第一个参数是默认地图名字
   if (argc < 1) {
-    UE_LOG(LogTemp, Fatal, TEXT("[OrbitSDK] No map name provided in command line"));
+    GSCOrbitSDK_StopOnInitFailure(TEXT("No map name provided in command line"));
     return -1;
   }
   MapPath = argv[0];
@@ -142,15 +159,14 @@ int FGSCOrbitSDK::InitSDK() {
 
   int64_t ParsedMapId = 0;
   if (!GSCOrbitSDK_ParseInt(MapIdStr, ParsedMapId) || ParsedMapId <= 0 || ParsedMapId > MAX_int32) {
-    // 原有致命路径：配置缺失/非法都在这里终止，不再往下走成"查表拿到 0 才报错"。
-    UE_LOG(LogTemp, Fatal, TEXT("[OrbitSDK] map_id missing or invalid: \"%s\""),
-           *FString(UTF8_TO_TCHAR(MapIdStr.c_str())));
+    GSCOrbitSDK_StopOnInitFailure(
+        FString::Printf(TEXT("map_id missing or invalid: \"%s\""), *FString(UTF8_TO_TCHAR(MapIdStr.c_str()))));
     return -1;
   }
   MapId = static_cast<int32>(ParsedMapId);
   auto row = UPrxTableManager::GetPrxTableManager()->GetCurrentConfigGroup()->ExcelMapId.get_by_map_id(MapId);
   if (row == nullptr) {
-    UE_LOG(LogTemp, Fatal, TEXT("[OrbitSDK] map_id not found in table"));
+    GSCOrbitSDK_StopOnInitFailure(FString::Printf(TEXT("map_id %d not found in table"), MapId));
     return -1;
   }
   EndGameTimeoutConfig = row->end_timeout();
