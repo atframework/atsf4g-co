@@ -137,8 +137,6 @@ message SCTradeAuctionFetchOrderInfoRsp {
 
 message CSTradeAuctionIndexReq {
   atframework.trade.DTradeOrderTicketSearchRule search_rule = 1;
-  // 非零时按本市场商品 ID 查找道具分类，兼容直接传道具类型 ID。为零时使用 search_rule 指定的分类。
-  int32 search_rule_type_id = 2;
   atframework.trade.EnTradeSearchSortBy sort_by = 3;
 }
 

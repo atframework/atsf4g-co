@@ -75,9 +75,13 @@ generate_for_pb_add_ss_service(
 用 `target_position` 指定接收方的格子。示例大厅默认只初始化虚拟仓库。
 
 在 `resource/ExcelTables/TradeMarket.xlsx` 的 `Commodity` 表中，用 `item_id` 关联
-`Item.xlsx` 的 `type_id`。挂单和商品索引共用道具的 `major_type`、`minor_type` 和 `rarity`。
-分类搜索的 `search_rule_type_id` 优先匹配本市场的商品 ID，找不到时再匹配本市场的道具类型 ID。
-传 0 时直接使用 `search_rule` 中的分类。不限最高价时将 `max_price` 设为 `-1`。
+`Item.xlsx` 的 `type_id`。挂单和商品索引用 `ItemAlgorithmTypeOption::GetItemType(item_id)`
+返回的 `item_type` 作为大类，从道具表读取 `minor_type` 和 `rarity`。
+
+拍卖搜索使用 `search_rule`，评分推荐使用 `batch_recommend_score_rule[].rule.filter_rule`。
+两者的 `major_index_type` 都使用 `EnItemType`，填 0 表示不限大类。`min_rarity` 和 `max_rarity`
+包含边界，填 0 表示该侧不限。例如，只筛选稀有度 20 时，将两者都设为 20，省略大类。
+不限最高价时将 `max_price` 设为 `-1`。
 
 商品标签的推荐分由 `calculate_recommend_score` 计算，默认返回 `1`。挂单时传入商品键和
 道具实例，索引服生成标签时只提供商品键。只有正分订单参与评分推荐。

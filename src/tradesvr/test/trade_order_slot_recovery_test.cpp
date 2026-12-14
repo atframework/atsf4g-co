@@ -23,6 +23,7 @@
 #include <atframework/testing/ss_action.h>
 #include <config/excel/config_manager.h>
 #include <config/excel/config_set_ExcelTradeCommodity.h>
+#include <config/excel/item_type_config.h>
 #include <config/excel_config_trade_market_index.h>
 #include <config/excel_config_wrapper.h>
 #include <config/extern_service_types.h>
@@ -9702,7 +9703,8 @@ CASE_TEST(trade_order, auction_search_keeps_price_and_cursor_bounds_past_the_cac
   });
 }
 
-CASE_TEST(trade_order, published_auction_uses_item_table_for_search_and_recommendations) {
+namespace {
+void run_auction_label_filters(bool different_category) {
   static constexpr int32_t area = 192;
   static constexpr int32_t market = 3;
   static constexpr int32_t product = 3010000;
@@ -9715,7 +9717,7 @@ CASE_TEST(trade_order, published_auction_uses_item_table_for_search_and_recommen
   const auto slot = atfw::trade_api::get_auction_slot_id(key, 0);
   run_order_case(
       area, order_type,
-      [key, slot](rpc::context& ctx, atfw::testing::runtime& runtime) -> rpc::result_code_type {
+      [key, slot, different_category](rpc::context& ctx, atfw::testing::runtime& runtime) -> rpc::result_code_type {
         // Replace the fixture market with the generated market, commodity and item tables.
         runtime.resource().unbind();
         auto* config = logic_config::me()->mutable_logic_cfg()->mutable_excel();
@@ -9748,6 +9750,18 @@ CASE_TEST(trade_order, published_auction_uses_item_table_for_search_and_recommen
         item->set_type_id(commodity->item_id());
         item->set_count(1);
         CASE_EXPECT_TRUE(atfw::trade_api::initialize_product_label_and_custom_index(key, detail));
+        const auto* type = ItemAlgorithmTypeOption::GetItemType(commodity->item_id());
+        if (!type) RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM);
+        CASE_EXPECT_EQ(type->item_type, detail.label().major_index_type());
+        CASE_EXPECT_EQ(20, detail.label().rarity());
+        // 模拟挂单后大类配置发生变化。订单索引必须沿用入库时的标签。
+        if (different_category) {
+          detail.mutable_label()->set_major_index_type(PROJECT_NAMESPACE_ID::EN_ITEM_TYPE_EQUIPMENT);
+          CASE_EXPECT_NE(type->item_type, detail.label().major_index_type());
+        }
+        const int32_t stored_major = detail.label().major_index_type();
+        const int32_t excluded_major =
+            different_category ? type->item_type : PROJECT_NAMESPACE_ID::EN_ITEM_TYPE_VIRTUAL;
         status = RPC_AWAIT_CODE_RESULT(rpc::trade_common_api::save_trade_detail_to_db(ctx, detail));
         if (status < 0) RPC_RETURN_CODE(status);
 
@@ -9766,41 +9780,60 @@ CASE_TEST(trade_order, published_auction_uses_item_table_for_search_and_recommen
         search.set_count(1);
         auto* filter = search.mutable_query();
         filter->set_trade_market_id(market);
-        filter->set_major_index_type(PROJECT_NAMESPACE_ID::EN_ITEM_MAJOR_TYPE_EQUIPMENT);
-        filter->set_min_rarity(20);
-        filter->set_max_rarity(20);
-        filter->set_max_price(-1);
-        atfw::trade::SSTradeOrderSearchRsp found;
-        status = RPC_AWAIT_CODE_RESULT(rpc::trade_order::search(ctx, server, search, found));
-        if (status < 0) RPC_RETURN_CODE(status);
-        CASE_EXPECT_EQ(0, found.result_code());
-        CASE_EXPECT_EQ(1, found.orders_size());
-        if (found.orders_size() == 1) CASE_EXPECT_EQ(ticket, found.orders(0).trade_order_ticket_id());
+        struct filter_case {
+          int32_t major;
+          int32_t min_rarity;
+          int32_t max_rarity;
+          int32_t expected;
+        };
+        const filter_case cases[] = {
+            {stored_major, 0, 0, 1}, {stored_major, 20, 20, 1},  {0, 20, 20, 1}, {0, 20, 40, 1}, {0, 40, 40, 0},
+            {0, 0, 19, 0},           {excluded_major, 20, 20, 0}};
+        for (const auto& test : cases) {
+          filter->set_major_index_type(test.major);
+          filter->set_min_rarity(test.min_rarity);
+          filter->set_max_rarity(test.max_rarity);
+          filter->set_max_price(-1);
+          atfw::trade::SSTradeOrderSearchRsp found;
+          status = RPC_AWAIT_CODE_RESULT(rpc::trade_order::search(ctx, server, search, found));
+          if (status < 0) RPC_RETURN_CODE(status);
+          CASE_EXPECT_EQ(0, found.result_code());
+          CASE_EXPECT_EQ(test.expected, found.orders_size());
+          if (found.orders_size() == 1) CASE_EXPECT_EQ(ticket, found.orders(0).trade_order_ticket_id());
 
-        atfw::trade::SSTradeOrderGetRecommendOrderTicketReq recommend;
-        auto* query = recommend.mutable_query();
-        query->set_area_code(area);
-        query->set_trade_market_id(market);
-        query->set_order_ticket_type(order_type);
-        auto* rule = query->add_batch_recommend_score_rule()->mutable_rule();
-        rule->set_count(1);
-        *rule->mutable_filter_rule() = *filter;
-        atfw::trade::SSTradeOrderGetRecommendOrderTicketRsp response;
-        status = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_recommend_order_ticket(ctx, server, recommend, response));
-        if (status < 0) RPC_RETURN_CODE(status);
-        CASE_EXPECT_EQ(1, response.result().batch_recommend_score_result_size());
-        if (response.result().batch_recommend_score_result_size() == 1) {
-          const auto& orders = response.result().batch_recommend_score_result(0).result().order_ticket();
-          CASE_EXPECT_EQ(1, orders.size());
-          if (orders.size() == 1) {
-            CASE_EXPECT_EQ(ticket, orders.Get(0).trade_order_ticket_id());
-            CASE_EXPECT_EQ(1, orders.Get(0).recommend_score());
+          atfw::trade::SSTradeOrderGetRecommendOrderTicketReq recommend;
+          auto* query = recommend.mutable_query();
+          query->set_area_code(area);
+          query->set_trade_market_id(market);
+          query->set_order_ticket_type(order_type);
+          auto* rule = query->add_batch_recommend_score_rule()->mutable_rule();
+          rule->set_count(1);
+          *rule->mutable_filter_rule() = *filter;
+          atfw::trade::SSTradeOrderGetRecommendOrderTicketRsp response;
+          status =
+              RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_recommend_order_ticket(ctx, server, recommend, response));
+          if (status < 0) RPC_RETURN_CODE(status);
+          CASE_EXPECT_EQ(1, response.result().batch_recommend_score_result_size());
+          if (response.result().batch_recommend_score_result_size() == 1) {
+            const auto& orders = response.result().batch_recommend_score_result(0).result().order_ticket();
+            CASE_EXPECT_EQ(test.expected, orders.size());
+            if (orders.size() == 1) {
+              CASE_EXPECT_EQ(ticket, orders.Get(0).trade_order_ticket_id());
+              CASE_EXPECT_EQ(1, orders.Get(0).recommend_score());
+            }
           }
         }
         RPC_RETURN_CODE(0);
       },
       slot);
 }
+}  // namespace
+
+CASE_TEST(trade_order, published_auction_uses_item_table_for_search_and_recommendations) {
+  run_auction_label_filters(false);
+}
+
+CASE_TEST(trade_order, auction_search_and_recommendations_use_persisted_category) { run_auction_label_filters(true); }
 
 CASE_TEST(trade_order, auction_recommendations_apply_custom_filters_and_remove_cancelled_orders) {
   constexpr int32_t area = 37;

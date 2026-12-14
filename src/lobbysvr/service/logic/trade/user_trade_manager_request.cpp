@@ -11,6 +11,7 @@
 #include <config/compiler/protobuf_prefix.h>
 // clang-format on
 
+#include <protocol/common/com.struct.item_type.common.pb.h>
 #include <protocol/config/lobbysvr_config.pb.h>
 #include <protocol/pbdesc/trade_search_service.pb.h>
 
@@ -1269,28 +1270,8 @@ rpc::result_code_type user_trade_manager::trade_auction_index(rpc::context& ctx,
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MARKET_TICKET_TYPE_NOT_MATCH);
   }
 
-  if (req.search_rule_type_id() != 0) {
-    const int32_t market_id = req.search_rule().trade_market_id();
-    auto commodity_row = excel::get_ExcelTradeCommodity_by_id_market_id(req.search_rule_type_id(), market_id);
-    if (commodity_row == nullptr) {
-      // 同一道具在本市场的多个商品共用道具分类。
-      commodity_row = excel::get_ExcelTradeCommodity_by_market_id_item_id(market_id, req.search_rule_type_id(), 0);
-    }
-    if (commodity_row == nullptr) {
-      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_PRODUCT_NOT_FOUND_IN_TABLE);
-    }
-
-    auto item_row = excel::get_ExcelItemType_by_type_id(commodity_row->item_id());
-    if (item_row == nullptr) {
-      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM);
-    }
-
-    req.mutable_search_rule()->set_major_index_type(item_row->major_type());
-    req.mutable_search_rule()->set_minor_index_type(item_row->minor_type());
-  }
-
-  if (!PROJECT_NAMESPACE_ID::EnItemMajorType_IsValid(req.search_rule().major_index_type()) ||
-      req.search_rule().major_index_type() == PROJECT_NAMESPACE_ID::EN_ITEM_MAJOR_TYPE_NONE) {
+  // EN_ITEM_TYPE_NONE 表示不限大类，可以只按稀有度筛选。
+  if (!PROJECT_NAMESPACE_ID::EnItemType_IsValid(req.search_rule().major_index_type())) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM);
   }
   if (!PROJECT_NAMESPACE_ID::EnItemMinorType_IsValid(req.search_rule().minor_index_type())) {

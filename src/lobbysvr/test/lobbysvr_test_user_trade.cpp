@@ -21,6 +21,7 @@
 #include <atframework/testing/mock_discovery.h>
 #include <atframework/testing/mock_ss.h>
 #include <atframework/testing/runtime.h>
+#include <config/excel/item_type_config.h>
 #include <config/extern_service_types.h>
 #include <config/logic_config.h>
 #include <logic/logic_server_setup.h>
@@ -120,7 +121,11 @@ void check_auction_requests(atfw::testing::runtime& test, const atfw::testing::m
   trade::DTradeOrderTicketLabel label;
   std::unordered_map<int32_t, std::vector<int64_t>> custom_index;
   CASE_EXPECT_TRUE(atfw::trade_api::initialize_product_label_and_custom_index(key, label, custom_index));
-  CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ITEM_MAJOR_TYPE_EQUIPMENT, label.major_index_type());
+  const auto* item_type = ItemAlgorithmTypeOption::GetItemType(kItemTypeId);
+  CASE_EXPECT_TRUE(item_type != nullptr);
+  if (!item_type) return;
+  CASE_EXPECT_EQ(item_type->item_type, label.major_index_type());
+  CASE_EXPECT_GT(label.major_index_type(), 0);
   CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ITEM_MINOR_TYPE_NONE, label.minor_index_type());
   CASE_EXPECT_EQ(20, label.rarity());
   CASE_EXPECT_EQ(1, label.recommend_score());
@@ -131,14 +136,17 @@ void check_auction_requests(atfw::testing::runtime& test, const atfw::testing::m
   CASE_EXPECT_EQ(label.SerializeAsString(), detail.label().SerializeAsString());
   CASE_EXPECT_EQ(custom_index.size(), static_cast<size_t>(detail.custom_index_type_size()));
 
-  auto query =
-      rpc::trade_search::mock::query([&label](rpc::context&, const trade::SSTradeSearchQueryReq& request,
-                                              trade::SSTradeSearchQueryRsp& response) -> rpc::result_code_type {
+  trade::CSTradeAuctionIndexReq search;
+  auto query = rpc::trade_search::mock::query(
+      [&label, &search](rpc::context&, const trade::SSTradeSearchQueryReq& request,
+                        trade::SSTradeSearchQueryRsp& response) -> rpc::result_code_type {
         CASE_EXPECT_EQ(trade::DTradeOrderTicketMeta::kAuctionOrder, request.order_type());
         CASE_EXPECT_EQ(kMarketId, request.query().trade_market_id());
-        CASE_EXPECT_EQ(label.major_index_type(), request.query().major_index_type());
+        CASE_EXPECT_EQ(search.search_rule().major_index_type(), request.query().major_index_type());
         CASE_EXPECT_EQ(label.minor_index_type(), request.query().minor_index_type());
         CASE_EXPECT_EQ(label.rarity(), request.query().min_rarity());
+        CASE_EXPECT_EQ(label.rarity(), request.query().max_rarity());
+        CASE_EXPECT_EQ(-1, request.query().max_price());
         CASE_EXPECT_GT(request.count(), 0);
         CASE_EXPECT_TRUE(atfw::trade_api::product_label_view_key{request.query()}.match(label));
         response.add_orders()->set_trade_order_ticket_id(kTicketId);
@@ -146,15 +154,12 @@ void check_auction_requests(atfw::testing::runtime& test, const atfw::testing::m
         RPC_RETURN_CODE(0);
       });
   CASE_EXPECT_TRUE(!!query);
-  trade::CSTradeAuctionIndexReq search;
   search.mutable_search_rule()->set_trade_market_id(kMarketId);
   search.mutable_search_rule()->set_min_rarity(label.rarity());
+  search.mutable_search_rule()->set_max_rarity(label.rarity());
   search.mutable_search_rule()->set_max_price(-1);
-  for (int32_t id : {kProductId, kItemTypeId, 0}) {
-    search.set_search_rule_type_id(id);
-    if (id == 0) {
-      search.mutable_search_rule()->set_major_index_type(label.major_index_type());
-    }
+  for (int32_t category : {0, label.major_index_type()}) {
+    search.mutable_search_rule()->set_major_index_type(category);
     auto response = request_auction(test, client, client_rpc::get_full_name_of_trade_auction_index(), search);
     CASE_EXPECT_EQ(0, response.head().error_code());
     trade::SCTradeAuctionIndexRsp result;
@@ -165,11 +170,10 @@ void check_auction_requests(atfw::testing::runtime& test, const atfw::testing::m
       CASE_EXPECT_EQ(kTicketId, result.order_ticket(0).trade_order_ticket_id());
     }
   }
-  // 道具表中存在，但未在拍卖市场配置。
-  search.set_search_rule_type_id(161001);
+  search.mutable_search_rule()->set_major_index_type(-1);
   auto invalid = request_auction(test, client, client_rpc::get_full_name_of_trade_auction_index(), search);
-  CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_PRODUCT_NOT_FOUND_IN_TABLE, invalid.head().error_code());
-  CASE_EXPECT_EQ(3U, test.ss().calls(rpc::trade_search::packer::get_full_name_of_query()));
+  CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM, invalid.head().error_code());
+  CASE_EXPECT_EQ(2U, test.ss().calls(rpc::trade_search::packer::get_full_name_of_query()));
 
   auto recommend = rpc::trade_search::mock::get_recommend_order_ticket(
       [](rpc::context&, const trade::SSTradeSearchGetRecommendOrderTicketReq& request,
@@ -180,6 +184,10 @@ void check_auction_requests(atfw::testing::runtime& test, const atfw::testing::m
         if (request.query().batch_recommend_score_rule_size() == 1) {
           const auto& rule = request.query().batch_recommend_score_rule(0);
           CASE_EXPECT_EQ(1, rule.rule().count());
+          CASE_EXPECT_EQ(0, rule.rule().filter_rule().major_index_type());
+          CASE_EXPECT_EQ(20, rule.rule().filter_rule().min_rarity());
+          CASE_EXPECT_EQ(20, rule.rule().filter_rule().max_rarity());
+          CASE_EXPECT_EQ(-1, rule.rule().filter_rule().max_price());
           auto* group = response.mutable_result()->add_batch_recommend_score_result();
           group->set_sequence(rule.sequence());
           group->mutable_result()->add_order_ticket()->set_trade_order_ticket_id(kTicketId);
@@ -192,7 +200,10 @@ void check_auction_requests(atfw::testing::runtime& test, const atfw::testing::m
   auto* group = recommendation.add_batch_recommend_score_rule();
   group->set_sequence(7);
   group->mutable_rule()->set_count(1);
-  group->mutable_rule()->mutable_filter_rule()->set_max_price(-1);
+  auto* filter = group->mutable_rule()->mutable_filter_rule();
+  filter->set_min_rarity(label.rarity());
+  filter->set_max_rarity(label.rarity());
+  filter->set_max_price(-1);
   auto response = request_auction(test, client, client_rpc::get_full_name_of_trade_auction_recommend_order_ticket(),
                                   recommendation);
   CASE_EXPECT_EQ(0, response.head().error_code());

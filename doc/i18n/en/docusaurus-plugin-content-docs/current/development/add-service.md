@@ -76,9 +76,14 @@ Specify the source cell and quantity when listing an item. Set `target_position`
 claiming a purchase or a returned item. The sample lobby initializes only the virtual inventory by default.
 
 In the `Commodity` sheet of `resource/ExcelTables/TradeMarket.xlsx`, map `item_id` to `type_id` in `Item.xlsx`.
-Listings and the product index share the item's `major_type`, `minor_type`, and `rarity`.
-Category searches resolve `search_rule_type_id` first as a product ID and then as an item type ID in the same
-market. Pass 0 to use the category in `search_rule` directly. Set `max_price` to `-1` for no upper price limit.
+Listings and the product index use the `item_type` returned by `ItemAlgorithmTypeOption::GetItemType(item_id)`
+as the major category. Both read `minor_type` and `rarity` from the item table.
+
+Auction searches use `search_rule`. Score-based recommendations use `batch_recommend_score_rule[].rule.filter_rule`.
+For both filters, `major_index_type` takes an `EnItemType` value. Set it to 0 for all categories.
+The `min_rarity` and `max_rarity` bounds are inclusive. A zero bound leaves that side open.
+To match only rarity 20 across all categories, set both bounds to 20 and omit the category.
+Set `max_price` to `-1` for no upper price limit.
 
 The label's recommendation score comes from `calculate_recommend_score`, which returns `1` by default.
 The lobby passes the product key and item instance. The index service supplies only the product key.

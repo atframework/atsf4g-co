@@ -14,6 +14,7 @@
 
 #include <config/compiler/protobuf_prefix.h>
 
+#include <protocol/common/com.struct.item_type.common.pb.h>
 #include <protocol/config/lobbysvr_config.pb.h>
 #include <protocol/pbdesc/com.const.pb.h>
 #include <protocol/pbdesc/com.struct.trade.pb.h>
@@ -269,7 +270,7 @@ rpc::result_code_type global_trade_cache_manager::fetch_gear_standard_price(rpc:
         rule.set_order_type(atframework::trade::DTradeOrderTicketMeta::kSalesOrder);
         rule.set_sort_by(atframework::trade::EN_TRADE_STANDARD_PRICE_SORT_DESCENDING);
         rule.set_count(1);
-        rule.mutable_product_rule()->set_major_index_type(PROJECT_NAMESPACE_ID::EN_ITEM_MAJOR_TYPE_EQUIPMENT);
+        rule.mutable_product_rule()->set_major_index_type(PROJECT_NAMESPACE_ID::EN_ITEM_TYPE_EQUIPMENT);
         rule.mutable_product_rule()->set_min_rarity(static_cast<int32_t>(rarity));
         rule.mutable_product_rule()->set_max_rarity(static_cast<int32_t>(rarity));
 

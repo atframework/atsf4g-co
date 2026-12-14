@@ -86,7 +86,7 @@ message DTradeOrderItem {
 
 message DTradeOrderTicketLabel {
   // 索引一级大类
-  int32 major_index_type = 1;  // see EnItemMajorType
+  int32 major_index_type = 1;  // see EnItemType
 
   // 索引二级大类
   int32 minor_index_type = 2;  // see EnItemMinorType
@@ -351,7 +351,7 @@ message DTradeOrderTicketSearchBound {
 message DTradeOrderTicketSearchRule {
   int32 trade_market_id = 1;
   // 索引一级大类
-  int32 major_index_type = 2;  // see EnItemMajorType
+  int32 major_index_type = 2;  // see EnItemType
   // 索引二级大类
   int32 minor_index_type = 3;  // see EnItemMinorType
 
@@ -473,7 +473,7 @@ message DTradeIndexSearchBound {
 
 message DTradeProductSearchRule {
   // 索引一级大类
-  int32 major_index_type = 1;  // see EnItemMajorType
+  int32 major_index_type = 1;  // see EnItemType
   // 索引二级大类
   int32 minor_index_type = 2;  // see EnItemMinorType
 

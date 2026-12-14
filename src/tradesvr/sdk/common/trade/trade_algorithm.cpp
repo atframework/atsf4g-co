@@ -23,6 +23,7 @@
 
 #include <config/excel/config_easy_api.h>
 #include <config/excel/config_traits.h>
+#include <config/excel/item_type_config.h>
 
 #include <config/logic_config.h>
 #include <memory/object_allocator.h>
@@ -440,12 +441,13 @@ static bool initialize_product_label_and_custom_index(const atfw::trade::DTradeM
     return false;
   }
   auto item_cfg = excel::get_ExcelItemType_by_type_id(product_cfg->item_id());
-  if (item_cfg == nullptr) {
+  const auto *item_type = ItemAlgorithmTypeOption::GetItemType(product_cfg->item_id());
+  if (item_cfg == nullptr || item_type == nullptr) {
     return false;
   }
 
   label.Clear();
-  label.set_major_index_type(item_cfg->major_type());
+  label.set_major_index_type(item_type->item_type);
   label.set_minor_index_type(item_cfg->minor_type());
   label.set_rarity(item_cfg->rarity());
   label.set_recommend_score(calculate_recommend_score(product_key, item));
