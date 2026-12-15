@@ -368,11 +368,14 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
 
   // 商品时间段sp
   using product_standard_price_cycle_type = time_t;
+  template <class T>
+  using product_key_map_type =
+      atfw::memory::stl::unordered_map<atfw::trade::DTradeMarketProductKey, T, atfw::trade_api::product_key_hash_type,
+                                       atfw::trade_api::product_key_equal_type>;
+
   // 商品 统计数据 索引
   using product_standard_price_time_map_type =
-      atfw::memory::stl::unordered_map<atfw::trade::DTradeMarketProductKey,
-                                       atfw::trade::trade_product_statistics_detail_by_cycle,
-                                       atfw::trade_api::product_key_hash_type, atfw::trade_api::product_key_equal_type>;
+      product_key_map_type<atfw::trade::trade_product_statistics_detail_by_cycle>;
 
   struct ATFW_UTIL_SYMBOL_LOCAL product_order_ticket_stat_st {
     order_onsale_price_statistics onsale;
@@ -380,29 +383,16 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     std::unordered_map<int32_t, atfw::trade::trade_product_single_price_info> product_single_price_info;
   };
 
-  struct onsale_product_key_less {
-    bool operator()(const atfw::trade::DTradeMarketProductKey& left,
-                    const atfw::trade::DTradeMarketProductKey& right) const {
-      return std::make_tuple(left.area_code(), left.trade_market_id(), left.trade_product_id()) <
-             std::make_tuple(right.area_code(), right.trade_market_id(), right.trade_product_id());
-    }
-  };
-  using product_onsale_ticket_stat_map_type =
-      std::map<atfw::trade::DTradeMarketProductKey, product_order_ticket_stat_st, onsale_product_key_less>;
+  using product_onsale_ticket_stat_map_type = product_key_map_type<product_order_ticket_stat_st>;
 
   using product_history_price_time_map_type =
       std::map<product_standard_price_cycle_type,
                atfw::util::memory::strong_rc_ptr<atfw::trade::trade_product_standard_price_summary>>;
   // 商品 历史sp
-  using product_standard_price_history_map_type =
-      atfw::memory::stl::unordered_map<atfw::trade::DTradeMarketProductKey, product_history_price_time_map_type,
-                                       atfw::trade_api::product_key_hash_type, atfw::trade_api::product_key_equal_type>;
+  using product_standard_price_history_map_type = product_key_map_type<product_history_price_time_map_type>;
 
   // 拍卖单溢价排序
-  using product_auction_order_stat_map_type =
-      atfw::memory::stl::unordered_map<atfw::trade::DTradeMarketProductKey,
-                                       atfw::trade::trade_product_deal_statistics_data,
-                                       atfw::trade_api::product_key_hash_type, atfw::trade_api::product_key_equal_type>;
+  using product_auction_order_stat_map_type = product_key_map_type<atfw::trade::trade_product_deal_statistics_data>;
 
   // 全局商品当前sp信息缓存
   using global_calculate_pool_standard_price_map_type =
@@ -1090,8 +1080,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
                                       const atfw::trade::DTradeMarketProductKey& key);
   void increase_local_slot_stat_version(slot_data_set_type& slot_data, const atfw::trade::DTradeMarketProductKey& key);
 
-  void sum_of_product_local_deal_stat(int32_t market_id,
-                                      const atfw::trade::trade_product_statistics_detail_by_cycle& in_stats,
+  void sum_of_product_local_deal_stat(const atfw::trade::trade_product_statistics_detail_by_cycle& in_stats,
                                       atfw::trade::trade_product_statistics_detail_by_cycle& out_stats);
 
   bool init_trade_product_standard_price_info_summary(
@@ -1204,7 +1193,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   std::vector<int32_t> onsale_leak_check_areas_;
   int32_t onsale_leak_check_slot_ = 0;
   atfw::trade::DTradeMarketProductKey onsale_leak_check_product_;
-  bool onsale_leak_check_has_product_ = false;
+  size_t onsale_leak_check_bucket_count_ = 0;
   int64_t onsale_leak_check_ticket_ = std::numeric_limits<int64_t>::min();
 
   size_t stats_slot_io_rpc_counter_;

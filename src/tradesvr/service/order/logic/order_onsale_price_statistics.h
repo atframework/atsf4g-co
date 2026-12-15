@@ -51,6 +51,7 @@ class ATFW_UTIL_SYMBOL_LOCAL order_onsale_price_statistics {
   // A nonpositive price or quantity removes the ticket's previous contribution.
   bool update_ticket(price_lookup lookup, int64_t ticket_id, int64_t price, int64_t item_count);
   size_t ticket_count() const { return tickets_.size(); }
+  bool has_ticket(int64_t ticket_id) const { return tickets_.count(ticket_id) != 0; }
   const range_map& ranges() const { return ranges_; }
 
   using ticket_quote_lookup = atfw::util::nostd::function_ref<std::pair<int64_t, int64_t>(int64_t)>;
@@ -59,7 +60,7 @@ class ATFW_UTIL_SYMBOL_LOCAL order_onsale_price_statistics {
 
   void write_ranges(
       google::protobuf::RepeatedPtrField<atfw::trade::DTradeMarketProductOnSaleDistribution>& output) const;
-  static void merge_snapshot(price_lookup lookup, const atfw::trade::trade_product_order_price_statistics_info& source,
+  static void merge_snapshot(const atfw::trade::trade_product_order_price_statistics_info& source,
                              atfw::trade::trade_product_order_price_statistics_info& destination);
 
  private:

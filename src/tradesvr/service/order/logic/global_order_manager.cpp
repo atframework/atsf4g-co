@@ -3641,20 +3641,11 @@ rpc::result_code_type global_order_manager::process_slot_load_by_type_internal(r
       }
     }
 
-    for (const auto& stat_data : blob_data.product_statistics_process()) {
-      // stat info
+    for (auto& stat_data : *blob_data.mutable_product_statistics_process()) {
+      // 价格桶由各分片恢复的挂单重建，周期统计不再持有一份无法随撤单更新的快照。
+      stat_data.mutable_statistics_of_cycle()->clear_order_price();
       auto& stat_info = slot_data.local_slot_product_price_stat_index[stat_data.product_key()];
       protobuf_copy_message(stat_info, stat_data.statistics_of_cycle());
-      if (!stat_info.order_price().price_ranges().empty() ||
-          !stat_info.order_price().order_price_statistics().empty()) {
-        stat_info.clear_order_price();
-        order_onsale_price_statistics::merge_snapshot(
-            [&stat_data](int64_t price) {
-              return global_order_manager::me()->lookup_onsale_price_range(stat_data.product_key().trade_market_id(),
-                                                                           price);
-            },
-            stat_data.statistics_of_cycle().order_price(), *stat_info.mutable_order_price());
-      }
       // 确保即使slot迁移 version总保持最新 防止version回退
       stat_info.set_version(std::max(stat_info.version(), (atfw::util::time::time_utility::get_sys_now() * 1000000) +
                                                               atfw::util::time::time_utility::get_now_usec()));
@@ -3840,6 +3831,40 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
       //   RPC_RETURN_CODE(ret);
       // }
     }
+    // 冷启动时，已恢复的销售单可能还在等待详情。仅在本次存档中补齐这些订单，
+    // 不把尚未进入交易索引的订单发布到实时统计。
+    product_key_map_type<order_onsale_price_statistics> pending;
+    auto dump_ticket = [&](order_ticket& ticket, bool moving_out) {
+      auto* blob_data = db_table.mutable_order_meta();
+      if (blob_data->meta_size() >= order_ticket_max_count_per_slot) {
+        process_slot_save_append_db_table(db_data_ptr->current_saving_slot_slices->data_slice, slot_data.area_code,
+                                          slot_data.slot_id, order_type, current_slice_index, true, db_table);
+        ++current_slice_index;
+        blob_data = db_table.mutable_order_meta();
+      }
+      ticket.dump_meta(ctx, *blob_data->add_meta());
+      ++db_data_ptr->current_saving_meta_size;
+
+      if (!ticket.is_sales_order() || !ticket.is_trading() ||
+          (!moving_out && ticket.is_writeable() && ticket.get_stored_global_current_price_index().is_valid())) {
+        return;
+      }
+      const auto quote = ticket.get_onsale_price();
+      if (quote.first <= 0 || quote.second <= 0) {
+        return;
+      }
+      const auto& key = ticket.get_product_key();
+      auto live = slot_data.local_slot_product_onsale_ticket_index.find(key);
+      if (live != slot_data.local_slot_product_onsale_ticket_index.end() &&
+          live->second.onsale.has_ticket(ticket.get_order_ticket_id())) {
+        return;
+      }
+      auto lookup = [&](int64_t price) {
+        return slot_data.manager->lookup_onsale_price_range(key.trade_market_id(), price);
+      };
+      pending[key].update_ticket(lookup, ticket.get_order_ticket_id(), quote.first, quote.second);
+    };
+
     // Dump订单
     do {
       const order_ticket_id_map_type* dumped_set = nullptr;
@@ -3858,17 +3883,7 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
             continue;
           }
 
-          auto* blob_data = db_table.mutable_order_meta();
-          if (blob_data->meta_size() >= order_ticket_max_count_per_slot) {
-            process_slot_save_append_db_table(db_data_ptr->current_saving_slot_slices->data_slice, slot_data.area_code,
-                                              slot_data.slot_id, order_type, current_slice_index, true, db_table);
-
-            ++current_slice_index;
-            blob_data = db_table.mutable_order_meta();
-          }
-
-          order_ticket_inst.second->dump_meta(ctx, *blob_data->add_meta());
-          ++db_data_ptr->current_saving_meta_size;
+          dump_ticket(*order_ticket_inst.second, false);
         }
       }
 
@@ -3882,22 +3897,34 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
           continue;
         }
 
-        auto* blob_data = db_table.mutable_order_meta();
-        if (blob_data->meta_size() >= order_ticket_max_count_per_slot) {
-          process_slot_save_append_db_table(db_data_ptr->current_saving_slot_slices->data_slice, slot_data.area_code,
-                                            slot_data.slot_id, order_type, current_slice_index, true, db_table);
-          ++current_slice_index;
-          blob_data = db_table.mutable_order_meta();
-        }
-
-        order_ticket_inst.second->dump_meta(ctx, *blob_data->add_meta());
-        ++db_data_ptr->current_saving_meta_size;
+        dump_ticket(*order_ticket_inst.second, true);
       }
     } while (false);
 
     if (current_slice_index == 0 || db_table.order_meta().meta_size() > 0) {
       process_slot_save_append_db_table(db_data_ptr->current_saving_slot_slices->data_slice, slot_data.area_code,
                                         slot_data.slot_id, order_type, current_slice_index, false, db_table);
+    }
+
+    if (!pending.empty()) {
+      auto* first = db_data_ptr->current_saving_slot_slices->data_slice.front().mutable_order_meta();
+      for (auto& metric : *first->mutable_product_statistics_process()) {
+        auto it = pending.find(metric.product_key());
+        if (it == pending.end()) {
+          continue;
+        }
+        atfw::trade::trade_product_order_price_statistics_info extra;
+        it->second.write_ranges(*extra.mutable_price_ranges());
+        order_onsale_price_statistics::merge_snapshot(extra,
+                                                      *metric.mutable_statistics_of_cycle()->mutable_order_price());
+        pending.erase(it);
+      }
+      for (const auto& entry : pending) {
+        auto* metric = first->add_product_statistics_process();
+        protobuf_copy_message(*metric->mutable_product_key(), entry.first);
+        entry.second.write_ranges(
+            *metric->mutable_statistics_of_cycle()->mutable_order_price()->mutable_price_ranges());
+      }
     }
   }
 
@@ -3962,7 +3989,7 @@ rpc::result_code_type::value_type global_order_manager::process_slot_save_produc
     protobuf_copy_message(*mute_product_stat->mutable_product_key(), pair.first);
     protobuf_copy_message(*mute_stat_detail, pair.second);
     auto live = slot_data.local_slot_product_onsale_ticket_index.find(pair.first);
-    if (live != slot_data.local_slot_product_onsale_ticket_index.end()) {
+    if (live != slot_data.local_slot_product_onsale_ticket_index.end() && !live->second.onsale.ranges().empty()) {
       live->second.onsale.write_ranges(*mute_stat_detail->mutable_order_price()->mutable_price_ranges());
     }
   }
@@ -5180,7 +5207,7 @@ void global_order_manager::tick_slot_onsale_leak_checking(size_t budget) {
       --budget;
     }
     onsale_leak_check_slot_ = 0;
-    onsale_leak_check_has_product_ = false;
+    onsale_leak_check_bucket_count_ = 0;
     onsale_leak_check_ticket_ = std::numeric_limits<int64_t>::min();
     onsale_leak_check_areas_.pop_back();
   }
@@ -5188,12 +5215,18 @@ void global_order_manager::tick_slot_onsale_leak_checking(size_t budget) {
 
 bool global_order_manager::repair_slot_onsale_tickets(slot_data_set_type& slot, size_t& budget) {
   auto& products = slot.local_slot_product_onsale_ticket_index;
-  auto product = onsale_leak_check_has_product_ ? products.lower_bound(onsale_leak_check_product_) : products.begin();
+  // 跨 tick 只保存商品键。扩容会改变遍历顺序，扩容或商品移除后从当前 Slot 开头重新检查。
+  auto product = products.end();
+  if (onsale_leak_check_bucket_count_ != 0 && onsale_leak_check_bucket_count_ == products.bucket_count()) {
+    product = products.find(onsale_leak_check_product_);
+  }
+  if (product == products.end()) {
+    product = products.begin();
+    onsale_leak_check_ticket_ = std::numeric_limits<int64_t>::min();
+  }
   const auto equal = atfw::trade_api::product_key_equal_type{};
   if (product == products.end()) {
     --budget;
-  } else if (!equal(onsale_leak_check_product_, product->first)) {
-    onsale_leak_check_ticket_ = std::numeric_limits<int64_t>::min();
   }
   for (; product != products.end() && budget > 0; ++product) {
     const auto& key = product->first;
@@ -5227,11 +5260,13 @@ bool global_order_manager::repair_slot_onsale_tickets(slot_data_set_type& slot, 
     }
     onsale_leak_check_ticket_ = std::numeric_limits<int64_t>::min();
   }
-  onsale_leak_check_has_product_ = product != products.end();
-  if (onsale_leak_check_has_product_) {
-    protobuf_copy_message(onsale_leak_check_product_, product->first);
+  if (product == products.end()) {
+    onsale_leak_check_bucket_count_ = 0;
+    return true;
   }
-  return !onsale_leak_check_has_product_;
+  protobuf_copy_message(onsale_leak_check_product_, product->first);
+  onsale_leak_check_bucket_count_ = products.bucket_count();
+  return false;
 }
 
 void global_order_manager::tick_global_index_leak_checking(rpc::context& ctx) {
@@ -8941,7 +8976,7 @@ std::vector<int32_t> global_order_manager::get_slot_id_by_product_key(const atfw
 }
 
 void global_order_manager::sum_of_product_local_deal_stat(
-    int32_t market_id, const atfw::trade::trade_product_statistics_detail_by_cycle& in_stats,
+    const atfw::trade::trade_product_statistics_detail_by_cycle& in_stats,
     atfw::trade::trade_product_statistics_detail_by_cycle& out_stats) {
   if (in_stats.has_local_deal_summary()) {
     const auto& summary = in_stats.local_deal_summary();
@@ -8951,10 +8986,8 @@ void global_order_manager::sum_of_product_local_deal_stat(
     auto& deals = *output->mutable_deal_statistics();
     SUM_OF_LOCAL_DEAL_RATE_STAT(deals, summary.deal_statistics());
   }
-  if (!in_stats.order_price().price_ranges().empty() || !in_stats.order_price().order_price_statistics().empty()) {
-    order_onsale_price_statistics::merge_snapshot(
-        [this, market_id](int64_t price) { return lookup_onsale_price_range(market_id, price); },
-        in_stats.order_price(), *out_stats.mutable_order_price());
+  if (!in_stats.order_price().price_ranges().empty()) {
+    order_onsale_price_statistics::merge_snapshot(in_stats.order_price(), *out_stats.mutable_order_price());
   }
 }
 

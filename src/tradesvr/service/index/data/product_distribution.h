@@ -18,7 +18,6 @@
 // clang-format on
 
 #include <absl/container/btree_map.h>
-#include <absl/numeric/int128.h>
 
 #include <log/log_wrapper.h>
 
@@ -53,7 +52,7 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
  public:
   using ptr_type = atfw::util::memory::strong_rc_ptr<product_distribution>;
 
-  using price_buckets_type = absl::btree_map<int64_t, atfw::trade::trade_product_onsale_price_statistics>;
+  using price_buckets_type = absl::btree_map<int64_t, atfw::trade::DTradeMarketProductOnSaleDistribution>;
   using price_percent_distribution_type = absl::btree_map<int64_t, atfw::trade::trade_product_percentage_info>;
 
   static constexpr const char* kProcessSourceTimer = "timer";
@@ -61,6 +60,12 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
   enum class cycle_mode : uint8_t {
     kCurrent = 0,
     kLatest = 1,
+  };
+
+  enum class reload_mode : uint8_t {
+    kSlotsOnly,
+    kSearchOrder,
+    kLabelsAndCustomIndex,
   };
 
  public:
@@ -72,7 +77,7 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
 
   void process(gsl::string_view source);
 
-  void reload();
+  void reload(reload_mode mode = reload_mode::kLabelsAndCustomIndex);
 
   bool reset_order_slot_cache();
 
@@ -94,7 +99,6 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
   inline atfw::trade::DTradeOrderTicketMeta::TypeCase get_order_type() const noexcept { return order_type_; }
 
   bool has_price_stat() const noexcept;
-  int64_t get_price_bucket_upper_bound(cycle_mode mode, int64_t price) const;
 
   bool has_deal_stat() const noexcept;
 
@@ -116,7 +120,7 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
 
   int64_t get_cycle_id(cycle_mode mode) const noexcept;
 
-  const atfw::trade::trade_product_onsale_price_statistics* get_summary_price_stat_all(cycle_mode mode) const noexcept;
+  int64_t get_lowest_price(cycle_mode mode) const noexcept { return get_lowest_price(get_cycle_data(mode)); }
 
   const price_buckets_type* get_summary_price_stat_by_price(cycle_mode mode) const noexcept;
 
@@ -190,9 +194,8 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
 
     std::chrono::system_clock::time_point next_io_timepoint;
 
-    // 档位统计数据: <档位价格, 档位数据>, nullptr表示未拉取成功过
+    // 按价格下限保存完整区间。nullptr 表示还未收到快照，空表表示没有挂单。
     std::unique_ptr<price_buckets_type> price_stat;
-    std::unordered_map<int64_t, int64_t> price_bucket_upper_bounds;
 
     // 成交统计数据, nullptr表示未拉取成功过
     std::unique_ptr<order_slot_stats_type> deal_stat;
@@ -217,12 +220,10 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
     std::unordered_map<int32_t, atfw::util::memory::strong_rc_ptr<order_slot_data_type>> order_slots;
     std::unordered_set<atfw::util::memory::strong_rc_ptr<order_slot_data_type>> heartbeat_order_slots;
 
-    atfw::trade::trade_product_onsale_price_statistics summary_price_stat_all;
+    uint64_t summary_order_ticket_count = 0;
     price_buckets_type summary_price_stat_by_price;
     price_percent_distribution_type summary_price_percentage;
     atfw::trade::trade_product_deal_statistics_data summary_deal_stat;
-    absl::int128 summary_onsale_total_price;
-    std::unordered_map<int64_t, int64_t> price_bucket_upper_bounds;
     int64_t summary_version;
 
     atfw::trade::trade_product_single_price_info summary_single_price_stat;
@@ -258,8 +259,8 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
   order_slot_cycle* get_cycle_data(int64_t cycle_id) noexcept;
   order_slot_cycle* get_cycle_data(cycle_mode mode) noexcept;
   const order_slot_cycle* get_cycle_data(cycle_mode mode) const noexcept;
+  int64_t get_lowest_price(const order_slot_cycle* cycle_data) const noexcept;
 
-  static int64_t get_price_bucket_upper_bound(const order_slot_cycle& cycle, int64_t price);
   bool is_order_slot_ready(const order_slot_data_type& order_slot_data) const noexcept;
   void make_replicate_cycle_backup(order_slot_cycle& cycle);
 
@@ -292,21 +293,21 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
   void set_slot_cycle_ready(order_slot_cycle& cycle_data);
   void set_slot_cycle_unready(order_slot_cycle& cycle_data, bool reset_order_slot_version);
   void setup_slot_cycle(order_slot_cycle& cycle_data, const order_slot_cycle* previous_cycle);
-  void remove_slot(order_slot_cycle& cycle_data, int32_t slot_id);
+  struct price_summary_change;
+  void remove_slot(order_slot_cycle& cycle_data, int32_t slot_id, price_summary_change& change);
   atfw::util::memory::strong_rc_ptr<order_slot_data_type> add_slot(order_slot_cycle& cycle_data, int32_t slot_id,
-                                                                   const order_slot_cycle* previous_cycle);
+                                                                   const order_slot_cycle* previous_cycle,
+                                                                   price_summary_change& change);
 
-  bool internal_add_to_summary(order_slot_cycle& cycle_data, int64_t source_price,
-                               const atfw::trade::trade_product_onsale_price_statistics& source_onsale,
-                               int32_t order_slot_id);
-  bool internal_remove_from_summary(order_slot_cycle& cycle_data, int64_t source_price,
-                                    const atfw::trade::trade_product_onsale_price_statistics& source_onsale,
-                                    int32_t order_slot_id);
-  bool internal_update_summary(order_slot_cycle& cycle_data,
-                               const atfw::trade::trade_product_onsale_price_statistics* from, int64_t source_price,
-                               const atfw::trade::trade_product_onsale_price_statistics* to, int32_t order_slot_id);
-
-  bool internal_update_summary_percentage(order_slot_cycle& cycle_data);
+  void internal_add_to_summary(order_slot_cycle& cycle_data,
+                               const atfw::trade::DTradeMarketProductOnSaleDistribution& source_onsale,
+                               price_summary_change& change);
+  void internal_remove_from_summary(order_slot_cycle& cycle_data, price_buckets_type::iterator iter,
+                                    const atfw::trade::DTradeMarketProductOnSaleDistribution& source_onsale,
+                                    int32_t order_slot_id, price_summary_change& change);
+  bool internal_update_summary(order_slot_cycle& cycle_data, const price_buckets_type& from,
+                               const price_buckets_type& to, int32_t order_slot_id, price_summary_change& change);
+  void internal_update_summary_percentage(order_slot_cycle& cycle_data, const price_summary_change& change);
 
   bool internal_update_summary_deal_stat(order_slot_cycle& cycle_data,
                                          const atfw::trade::trade_product_deal_statistics_data* from,
@@ -340,6 +341,9 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
   void update_index();
 
  private:
+#if defined(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS) && PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS
+  friend class trade_index_action_test_access;
+#endif
   friend class product_price_pool_access;
   friend class product_histogram;
 
@@ -354,7 +358,6 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
   // 存储的索引Key
   atfw::trade::DTradeOrderTicketLabel label_;
   std::unordered_map<int32_t, std::vector<int64_t>> custom_index_;
-  std::size_t label_and_custom_index_configure_version_;
 
   trade_index_timer_type::timer_wptr_t timer_handle_;
   bool process_timer_callback_;

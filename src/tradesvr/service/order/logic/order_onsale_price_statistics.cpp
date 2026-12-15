@@ -200,39 +200,24 @@ void order_onsale_price_statistics::write_ranges(
 }
 
 void order_onsale_price_statistics::merge_snapshot(
-    price_lookup lookup, const atfw::trade::trade_product_order_price_statistics_info& source,
+    const atfw::trade::trade_product_order_price_statistics_info& source,
     atfw::trade::trade_product_order_price_statistics_info& destination) {
   // A historical interval may span several current ticks. Merge overlapping occupied intervals
   // so the reported bounds still cover every order without guessing its individual price.
   range_map occupied;
-  auto add = [&](int64_t low, int64_t high, int64_t tickets, int64_t items) {
-    if (low <= 0 || tickets <= 0 || items <= 0) {
-      return;
-    }
-    auto& range = occupied[low];
-    range.high = std::max({range.high, low, high});
-    range.ticket_count = add_count(range.ticket_count, tickets);
-    range.item_count = add_count(range.item_count, items);
-  };
-
   const atfw::trade::trade_product_order_price_statistics_info* snapshots[] = {&destination, &source};
   for (const auto* snapshot : snapshots) {
-    if (!snapshot->price_ranges().empty()) {
-      for (const auto& range : snapshot->price_ranges()) {
-        add(range.lowest_price(), range.highest_price(), range.order_ticket_count(), range.item_count());
+    for (const auto& range : snapshot->price_ranges()) {
+      if (range.lowest_price() <= 0 || range.order_ticket_count() <= 0 || range.item_count() <= 0) {
+        continue;
       }
-    } else {
-      for (const auto& record : snapshot->order_price_statistics()) {
-        if (record.onsale_price() <= 0 || record.order_ticket_count() <= 0 || record.item_count() <= 0) {
-          continue;
-        }
-        const auto bounds = lookup(record.onsale_price());
-        add(bounds.low, bounds.high, record.order_ticket_count(), record.item_count());
-      }
+      auto& entry = occupied[range.lowest_price()];
+      entry.high = std::max({entry.high, range.lowest_price(), range.highest_price()});
+      entry.ticket_count = add_count(entry.ticket_count, range.order_ticket_count());
+      entry.item_count = add_count(entry.item_count, range.item_count());
     }
   }
 
-  destination.clear_order_price_statistics();
   destination.clear_price_ranges();
   atfw::trade::DTradeMarketProductOnSaleDistribution* output = nullptr;
   for (const auto& entry : occupied) {

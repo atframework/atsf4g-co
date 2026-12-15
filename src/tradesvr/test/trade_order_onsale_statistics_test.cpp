@@ -1,10 +1,11 @@
 // Copyright 2026 atframework
 
-#include "logic/order_onsale_price_statistics.h"
-
 #include <frame/test_macros.h>
 
 #include <limits>
+#include <utility>
+
+#include "logic/order_onsale_price_statistics.h"
 
 namespace {
 auto lookup_in(const order_onsale_price_statistics::price_rules& rules) {
@@ -171,33 +172,25 @@ CASE_TEST(trade_order, onsale_dense_prices) {
   }
 }
 
-CASE_TEST(trade_order, onsale_merge_old_and_new_snapshots) {
+CASE_TEST(trade_order, onsale_merge_slot_snapshots) {
   const auto levels = order_onsale_price_statistics::make_price_rules({{100, 140, 20}});
-  atfw::trade::trade_product_order_price_statistics_info legacy;
-  auto* exact = legacy.add_order_price_statistics();
-  exact->set_onsale_price(100);
-  exact->set_order_ticket_count(2);
-  exact->set_item_count(7);
-  exact = legacy.add_order_price_statistics();
-  exact->set_onsale_price(115);
-  exact->set_order_ticket_count(1);
-  exact->set_item_count(4);
+  order_onsale_price_statistics first_slot;
+  first_slot.update_ticket(lookup_in(levels), 1, 100, 3);
+  first_slot.update_ticket(lookup_in(levels), 2, 100, 4);
+  first_slot.update_ticket(lookup_in(levels), 3, 115, 4);
+  atfw::trade::trade_product_order_price_statistics_info restored;
+  first_slot.write_ranges(*restored.mutable_price_ranges());
 
   order_onsale_price_statistics other_slot;
   other_slot.update_ticket(lookup_in(levels), 7, 118, 3);
   other_slot.update_ticket(lookup_in(levels), 8, 120, 6);
   atfw::trade::trade_product_order_price_statistics_info incoming;
   other_slot.write_ranges(*incoming.mutable_price_ranges());
-  // During migration a snapshot may carry both representations. Count just the ranges.
-  incoming.add_order_price_statistics()->CopyFrom(legacy.order_price_statistics(0));
-
-  atfw::trade::trade_product_order_price_statistics_info restored;
-  order_onsale_price_statistics::merge_snapshot(lookup_in(levels), legacy, restored);
-  order_onsale_price_statistics::merge_snapshot(lookup_in(levels), incoming, restored);
-  CASE_EXPECT_EQ(0, restored.order_price_statistics_size());
+  order_onsale_price_statistics::merge_snapshot(incoming, restored);
   CASE_EXPECT_EQ(2, restored.price_ranges_size());
   if (restored.price_ranges_size() != 2) return;
   CASE_EXPECT_EQ(100, restored.price_ranges(0).lowest_price());
+  CASE_EXPECT_EQ(119, restored.price_ranges(0).highest_price());
   CASE_EXPECT_EQ(4, restored.price_ranges(0).order_ticket_count());
   CASE_EXPECT_EQ(14, restored.price_ranges(0).item_count());
   CASE_EXPECT_EQ(1, restored.price_ranges(1).order_ticket_count());
@@ -205,7 +198,6 @@ CASE_TEST(trade_order, onsale_merge_old_and_new_snapshots) {
 }
 
 CASE_TEST(trade_order, onsale_saturated_snapshot_counts) {
-  const auto rules = order_onsale_price_statistics::make_price_rules({{100, 140, 20}});
   const auto limit = std::numeric_limits<int64_t>::max();
   atfw::trade::trade_product_order_price_statistics_info source;
   auto add_range = [&](int64_t low, int64_t high, int64_t tickets, int64_t items) {
@@ -220,7 +212,7 @@ CASE_TEST(trade_order, onsale_saturated_snapshot_counts) {
   add_range(115, 125, 1, 2);
   add_range(140, 150, 1, 0);
   atfw::trade::trade_product_order_price_statistics_info snapshot;
-  order_onsale_price_statistics::merge_snapshot(lookup_in(rules), source, snapshot);
+  order_onsale_price_statistics::merge_snapshot(source, snapshot);
   CASE_EXPECT_EQ(1, snapshot.price_ranges_size());
   if (snapshot.price_ranges_size() != 1) return;
   CASE_EXPECT_EQ(125, snapshot.price_ranges(0).highest_price());
@@ -299,7 +291,7 @@ CASE_TEST(trade_order, onsale_lookup_only_on_miss) {
   stats.update_ticket(lookup, 2, 0, 0);
   stats.write_ranges(*current.mutable_price_ranges());
   CASE_EXPECT_EQ(1, current.price_ranges_size());
-  statistics::merge_snapshot(lookup, history, current);
+  statistics::merge_snapshot(history, current);
   CASE_EXPECT_EQ(1, current.price_ranges_size());
   if (current.price_ranges_size() != 1) return;
   CASE_EXPECT_EQ(100, current.price_ranges(0).lowest_price());
@@ -343,7 +335,6 @@ CASE_TEST(trade_order, onsale_sparse_ranges) {
 
 CASE_TEST(trade_order, onsale_overlapping_snapshot_ranges) {
   using statistics = order_onsale_price_statistics;
-  const auto rules = statistics::make_price_rules({{100, 200, 10}});
   atfw::trade::trade_product_order_price_statistics_info retained;
   auto* left = retained.add_price_ranges();
   left->set_lowest_price(101);
@@ -363,7 +354,7 @@ CASE_TEST(trade_order, onsale_overlapping_snapshot_ranges) {
   separate->set_order_ticket_count(1);
   separate->set_item_count(1);
 
-  statistics::merge_snapshot(lookup_in(rules), incoming, retained);
+  statistics::merge_snapshot(incoming, retained);
   CASE_EXPECT_EQ(2, retained.price_ranges_size());
   if (retained.price_ranges_size() != 2) return;
   CASE_EXPECT_EQ(101, retained.price_ranges(0).lowest_price());

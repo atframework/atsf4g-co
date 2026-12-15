@@ -41,6 +41,7 @@
 #include <trade/sharding.h>
 
 #include <config/excel/config_easy_api.h>
+#include <config/excel/config_manager.h>
 #include <config/excel/config_set_ExcelItemType.h>
 #include <config/excel/config_set_ExcelTradeCommodity.h>
 #include <config/excel_config_const_index.h>
@@ -61,6 +62,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <set>
@@ -91,6 +93,46 @@ struct index_order_types {
   gsl::span<const atfw::trade::DTradeOrderTicketMeta::TypeCase> types() const noexcept { return {__buffer, count}; }
 };
 
+// 多条件查询沿用普通搜索的升序游标。自定义索引的稀有度降序，按段从后往前取，段内仍按原顺序遍历。
+template <class IndexMap, class IndexKey, class Append>
+static void append_custom_index_by_ascending_rarity(const IndexMap& index_data,
+                                                    const atfw::trade::DTradeProductSearchRule& rule,
+                                                    const IndexKey* bound, Append append) {
+  for (bool has_order : {true, false}) {
+    if (bound && has_order && !bound->has_order) {
+      continue;
+    }
+
+    const bool resume = bound && bound->has_order == has_order;
+    auto tail = IndexKey::max();
+    tail.has_order = has_order;
+    if (rule.min_rarity() > 0) {
+      tail.rarity = rule.min_rarity();
+    }
+    if (resume) {
+      tail.rarity = std::max(tail.rarity, bound->rarity);
+    }
+    auto end = index_data.upper_bound(tail);
+    while (end != index_data.begin()) {
+      const auto& last = std::prev(end)->first;
+      if (last.has_order != has_order || (rule.max_rarity() > 0 && last.rarity > rule.max_rarity())) {
+        break;
+      }
+      auto head = IndexKey::min();
+      head.has_order = has_order;
+      head.rarity = last.rarity;
+      const auto first = index_data.lower_bound(head);
+      auto iter = resume && last.rarity == bound->rarity ? index_data.upper_bound(*bound) : first;
+      for (; iter != end; ++iter) {
+        if (!append(iter->second)) {
+          return;
+        }
+      }
+      end = first;
+    }
+  }
+}
+
 // 两个索引都先按上架状态分组，组内的稀有度方向由各自的比较器决定。
 template <class IndexKey, class IndexMap>
 static void append_product_search_page(const atfw::trade::DTradeIndexCustomSearchRule& rule, const IndexMap& index_data,
@@ -118,6 +160,23 @@ static void append_product_search_page(const atfw::trade::DTradeIndexCustomSearc
     page_key.product_id = bound.trade_product_id();
   }
 
+  auto append = [&](const product_distribution::ptr_type& product) {
+    if (!product || (query_label && !product->match(*query_label))) {
+      return true;
+    }
+    if (output.info_size() >= rule.count()) {
+      output.set_more_info(true);
+      return false;
+    }
+    product->dump(*output.add_info());
+    return true;
+  };
+
+  if (!rarity_ascending && product_rule.custom_index_type_size() > 1) {
+    append_custom_index_by_ascending_rarity(index_data, product_rule, filter.has_bound() ? &page_key : nullptr, append);
+    return;
+  }
+
   bool has_order = page_key.has_order;
   auto search_iter = filter.has_bound() ? index_data.upper_bound(page_key) : index_data.lower_bound(page_key);
   for (;;) {
@@ -128,19 +187,16 @@ static void append_product_search_page(const atfw::trade::DTradeIndexCustomSearc
         break;
       }
 
-      if (!search_iter->second || (query_label != nullptr && !search_iter->second->match(*query_label))) {
-        continue;
-      }
-      if (output.info_size() >= rule.count()) {
-        output.set_more_info(true);
+      if (!append(search_iter->second)) {
         return;
       }
-      search_iter->second->dump(*output.add_info());
     }
 
     if (!has_order) {
       return;
     }
+
+    // 有订单的排前面
     has_order = false;
     first_key.has_order = false;
     search_iter = index_data.lower_bound(first_key);
@@ -362,13 +418,14 @@ void global_index_manager::tick() {
 }
 
 int global_index_manager::init() {
+  product_index_versions_ = {};
   index_distribute_etcd_revision_ = 0;
   order_distribute_etcd_revision_ = 0;
 
   last_process_slot_index_ = 0;
   next_leak_checking_timepoint_ = atfw::util::time::time_utility::sys_now();
 
-  last_process_slot_timepoint_ = convert_to_timer_tick(rpc::context::create_without_task().logical_now());
+  last_process_slot_timepoint_ = convert_to_timer_tick(atfw::util::time::time_utility::now());
   timers_.init(last_process_slot_timepoint_);
 
   // init时设置一次
@@ -470,7 +527,7 @@ void global_index_manager::update_order_etcd_revision(int64_t discovery_version)
 int64_t global_index_manager::get_loaded_order_etcd_revision() const noexcept { return order_loaded_etcd_revision_; }
 
 bool global_index_manager::timer_tick() {
-  auto now = rpc::context::create_without_task().logical_now();
+  auto now = atfw::util::time::time_utility::now();
   time_t now_tick = convert_to_timer_tick(now);
   if (now_tick == last_process_slot_timepoint_) {
     return false;
@@ -699,13 +756,14 @@ product_price_pool::ptr_type global_index_manager::get_price_pool(
 
 product_distribution::ptr_type global_index_manager::get_product_distribution(
     int32_t order_type, const atfw::trade::DTradeMarketProductKey& product_key) const {
-  auto* market_ptr = get_market_data(product_key);
-  if (nullptr == market_ptr) {
-    return nullptr;
-  }
+  const auto* market = get_market_data(product_key);
+  return market ? market->find_product(order_type, product_key) : nullptr;
+}
 
-  auto iter_order_type = market_ptr->product_data.find(order_type);
-  if (iter_order_type == market_ptr->product_data.end()) {
+product_distribution::ptr_type global_index_manager::group_market_data_type::find_product(
+    int32_t order_type, const atfw::trade::DTradeMarketProductKey& product_key) const {
+  auto iter_order_type = product_data.find(order_type);
+  if (iter_order_type == product_data.end()) {
     return nullptr;
   }
 
@@ -766,8 +824,8 @@ void global_index_manager::schedule_order_distribution_change() {
 }
 
 std::chrono::system_clock::time_point global_index_manager::get_order_distribution_stable_timepoint() const noexcept {
-  const auto ctx = rpc::context::create_without_task();
-  return ctx.logical_now() + (schedule_order_distribution_action_.second - ctx.system_now());
+  return atfw::util::time::time_utility::now() +
+         (schedule_order_distribution_action_.second - atfw::util::time::time_utility::sys_now());
 }
 
 bool global_index_manager::update_index(const product_distribution::ptr_type::weak_type& watcher) {
@@ -780,6 +838,12 @@ bool global_index_manager::update_index(const product_distribution::ptr_type::we
   auto* market_ptr = get_market_data(product_ptr->get_product_key());
   if (nullptr == market_ptr) {
     FWLOGWARNING("{} can not find market when update indexes", *product_ptr);
+    return false;
+  }
+
+  // 异步任务可能仍持有已移除或被替换的商品，不能再用它覆盖当前索引。
+  if (market_ptr->find_product(product_ptr->get_order_type(), product_ptr->get_product_key()).get() !=
+      product_ptr.get()) {
     return false;
   }
 
@@ -800,17 +864,7 @@ bool global_index_manager::update_index(const product_distribution::ptr_type::we
   const bool custom_index_changed =
       product_ptr->get_stored_index_custom_index() != product_ptr->get_current_index_custom_index();
   if (custom_index_changed) {
-    for (const auto& custom_index : product_ptr->get_stored_index_custom_index().custom_index) {
-      auto custom_index_iter = query_index.custom_index.find(custom_index);
-      if (custom_index_iter == query_index.custom_index.end()) {
-        continue;
-      }
-      remove_index_count += custom_index_iter->second.erase(product_ptr->get_stored_index_custom_index().index);
-      if (custom_index_iter->second.empty()) {
-        query_index.custom_index.erase(custom_index_iter);
-      }
-    }
-
+    remove_index_count += query_index.erase_custom_index(product_ptr->get_stored_index_custom_index());
     for (const auto& custom_index : product_ptr->get_current_index_custom_index().custom_index) {
       query_index.custom_index[custom_index][product_ptr->get_current_index_custom_index().index] = product_ptr;
       ++insert_index_count;
@@ -830,15 +884,32 @@ bool global_index_manager::update_index(const product_distribution::ptr_type::we
   return remove_index_count > 0 || insert_index_count > 0 || custom_index_changed;
 }
 
-void global_index_manager::remove_index(product_distribution& pd) {
-  // 移除全部索引
-  auto* market_ptr = get_market_data(pd.get_product_key());
-  if (nullptr == market_ptr) {
-    return;
+std::size_t global_index_manager::group_market_index_set::erase_custom_index(
+    const product_index_custom_index_store_key& stored) {
+  std::size_t removed = 0;
+  for (const auto& key : stored.custom_index) {
+    auto entry = custom_index.find(key);
+    if (entry == custom_index.end()) {
+      continue;
+    }
+    removed += entry->second.erase(stored.index);
+    if (entry->second.empty()) {
+      custom_index.erase(entry);
+    }
   }
+  return removed;
+}
 
-  auto iter_query_index = market_ptr->query_index.find(pd.get_order_type());
-  if (iter_query_index == market_ptr->query_index.end()) {
+void global_index_manager::remove_index(product_distribution& pd) {
+  auto* market = get_market_data(pd.get_product_key());
+  if (market && market->find_product(pd.get_order_type(), pd.get_product_key()).get() == &pd) {
+    market->remove_index(pd);
+  }
+}
+
+void global_index_manager::group_market_data_type::remove_index(const product_distribution& pd) {
+  auto iter_query_index = query_index.find(pd.get_order_type());
+  if (iter_query_index == query_index.end()) {
     return;
   }
 
@@ -847,16 +918,7 @@ void global_index_manager::remove_index(product_distribution& pd) {
   if (iter_query_index->second.hot_sale.erase(pd.get_stored_index_hot_sale()) > 0) {
     ++remove_index_count;
   }
-  for (const auto& custom_index : pd.get_stored_index_custom_index().custom_index) {
-    auto custom_index_iter = iter_query_index->second.custom_index.find(custom_index);
-    if (custom_index_iter == iter_query_index->second.custom_index.end()) {
-      continue;
-    }
-    remove_index_count += custom_index_iter->second.erase(pd.get_stored_index_custom_index().index);
-    if (custom_index_iter->second.empty()) {
-      iter_query_index->second.custom_index.erase(custom_index_iter);
-    }
-  }
+  remove_index_count += iter_query_index->second.erase_custom_index(pd.get_stored_index_custom_index());
 
   if (iter_query_index->second.search_index.erase(pd.get_stored_index_search()) > 0) {
     ++remove_index_count;
@@ -1169,6 +1231,25 @@ global_index_manager::group_market_data_type* global_index_manager::get_market_d
   return iter_market->second.get();
 }
 
+bool global_index_manager::group_market_index_set::select_custom_index(
+    const atfw::trade::DTradeProductSearchRule& rule, const custom_index_one_index_type*& selected) const {
+  selected = nullptr;
+  // 各条件取交集，同一条件的多个值取并集。单值条件中选择候选商品最少的一组。
+  for (const auto& condition : rule.custom_index_type()) {
+    if (condition.type_id() == 0 || condition.type_value_size() != 1) {
+      continue;
+    }
+    auto entry = custom_index.find({condition.type_id(), condition.type_value(0)});
+    if (entry == custom_index.end() || entry->second.empty()) {
+      return false;
+    }
+    if (selected == nullptr || entry->second.size() < selected->size()) {
+      selected = &entry->second;
+    }
+  }
+  return true;
+}
+
 int32_t global_index_manager::search_custom_search_combined_index(
     rpc::context& ctx, int32_t slot_id, const atfw::trade::DTradeRecommendProductRule& search_rule,
     const atfw::trade::DTradeIndexCustomSearchRule& custom_query, atfw::trade::DTradeRecommendProductResult& data) {
@@ -1188,22 +1269,19 @@ int32_t global_index_manager::search_custom_search_combined_index(
   }
 
   const auto& filter = custom_query.filter_rule();
+  const group_market_index_set::custom_index_one_index_type* selected = nullptr;
+  if (!index->select_custom_index(filter.product_rule(), selected)) {
+    return PROJECT_NAMESPACE_ID::EN_SUCCESS;
+  }
+
   std::unique_ptr<atfw::trade_api::product_label_view_key> query_label;
   if (filter.has_product_rule()) {
     query_label =
         std::make_unique<atfw::trade_api::product_label_view_key>(search_rule.trade_market_id(), filter.product_rule());
   }
 
-  const auto& product_rule = filter.product_rule();
-  if (product_rule.custom_index_type_size() == 1) {
-    const auto& rule = product_rule.custom_index_type(0);
-    if (rule.type_id() != 0 && rule.type_value_size() == 1) {
-      auto entry = index->custom_index.find({rule.type_id(), rule.type_value(0)});
-      if (entry != index->custom_index.end()) {
-        return search_global_by_custom_search(custom_query, entry->second, query_label.get(), output);
-      }
-      return PROJECT_NAMESPACE_ID::EN_SUCCESS;
-    }
+  if (selected != nullptr) {
+    return search_global_by_custom_search(custom_query, *selected, query_label.get(), output);
   }
 
   append_product_search_page<product_index_search_key>(custom_query, index->search_index, query_label.get(), output);
@@ -1352,6 +1430,29 @@ void global_index_manager::reload_slot_configure() {
   setup_delay_cleaup();
 }
 
+product_distribution::reload_mode global_index_manager::update_product_index_versions() {
+  using reload_mode = product_distribution::reload_mode;
+  const auto& group = excel::get_current_config_group();
+  // 按需加载时，表读入后才有内容哈希。加载失败时保留上次成功的版本。
+  if (!group || group->ExcelTradeCommodity.load_all() < 0 || group->ExcelItemType.load_all() < 0 ||
+      group->ExcelTradeSearchOrder.load_all() < 0) {
+    return reload_mode::kSlotsOnly;
+  }
+
+  const auto commodity = excel::get_ExcelTradeCommodity_version(group);
+  const auto item_type = excel::get_ExcelItemType_version(group);
+  const auto search_order = excel::get_ExcelTradeSearchOrder_version(group);
+  auto mode = reload_mode::kSlotsOnly;
+  if (!product_index_versions_.initialized || product_index_versions_.commodity != commodity ||
+      product_index_versions_.item_type != item_type) {
+    mode = reload_mode::kLabelsAndCustomIndex;
+  } else if (product_index_versions_.search_order != search_order) {
+    mode = reload_mode::kSearchOrder;
+  }
+  product_index_versions_ = {commodity, item_type, search_order, true};
+  return mode;
+}
+
 void global_index_manager::update_index_slot_distribution(bool reload_configure) {
   auto* common_module = logic_server_last_common_module();
   if (common_module != nullptr) {
@@ -1363,6 +1464,7 @@ void global_index_manager::update_index_slot_distribution(bool reload_configure)
             reload_configure, global_index_.size(), index_loaded_etcd_revision_);
   rebuild_local_slot_distribution();
 
+  const auto mode = reload_configure ? update_product_index_versions() : product_distribution::reload_mode::kSlotsOnly;
   bool need_setup_cleanup = false;
   std::unordered_set<const product_distribution*> triggered_product;
 
@@ -1446,7 +1548,7 @@ void global_index_manager::update_index_slot_distribution(bool reload_configure)
             }
 
             triggered_product.insert(product_data.second.get());
-            product_data.second->reload();
+            product_data.second->reload(mode);
             if (replicate_status_changes) {
               FWLOGDEBUG("MOVEINOUT {} on_index_slot_move_inout", *product_data.second);
               product_data.second->on_index_slot_move_inout(group_data.second->current_main_slot_ids,
@@ -1831,6 +1933,13 @@ void global_index_manager::cleanup_group_data(int32_t area_code, group_data_type
                      atfw::trade_api::standard_price_key_equal_type>
       valid_price_pools;
 
+  // 分组数变化后，商品可能仍在配置表中，但已经迁到其他组。
+  auto is_current_product = [&](const atfw::trade::DTradeMarketProductKey& key) {
+    return group_data.group_id == atfw::trade_api::get_index_slot_group_id(key) &&
+           nullptr != excel::get_ExcelTradeCommodity_by_id_market_id(config_group, key.trade_product_id(),
+                                                                     key.trade_market_id());
+  };
+
   // 剔除无效的商品
   std::unordered_set<int32_t> invalid_market_id;
   atfw::trade::DTradeStandardPriceKey current_price_key;
@@ -1870,10 +1979,9 @@ void global_index_manager::cleanup_group_data(int32_t area_code, group_data_type
           continue;
         }
 
-        if (nullptr == excel::get_ExcelTradeCommodity_by_id_market_id(
-                           config_group, product_data.first.trade_product_id(), product_data.first.trade_market_id())) {
-          FWLOGDEBUG("product {}:{}:{} get_ExcelTradeCommodity_by_id_market_id failed", product_data.first.area_code(),
-                     product_data.first.trade_market_id(), product_data.first.trade_product_id());
+        if (!is_current_product(product_data.first)) {
+          FWLOGDEBUG("product {}:{}:{} no longer belongs to group {}", area_code, market_data.first,
+                     product_data.first.trade_product_id(), group_data.group_id);
           invalid_product_id.insert(product_data.first);
           continue;
         }
@@ -1910,13 +2018,7 @@ void global_index_manager::cleanup_group_data(int32_t area_code, group_data_type
                        atfw::trade_api::product_key_equal_type>
         invalid_product_id;
     for (auto& product_hist : group_data.product_histogram_data) {
-      if (!product_hist.second) {
-        invalid_product_id.insert(product_hist.first);
-        continue;
-      }
-
-      if (nullptr == excel::get_ExcelTradeCommodity_by_id_market_id(config_group, product_hist.first.trade_product_id(),
-                                                                    product_hist.first.trade_market_id())) {
+      if (!product_hist.second || !is_current_product(product_hist.first)) {
         invalid_product_id.insert(product_hist.first);
       }
     }
@@ -2006,9 +2108,9 @@ void global_index_manager::remove_product_from_group(group_data_type& /*group_da
     return;
   }
 
-  // 移除推荐和搜索索引
+  // 分组配置可能已更新，直接从原市场移除，避免按新路由误删其他分组的索引。
   if (iter_product->second) {
-    remove_index(*iter_product->second);
+    market_data.remove_index(*iter_product->second);
   }
 
   iter_product_type->second.erase(iter_product);
@@ -2201,14 +2303,9 @@ rpc::result_code_type global_index_manager::fetch_product_histogram_distribution
         excel::get_const_config().trade_market_product_show_price_stat_bound();
     int64_t remaining_order_tickets = trade_market_product_show_price_stat_bound;
     for (const auto& onsale_state : *price_buckets_data) {
-      auto price = onsale_state.first;
       auto* onsale_ptr = rsp.mutable_info()->add_on_sale();
       if (onsale_ptr != nullptr) {
-        onsale_ptr->set_lowest_price(price);
-        onsale_ptr->set_highest_price(
-            product_ptr->get_price_bucket_upper_bound(product_distribution::cycle_mode::kCurrent, price));
-        onsale_ptr->set_order_ticket_count(onsale_state.second.order_ticket_count());
-        onsale_ptr->set_item_count(onsale_state.second.item_count());
+        protobuf_copy_message(*onsale_ptr, onsale_state.second);
 
         if (trade_market_product_show_price_stat_bound > 0) {
           if (onsale_state.second.order_ticket_count() >= remaining_order_tickets) {
@@ -2296,27 +2393,6 @@ rpc::result_code_type global_index_manager::batch_fetch_product_distribution(
       continue;
     }
 
-    // 获取在售最低价
-    int64_t lowest_price = -1;
-    const auto* price_buckets_data =
-        product_ptr->get_summary_price_stat_by_price(product_distribution::cycle_mode::kCurrent);
-    if (price_buckets_data == nullptr) {
-      FWLOGERROR("PRODUCT_DISTRIBUTION get_summary_price_stat_by_price failed {}:{}:{} type={} mode {}",
-                 product.area_code(), product.trade_market_id(), product.trade_product_id(), order_type,
-                 static_cast<int32_t>(product_distribution::cycle_mode::kCurrent));
-      // RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INDEX_SERVICE_SLOT_NOT_READY);
-      // 获取不到最低价，不影响流程
-      // continue;
-    }
-    if ((price_buckets_data != nullptr) && !price_buckets_data->empty()) {
-      lowest_price = price_buckets_data->begin()->first;
-      // FWLOGDEBUG("PRODUCT_DISTRIBUTION {}:{}:{} lowest_price {}", product.area_code(), product.trade_market_id(),
-      //            product.trade_product_id(), lowest_price);
-    } else {
-      // FWLOGDEBUG("PRODUCT_DISTRIBUTION {}:{}:{} price_buckets_data empty lowest_price {}", product.area_code(),
-      //            product.trade_market_id(), product.trade_product_id(), lowest_price);
-    }
-
     // 获取基准价格
     const auto* standard_price_info =
         product_ptr->get_price_pool_standard_price_info(product_distribution::cycle_mode::kCurrent);
@@ -2330,7 +2406,9 @@ rpc::result_code_type global_index_manager::batch_fetch_product_distribution(
     auto* rsp_info_ptr = rsp.add_info();
     if (rsp_info_ptr != nullptr) {
       protobuf_copy_message(*rsp_info_ptr->mutable_trade_product_key(), product);
-      rsp_info_ptr->set_lowest_price(lowest_price);
+      // 批量接口以 -1 表示没有在售挂单。
+      const auto lowest_price = product_ptr->get_lowest_price(product_distribution::cycle_mode::kCurrent);
+      rsp_info_ptr->set_lowest_price(lowest_price > 0 ? lowest_price : -1);
       rsp_info_ptr->set_standard_price(standard_price_info->standard_price());
       protobuf_from_system_clock(
           *rsp_info_ptr->mutable_next_update_standard_price_time(),

@@ -40,6 +40,7 @@
 #include <trade/trade_algorithm.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -190,6 +191,11 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
         std::unordered_map<product_index_custom_index_pair, custom_index_one_index_type, custom_index_pair_hash>;
     custom_index_by_index_type custom_index;
 
+    // 返回 false 表示某个必要条件没有候选。返回 true 且 selected 为空时走普通搜索索引。
+    bool select_custom_index(const atfw::trade::DTradeProductSearchRule& rule,
+                             const custom_index_one_index_type*& selected) const;
+    std::size_t erase_custom_index(const product_index_custom_index_store_key& stored);
+
     // 搜索排序(有上架->稀有度(低到高)->类型(武器>饰品>防具)->价格(低到高)->商品ID)
     using search_index_type = absl::btree_map<product_index_search_key, product_distribution::ptr_type>;
     search_index_type search_index;
@@ -205,6 +211,10 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
 
     // <atfw::trade::DTradeOrderTicketMeta::TypeCase, group_market_index_set>
     std::unordered_map<int32_t, group_market_index_set> query_index;
+
+    product_distribution::ptr_type find_product(int32_t order_type,
+                                                const atfw::trade::DTradeMarketProductKey& key) const;
+    void remove_index(const product_distribution& product);
   };
 
   struct group_data_type {
@@ -272,6 +282,7 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
                                 atfw::trade::DTradeRecommendProductResult& output);
 
   void reload_slot_configure();
+  product_distribution::reload_mode update_product_index_versions();
   void update_index_slot_distribution(bool reload_configure = false);
   void rebuild_local_slot_distribution();
   void reload_area_products(int32_t area_code, group_map_type& area_groups,
@@ -327,6 +338,14 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
   constexpr static const int32_t kIndexMarkeType =
       static_cast<int32_t>(PROJECT_NAMESPACE_ID::config::EN_TRADE_MARKET_TYPE_HOMOGENEOUS);
 
+  struct product_index_versions {
+    std::size_t commodity = 0;
+    std::size_t item_type = 0;
+    std::size_t search_order = 0;
+    bool initialized = false;
+  };
+
+  product_index_versions product_index_versions_;
   area_group_data_type global_index_;
   trade_index_timer_type::timer_wptr_t global_index_cleanup_timer_handle_;
   std::pair<bool, std::chrono::system_clock::time_point> schedule_reload_action_;
