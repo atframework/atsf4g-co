@@ -224,7 +224,7 @@ struct ATFW_UTIL_SYMBOL_VISIBLE ItemMoveCheckedRequest {
   ItemMoveCheckedRequest(const ItemMoveCheckedRequest&) = delete;
   ItemMoveCheckedRequest& operator=(const ItemMoveCheckedRequest&) = delete;
   ITEM_ALGORITHM_API ItemMoveCheckedRequest(ItemMoveCheckedRequest&&) noexcept;
-  ITEM_ALGORITHM_API ItemMoveCheckedRequest& operator=(ItemMoveCheckedRequest&&) = delete;
+  ItemMoveCheckedRequest& operator=(ItemMoveCheckedRequest&&) = delete;
 };
 
 }  // namespace item_algorithm

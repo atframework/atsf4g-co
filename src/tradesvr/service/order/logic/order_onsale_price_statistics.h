@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <config/excel_config_trade_market_index.h>
 #include <config/server_frame_build_feature.h>
 
 // clang-format off
@@ -18,27 +19,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <utility>
-#include <vector>
 
 class ATFW_UTIL_SYMBOL_LOCAL order_onsale_price_statistics {
  public:
-  struct valid_price_segment {
-    int32_t sp_min;
-    int32_t sp_max;
-    int32_t step;
-  };
-  // Sorted distinct boundaries sampled from the configured Excel rows.
-  using price_rules = std::vector<int64_t>;
-  static price_rules make_price_rules(std::vector<valid_price_segment> segments);
-  struct resolved_range {
-    int64_t low;
-    int64_t high;
-  };
+  using price_rules = excel::valid_price_rules;
+  using resolved_range = excel::valid_price_range;
   using price_lookup = atfw::util::nostd::function_ref<resolved_range(int64_t)>;
-  static resolved_range price_bounds(const price_rules& rules, int64_t price);
 
   struct price_range {
-    // Keep the boundary used at creation so later Excel reloads cannot move an occupied range.
     int64_t high = 0;
     int64_t ticket_count = 0;
     int64_t item_count = 0;
@@ -50,6 +38,7 @@ class ATFW_UTIL_SYMBOL_LOCAL order_onsale_price_statistics {
 
   // A nonpositive price or quantity removes the ticket's previous contribution.
   bool update_ticket(price_lookup lookup, int64_t ticket_id, int64_t price, int64_t item_count);
+  void reload_price_rules(const price_rules& rules);
   size_t ticket_count() const { return tickets_.size(); }
   bool has_ticket(int64_t ticket_id) const { return tickets_.count(ticket_id) != 0; }
   const range_map& ranges() const { return ranges_; }
@@ -60,15 +49,16 @@ class ATFW_UTIL_SYMBOL_LOCAL order_onsale_price_statistics {
 
   void write_ranges(
       google::protobuf::RepeatedPtrField<atfw::trade::DTradeMarketProductOnSaleDistribution>& output) const;
-  static void merge_snapshot(const atfw::trade::trade_product_order_price_statistics_info& source,
+  static void merge_snapshot(const price_rules& rules,
+                             const atfw::trade::trade_product_order_price_statistics_info& source,
                              atfw::trade::trade_product_order_price_statistics_info& destination);
 
  private:
   struct ticket_contribution {
     int64_t price;
     int64_t item_count;
+    int64_t range_low;
   };
-  price_range& find_or_add_range(price_lookup lookup, int64_t price);
   static void update_range_item_count(price_range& range, int64_t delta);
   range_map ranges_;
   absl::btree_map<int64_t, ticket_contribution> tickets_;

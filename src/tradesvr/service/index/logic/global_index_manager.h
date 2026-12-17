@@ -25,6 +25,7 @@
 
 #include <rpc/db/local_db_interface.atfw.gen.h>
 
+#include <config/excel_config_trade_market_index.h>
 #include <config/logic_config.h>
 #include <log/log_wrapper.h>
 #include <memory/lru_map.h>
@@ -102,6 +103,8 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
 
  public:
   ~global_index_manager() = default;
+
+  const excel::valid_price_rules& get_onsale_price_rules(int32_t market_id);
 
   int init();
   void ready();
@@ -223,8 +226,7 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
     bool initialized = false;
     // 当前托管 Slot ID
     bool slot_distribution_ready = false;
-    std::unordered_set<int32_t> previous_main_slot_ids;
-    std::unordered_set<int32_t> previous_replicate_slot_ids;
+    bool previously_had_slots = false;
     std::unordered_set<int32_t> current_main_slot_ids;
     std::unordered_set<int32_t> current_replicate_slot_ids;
     std::unordered_set<atapp::etcd_discovery_node::ptr_t> current_group_service_server_ids;
@@ -241,6 +243,9 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
     std::unordered_map<atfw::trade::DTradeStandardPriceKey, product_price_pool::ptr_type,
                        atfw::trade_api::standard_price_key_hash_type, atfw::trade_api::standard_price_key_equal_type>
         price_pool_data;
+
+    bool has_slots() const { return !current_main_slot_ids.empty() || !current_replicate_slot_ids.empty(); }
+    bool has_product(const atfw::trade::DTradeMarketProductKey& key) const;
 
     inline group_data_type() {}
   };
@@ -285,8 +290,7 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
   product_distribution::reload_mode update_product_index_versions();
   void update_index_slot_distribution(bool reload_configure = false);
   void rebuild_local_slot_distribution();
-  void reload_area_products(int32_t area_code, group_map_type& area_groups,
-                            std::unordered_set<const product_distribution*>& triggered_product);
+  void reload_area_products(int32_t area_code, group_map_type& area_groups);
   void update_order_slot_distribution();
   void initialize_group(int32_t area_code, int32_t group_id, group_data_type& group_data);
   void cleanup_invalid_area_codes();
@@ -324,7 +328,6 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
   void schedule_product_distribution_heartbeat(const atfw::util::memory::weak_rc_ptr<product_distribution>& watcher);
   void schedule_product_distribution_sync(const atfw::util::memory::weak_rc_ptr<product_distribution>& watcher,
                                           bool with_price_pool);
-  void do_rebuild_group_service_node_ids(group_data_type& group_data);
   void do_product_distribution_heartbeat(rpc::context& ctx);
   void do_product_distribution_sync(rpc::context& ctx);
   void do_product_distribution_sync_one(rpc::context& ctx, const atapp::etcd_discovery_node& node,
@@ -346,6 +349,7 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
   };
 
   product_index_versions product_index_versions_;
+  excel::valid_price_cache market_onsale_price_rules_;
   area_group_data_type global_index_;
   trade_index_timer_type::timer_wptr_t global_index_cleanup_timer_handle_;
   std::pair<bool, std::chrono::system_clock::time_point> schedule_reload_action_;

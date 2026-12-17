@@ -107,7 +107,7 @@ message ExcelTradeCommodity {
     (org.xresloader.field_unique_tag) = "item_market_require_id",
     (org.xresloader.validator) = "ExcelTradeMarket_id"
   ];
-  int32 price_def = 4 [(org.xresloader.field_required) = true, (org.xresloader.validator) = ">=1"];
+  int64 price_def = 4 [(org.xresloader.field_required) = true, (org.xresloader.validator) = ">=1"];
   EnTradePriceMethod price_method = 5 [(org.xresloader.field_required) = true];
   EnTradeMatchMethod match_method = 6 [(org.xresloader.field_required) = true];
   uint64 price_locked = 7;
@@ -126,8 +126,8 @@ message ExcelTradeCommodity {
   int32 sell_delay = 18 [(org.xresloader.field_required) = true, (org.xresloader.validator) = "ExcelTradeSellDelay_id"];
   int32 order_valid_time = 19
       [(org.xresloader.field_required) = true, (org.xresloader.validator) = "ExcelTradeValidTime_id"];
-  int32 sale_count_limit = 20 [(org.xresloader.validator) = ">=0"];
-  int32 purchase_count_limit = 21 [(org.xresloader.validator) = ">=0"];
+  int64 sale_count_limit = 20 [(org.xresloader.validator) = ">=0"];
+  int64 purchase_count_limit = 21 [(org.xresloader.validator) = ">=0"];
   int64 publish_cost = 22 [(org.xresloader.validator) = ">=0"];
   bool is_calculate_sp = 23 [(org.xresloader.field_required) = true];
   bool force_save_db = 25;
@@ -167,9 +167,9 @@ message ExcelTradeValidPrice {
   };
 
   int32 id = 1;
-  int32 sp_min = 2;
-  int32 sp_max = 3;
-  int32 range = 4;
+  int64 min_price = 2 [(org.xresloader.field_alias) = "sp_min"];
+  int64 max_price = 3 [(org.xresloader.field_alias) = "sp_max"];
+  int64 range = 4;
 }
 
 message ExcelTradeAmountCoefficient {
@@ -181,7 +181,7 @@ message ExcelTradeAmountCoefficient {
   };
 
   int32 id_group = 1;
-  int32 trade_amount = 2 [(org.xresloader.field_required) = true, (org.xresloader.validator) = ">=-1"];
+  int64 trade_amount = 2 [(org.xresloader.field_required) = true, (org.xresloader.validator) = ">=-1"];
   int32 trade_amount_cofficient = 3 [(org.xresloader.field_required) = true, (org.xresloader.validator) = "0-1000"];
 }
 

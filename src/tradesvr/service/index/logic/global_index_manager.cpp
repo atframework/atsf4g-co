@@ -757,7 +757,7 @@ product_price_pool::ptr_type global_index_manager::get_price_pool(
 product_distribution::ptr_type global_index_manager::get_product_distribution(
     int32_t order_type, const atfw::trade::DTradeMarketProductKey& product_key) const {
   const auto* market = get_market_data(product_key);
-  return market ? market->find_product(order_type, product_key) : nullptr;
+  return market != nullptr ? market->find_product(order_type, product_key) : nullptr;
 }
 
 product_distribution::ptr_type global_index_manager::group_market_data_type::find_product(
@@ -772,6 +772,20 @@ product_distribution::ptr_type global_index_manager::group_market_data_type::fin
     return nullptr;
   }
   return iter_product->second;
+}
+
+bool global_index_manager::group_data_type::has_product(const atfw::trade::DTradeMarketProductKey& key) const {
+  auto market = market_data.find(key.trade_market_id());
+  if (market == market_data.end() || !market->second) {
+    return false;
+  }
+  for (const auto& order_type : market->second->product_data) {
+    auto product = order_type.second.find(key);
+    if (product != order_type.second.end() && product->second) {
+      return true;
+    }
+  }
+  return false;
 }
 
 product_histogram::ptr_type global_index_manager::get_product_histogram(
@@ -902,25 +916,25 @@ std::size_t global_index_manager::group_market_index_set::erase_custom_index(
 
 void global_index_manager::remove_index(product_distribution& pd) {
   auto* market = get_market_data(pd.get_product_key());
-  if (market && market->find_product(pd.get_order_type(), pd.get_product_key()).get() == &pd) {
+  if (market != nullptr && market->find_product(pd.get_order_type(), pd.get_product_key()).get() == &pd) {
     market->remove_index(pd);
   }
 }
 
-void global_index_manager::group_market_data_type::remove_index(const product_distribution& pd) {
-  auto iter_query_index = query_index.find(pd.get_order_type());
+void global_index_manager::group_market_data_type::remove_index(const product_distribution& product) {
+  auto iter_query_index = query_index.find(product.get_order_type());
   if (iter_query_index == query_index.end()) {
     return;
   }
 
   std::size_t remove_index_count = 0;
 
-  if (iter_query_index->second.hot_sale.erase(pd.get_stored_index_hot_sale()) > 0) {
+  if (iter_query_index->second.hot_sale.erase(product.get_stored_index_hot_sale()) > 0) {
     ++remove_index_count;
   }
-  remove_index_count += iter_query_index->second.erase_custom_index(pd.get_stored_index_custom_index());
+  remove_index_count += iter_query_index->second.erase_custom_index(product.get_stored_index_custom_index());
 
-  if (iter_query_index->second.search_index.erase(pd.get_stored_index_search()) > 0) {
+  if (iter_query_index->second.search_index.erase(product.get_stored_index_search()) > 0) {
     ++remove_index_count;
   }
 
@@ -928,6 +942,10 @@ void global_index_manager::group_market_data_type::remove_index(const product_di
 }
 
 void global_index_manager::leak_checking_global_index() {
+  // 延迟清理仍在等待时保留迁移窗口。没有定时器时回收已迁空的分组。
+  if (!global_index_cleanup_timer_handle_.lock()) {
+    cleanup_invalid_groups();
+  }
   for (auto& area_data : global_index_) {
     if (!area_data.second) {
       continue;
@@ -952,13 +970,14 @@ void global_index_manager::leak_checking_group(int32_t area_code, int32_t group_
       invalid_price_pool_keys;
 
   // 没有托管档位的分组会在清理时整体删除。
-  if (group.current_main_slot_ids.empty() && group.current_replicate_slot_ids.empty()) {
+  if (!group.has_slots()) {
     return;
   }
 
   std::unordered_set<int32_t> invalid_market_id;
   for (auto& market_data : group.market_data) {
     if (!market_data.second) {
+      invalid_market_id.insert(market_data.first);
       continue;
     }
 
@@ -969,7 +988,8 @@ void global_index_manager::leak_checking_group(int32_t area_code, int32_t group_
           invalid_product_keys;
 
       for (auto& product_inst : order_type_data.second) {
-        if (!product_inst.second) {
+        if (!product_inst.second || product_inst.second->run_leak_checking(group_id, order_type_data.first)) {
+          invalid_product_keys.insert(product_inst.first);
           continue;
         }
 
@@ -979,11 +999,6 @@ void global_index_manager::leak_checking_group(int32_t area_code, int32_t group_
         // 记录有效的价格池
         if (product_inst.second->get_price_pool()) {
           valid_price_pools.insert(product_inst.second->get_price_pool().get());
-        }
-
-        // 检测档位
-        if (product_inst.second->run_leak_checking(group_id, order_type_data.first)) {
-          invalid_product_keys.insert(product_inst.first);
         }
       }
 
@@ -1030,7 +1045,7 @@ void global_index_manager::leak_checking_group(int32_t area_code, int32_t group_
                      atfw::trade_api::product_key_equal_type>
       invalid_product_histogram_keys;
   for (auto& product_histogram : group.product_histogram_data) {
-    if (!product_histogram.second) {
+    if (!product_histogram.second || !group.has_product(product_histogram.first)) {
       invalid_product_histogram_keys.insert(product_histogram.first);
       continue;
     }
@@ -1430,6 +1445,10 @@ void global_index_manager::reload_slot_configure() {
   setup_delay_cleaup();
 }
 
+const excel::valid_price_rules& global_index_manager::get_onsale_price_rules(int32_t market_id) {
+  return excel::get_valid_price_rules(market_onsale_price_rules_, market_id);
+}
+
 product_distribution::reload_mode global_index_manager::update_product_index_versions() {
   using reload_mode = product_distribution::reload_mode;
   const auto& group = excel::get_current_config_group();
@@ -1465,70 +1484,39 @@ void global_index_manager::update_index_slot_distribution(bool reload_configure)
   rebuild_local_slot_distribution();
 
   const auto mode = reload_configure ? update_product_index_versions() : product_distribution::reload_mode::kSlotsOnly;
+  std::unordered_set<int32_t> changed_price_markets;
+  if (reload_configure) {
+    changed_price_markets = excel::reload_valid_price_rules(market_onsale_price_rules_);
+  }
   bool need_setup_cleanup = false;
-  std::unordered_set<const product_distribution*> triggered_product;
 
   for (auto& area_index : global_index_) {
     if (!area_index.second) {
       continue;
     }
 
-    // 先所有Slot分布设为就绪状态,然后完成初始化流程
+    bool need_load_products = reload_configure;
     for (auto& group_data : *area_index.second) {
       if (!group_data.second) {
         continue;
       }
-
-      group_data.second->slot_distribution_ready = true;
+      auto& group = *group_data.second;
+      group.slot_distribution_ready = true;
+      const bool active = group.has_slots();
       if (!group_data.second->initialized) {
         initialize_group(area_index.first, group_data.first, *group_data.second);
-
-        // 新增的商品全部都会自动触发on_slot_move_inout，不需要再触发一次
-        for (auto& market_data : group_data.second->market_data) {
-          if (!market_data.second) {
-            continue;
-          }
-          for (auto& product_type_data : market_data.second->product_data) {
-            for (auto& product_data : product_type_data.second) {
-              if (!product_data.second) {
-                continue;
-              }
-
-              triggered_product.insert(product_data.second.get());
-            }
-          }
-        }
       }
-      // product_historgram reload
-      for (auto& product_data : group_data.second->product_histogram_data) {
-        if (!product_data.second) {
-          continue;
-        }
-        product_data.second->reload();
-      }
-    }
-
-    if (reload_configure) {
-      reload_area_products(area_index.first, *area_index.second, triggered_product);
-    }
-
-    // 商品列表触发
-    for (auto& group_data : *area_index.second) {
-      if (!group_data.second) {
-        continue;
-      }
-      // 如果虚拟分组有新增或减少，设置自动清理
-      if (!need_setup_cleanup &&
-          (group_data.second->current_main_slot_ids.empty() && group_data.second->current_replicate_slot_ids.empty()) !=
-              (group_data.second->previous_main_slot_ids.empty() &&
-               group_data.second->previous_replicate_slot_ids.empty())) {
-        FWLOGINFO("MOVEINOUT need_setup_cleanup = true");
+      if (active != group.previously_had_slots) {
         need_setup_cleanup = true;
+        need_load_products = need_load_products || active;
       }
-
-      // 未变化则不需要触发
-      bool replicate_status_changes = group_data.second->current_replicate_slot_ids.empty() !=
-                                      group_data.second->previous_replicate_slot_ids.empty();
+      if (reload_configure) {
+        for (auto& histogram : group.product_histogram_data) {
+          if (histogram.second) {
+            histogram.second->reload();
+          }
+        }
+      }
 
       FWLOGINFO("MOVEINOUT group {} -> main slot id size: {}, replicate slot id size: {}", group_data.first,
                 group_data.second->current_main_slot_ids.size(), group_data.second->current_replicate_slot_ids.size());
@@ -1537,38 +1525,35 @@ void global_index_manager::update_index_slot_distribution(bool reload_configure)
         if (!market_data.second) {
           continue;
         }
+        // 最后一个槽迁出时立即撤下整个市场的查询索引，商品对象仍按原窗口延迟清理。
+        if (group.previously_had_slots && !active) {
+          market_data.second->query_index.clear();
+        }
+        const bool prices_changed = changed_price_markets.count(market_data.first) != 0;
         for (auto& product_type_data : market_data.second->product_data) {
           for (auto& product_data : product_type_data.second) {
             if (!product_data.second) {
               continue;
             }
 
-            if (triggered_product.end() != triggered_product.find(product_data.second.get())) {
-              continue;
-            }
-
-            triggered_product.insert(product_data.second.get());
-            product_data.second->reload(mode);
-            if (replicate_status_changes) {
+            product_data.second->reload(mode, prices_changed);
+            // 持有任意主槽时也负责组内其余商品的副本。直接比较商品原来的角色，避免按新槽号反查旧归属。
+            const bool main =
+                group.current_main_slot_ids.count(product_data.second->get_configure_index_main_slot_id()) != 0;
+            if (main != product_data.second->with_main_index_slot() ||
+                active != product_data.second->with_replicate_index_slot()) {
               FWLOGDEBUG("MOVEINOUT {} on_index_slot_move_inout", *product_data.second);
-              product_data.second->on_index_slot_move_inout(group_data.second->current_main_slot_ids,
-                                                            !group_data.second->current_replicate_slot_ids.empty());
-            } else {
-              bool previous_hold_main_slot = group_data.second->previous_main_slot_ids.end() !=
-                                             group_data.second->previous_main_slot_ids.find(
-                                                 product_data.second->get_configure_index_main_slot_id());
-              bool current_hold_main_slot = group_data.second->current_main_slot_ids.end() !=
-                                            group_data.second->current_main_slot_ids.find(
-                                                product_data.second->get_configure_index_main_slot_id());
-              if (previous_hold_main_slot != current_hold_main_slot) {
-                FWLOGDEBUG("MOVEINOUT {} on_index_slot_move_inout", *product_data.second);
-                product_data.second->on_index_slot_move_inout(group_data.second->current_main_slot_ids,
-                                                              !group_data.second->current_replicate_slot_ids.empty());
-              }
+              product_data.second->on_index_slot_move_inout(group.current_main_slot_ids,
+                                                            !group.current_replicate_slot_ids.empty());
             }
           }
         }
       }
+    }
+
+    // 先更新已有商品，再按区域扫描一次配置补齐新商品，避免逐组扫描和重复初始化。
+    if (need_load_products) {
+      reload_area_products(area_index.first, *area_index.second);
     }
   }
 
@@ -1595,10 +1580,9 @@ void global_index_manager::rebuild_local_slot_distribution() {
       }
 
       group_data.second->slot_distribution_ready = false;
-      group_data.second->previous_main_slot_ids.clear();
-      group_data.second->previous_replicate_slot_ids.clear();
-      group_data.second->current_main_slot_ids.swap(group_data.second->previous_main_slot_ids);
-      group_data.second->current_replicate_slot_ids.swap(group_data.second->previous_replicate_slot_ids);
+      group_data.second->previously_had_slots = group_data.second->has_slots();
+      group_data.second->current_main_slot_ids.clear();
+      group_data.second->current_replicate_slot_ids.clear();
       group_data.second->current_group_service_server_ids.clear();
     }
   }
@@ -1607,7 +1591,14 @@ void global_index_manager::rebuild_local_slot_distribution() {
   uint64_t local_server_id = logic_config::me()->get_local_server_id();
   gsl::string_view local_server_name = logic_config::me()->get_local_server_name();
   for (const auto& area_code : logic_config::me()->get_logic_cfg().trade().available_area_code()) {
+    // 本次分配已查询全部槽位，顺便记录同组的远端节点。单节点组没有同步目标。
+    std::unordered_map<int32_t, std::unordered_set<atapp::etcd_discovery_node::ptr_t>> peers;
     for (int32_t slot_id = 1; slot_id <= atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE; ++slot_id) {
+      const auto group_id = atfw::trade_api::get_index_slot_group_id(slot_id);
+      if (group_id <= 0) {
+        FWLOGERROR("Invalid group id {} for slot id {}", group_id, slot_id);
+        continue;
+      }
       // 用于数据同步，也要同步到scaling目标节点
       logic_hpa_discovery_select_mode target_mode[] = {
           logic_hpa_discovery_select_mode::kReady,
@@ -1620,19 +1611,13 @@ void global_index_manager::rebuild_local_slot_distribution() {
           continue;
         }
 
-        if (service_node->get_discovery_info().id() != 0) {
-          if (service_node->get_discovery_info().id() != local_server_id) {
-            continue;
+        const auto& info = service_node->get_discovery_info();
+        const bool local =
+            info.id() != 0 ? info.id() == local_server_id : local_server_name == gsl::string_view{info.name()};
+        if (!local) {
+          if ((info.id() != 0 || !info.name().empty()) && local_server_name != gsl::string_view{info.name()}) {
+            peers[group_id].insert(service_node);
           }
-        } else {
-          if (local_server_name != gsl::string_view{service_node->get_discovery_info().name()}) {
-            continue;
-          }
-        }
-
-        int32_t group_id = atfw::trade_api::get_index_slot_group_id(slot_id);
-        if (group_id <= 0) {
-          FWLOGERROR("Invalid group id {} for slot id {}", group_id, slot_id);
           continue;
         }
 
@@ -1658,11 +1643,20 @@ void global_index_manager::rebuild_local_slot_distribution() {
         }
       }
     }
+    auto area = global_index_.find(area_code);
+    if (area == global_index_.end() || !area->second) {
+      continue;
+    }
+    for (auto& entry : peers) {
+      auto group = area->second->find(entry.first);
+      if (group != area->second->end() && group->second && group->second->has_slots()) {
+        group->second->current_group_service_server_ids.swap(entry.second);
+      }
+    }
   }
 }
 
-void global_index_manager::reload_area_products(int32_t area_code, group_map_type& area_groups,
-                                                std::unordered_set<const product_distribution*>& triggered_product) {
+void global_index_manager::reload_area_products(int32_t area_code, group_map_type& area_groups) {
   const auto& config_group = excel::get_current_config_group();
   for (const auto& market_cfg : excel::get_ExcelTradeMarket_all_of_id(config_group)) {
     if (!market_cfg.second) {
@@ -1677,6 +1671,8 @@ void global_index_manager::reload_area_products(int32_t area_code, group_map_typ
       continue;
     }
 
+    const auto order_types =
+        get_available_order_types(market_cfg.second->market_type(), market_cfg.second->ticket_type());
     for (const auto& product_cfg : *product_list_cfg) {
       if (!product_cfg) {
         continue;
@@ -1698,7 +1694,7 @@ void global_index_manager::reload_area_products(int32_t area_code, group_map_typ
       if (iter_group == area_groups.end()) {
         continue;
       }
-      if (!iter_group->second) {
+      if (!iter_group->second || !iter_group->second->has_slots()) {
         continue;
       }
 
@@ -1714,8 +1710,6 @@ void global_index_manager::reload_area_products(int32_t area_code, group_map_typ
         continue;
       }
 
-      index_order_types order_types =
-          get_available_order_types(market_cfg.second->market_type(), market_cfg.second->ticket_type());
       for (const auto& product_type : order_types.types()) {
         auto& product_ptr = market_data->product_data[static_cast<int32_t>(product_type)][product_key];
         if (product_ptr) {
@@ -1724,7 +1718,6 @@ void global_index_manager::reload_area_products(int32_t area_code, group_map_typ
 
         product_ptr = atfw::util::memory::make_strong_rc<product_distribution>(product_type, product_key);
         if (product_ptr) {
-          triggered_product.insert(product_ptr.get());
           product_ptr->init(order_distribute_etcd_revision_);
           FWLOGDEBUG("MOVEINOUT {} on_index_slot_move_inout", *product_ptr);
           product_ptr->on_index_slot_move_inout(group_ptr->current_main_slot_ids,
@@ -1779,71 +1772,6 @@ void global_index_manager::initialize_group(int32_t area_code, int32_t group_id,
   group_data.initialized = true;
   FWLOGINFO("Index initialize group {}:{} with {} main slot(s) and {} replicate slot(s)", area_code, group_id,
             group_data.current_main_slot_ids.size(), group_data.current_replicate_slot_ids.size());
-
-  // 当前group不管理任何数据
-  if (group_data.current_main_slot_ids.empty() && group_data.current_replicate_slot_ids.empty()) {
-    return;
-  }
-
-  // 遍历所有的商品，加入到当前分组索引
-  auto config_group = excel::get_current_config_group();
-  for (const auto& market_cfg : excel::get_ExcelTradeMarket_all_of_id(config_group)) {
-    if (!market_cfg.second) {
-      continue;
-    }
-    if (!is_available_market_type(market_cfg.second->market_type())) {
-      continue;
-    }
-
-    auto product_list_cfg = excel::get_ExcelTradeCommodity_by_market_id(config_group, market_cfg.second->id());
-    if (!product_list_cfg) {
-      continue;
-    }
-    for (const auto& product_cfg : *product_list_cfg) {
-      if (!product_cfg) {
-        continue;
-      }
-
-      atfw::trade::DTradeMarketProductKey product_key;
-      product_key.set_area_code(area_code);
-      product_key.set_trade_market_id(product_cfg->market_id());
-      product_key.set_trade_product_id(product_cfg->id());
-
-      if (group_id != atfw::trade_api::get_index_slot_group_id(product_key)) {
-        continue;
-      }
-
-      // 新增商品
-      auto& market_data = group_data.market_data[product_cfg->market_id()];
-      if (!market_data) {
-        market_data = std::make_unique<group_market_data_type>();
-      }
-      if (!market_data) {
-        FWLOGERROR("malloc {} failed", "group_market_data_type");
-        continue;
-      }
-
-      index_order_types order_types =
-          get_available_order_types(market_cfg.second->market_type(), market_cfg.second->ticket_type());
-      for (const auto& product_type : order_types.types()) {
-        auto& product_ptr = market_data->product_data[static_cast<int32_t>(product_type)][product_key];
-        if (!product_ptr) {
-          product_ptr = atfw::util::memory::make_strong_rc<product_distribution>(product_type, product_key);
-        }
-
-        if (!group_data.slot_distribution_ready) {
-          FWLOGERROR("initialize group {}:{} will have error if slot distribution is not ready", area_code, group_id);
-        }
-
-        if (product_ptr) {
-          product_ptr->init(order_distribute_etcd_revision_);
-          FWLOGDEBUG("MOVEINOUT {} on_index_slot_move_inout", *product_ptr);
-          product_ptr->on_index_slot_move_inout(group_data.current_main_slot_ids,
-                                                !group_data.current_replicate_slot_ids.empty());
-        }
-      }
-    }
-  }
 }
 
 void global_index_manager::cleanup_invalid_area_codes() {
@@ -1892,7 +1820,7 @@ void global_index_manager::cleanup_invalid_groups() {
         continue;
       }
 
-      if (group_data.second->current_main_slot_ids.empty() && group_data.second->current_replicate_slot_ids.empty()) {
+      if (!group_data.second->has_slots()) {
         invalid_group_ids.insert(group_data.first);
       }
     }
@@ -2018,7 +1946,7 @@ void global_index_manager::cleanup_group_data(int32_t area_code, group_data_type
                        atfw::trade_api::product_key_equal_type>
         invalid_product_id;
     for (auto& product_hist : group_data.product_histogram_data) {
-      if (!product_hist.second || !is_current_product(product_hist.first)) {
+      if (!product_hist.second || !group_data.has_product(product_hist.first)) {
         invalid_product_id.insert(product_hist.first);
       }
     }
@@ -2110,6 +2038,8 @@ void global_index_manager::remove_product_from_group(group_data_type& /*group_da
 
   // 分组配置可能已更新，直接从原市场移除，避免按新路由误删其他分组的索引。
   if (iter_product->second) {
+    pending_hearbeat_product_distribution_.erase(iter_product->second);
+    pending_sync_product_distribution_.erase(iter_product->second);
     market_data.remove_index(*iter_product->second);
   }
 
@@ -2124,56 +2054,29 @@ void global_index_manager::remove_price_pool_from_group(group_data_type& group_d
 
 product_histogram::ptr_type global_index_manager::mutable_product_histogram(
     const atfw::trade::DTradeMarketProductKey& product_key, bool& is_main_node) {
-  product_histogram::ptr_type product_histogram_ptr = nullptr;
-  // 获取group_data
-  if (global_index_.find(product_key.area_code()) == global_index_.end()) {
-    FWLOGERROR("PRODUCT_HISTOGRAM fail to get area_code {} in global_index_", product_key.area_code());
-    return product_histogram_ptr;
+  auto* group = get_global_index(product_key);
+  if (group == nullptr || !group->slot_distribution_ready || !group->has_slots()) {
+    return nullptr;
   }
-  auto iter_area = global_index_.find(product_key.area_code());
-  if (iter_area == global_index_.end()) {
-    return product_histogram_ptr;
-  }
-  auto& area_index = iter_area->second;
-  if (!area_index) {
-    return product_histogram_ptr;
-  }
-  int32_t group_id = atfw::trade_api::get_index_slot_group_id(product_key);
-  if (area_index->find(group_id) == area_index->end()) {
-    FWLOGERROR("PRODUCT_HISTOGRAM fail to get area_code {} group_id {} in area_index", product_key.area_code(),
-               group_id);
-    return product_histogram_ptr;
-  }
-
-  auto iter_group = area_index->find(group_id);
-  if (iter_group == area_index->end()) {
-    return product_histogram_ptr;
-  }
-  auto& group_data = iter_group->second;
-  if (!group_data) {
-    return product_histogram_ptr;
-  }
-  if (!group_data->slot_distribution_ready) {
-    FWLOGERROR("PRODUCT_HISTOGRAM slot_distribution_ready not ready area_code {} group_id {}", product_key.area_code(),
-               group_id);
-    return product_histogram_ptr;
-  }
-  // 判断是否main node
-  auto main_slot_id = atfw::trade_api::get_index_main_slot(product_key);
-  if (group_data->current_main_slot_ids.find(main_slot_id) != group_data->current_main_slot_ids.end()) {
-    // 当前主节点所在svr
-    is_main_node = true;
-  }
+  const auto main_slot_id = atfw::trade_api::get_index_main_slot(product_key);
+  is_main_node = group->current_main_slot_ids.count(main_slot_id) != 0;
   FWLOGDEBUG("PRODUCT_HISTOGRAM area_code {} group_id {} is_main_slot {} product_id {}", product_key.area_code(),
-             group_id, is_main_node, product_key.trade_product_id());
+             group->group_id, is_main_node, product_key.trade_product_id());
 
-  // 获取product_histogram_data
-  auto& product_histogram_data = group_data->product_histogram_data;
-  if (product_histogram_data.find(product_key) == product_histogram_data.end()) {
-    product_histogram_data[product_key] =
-        atfw::util::memory::make_strong_rc<product_histogram>(product_key, is_main_node);
+  auto& histograms = group->product_histogram_data;
+  auto current = histograms.find(product_key);
+  if (current != histograms.end()) {
+    return current->second;
   }
-  return product_histogram_data[product_key];
+  // 未注册的商品不能仅靠查询就创建历史缓存和触发数据库拉取。
+  if (!group->has_product(product_key)) {
+    return nullptr;
+  }
+  auto histogram = atfw::util::memory::make_strong_rc<product_histogram>(product_key, is_main_node);
+  if (histogram) {
+    histograms.emplace(product_key, histogram);
+  }
+  return histogram;
 }
 
 rpc::result_code_type global_index_manager::fetch_product_histogram(
@@ -2517,49 +2420,6 @@ void global_index_manager::schedule_product_distribution_sync(
   }
 }
 
-void global_index_manager::do_rebuild_group_service_node_ids(group_data_type& group_data) {
-  if (!group_data.current_group_service_server_ids.empty()) {
-    return;
-  }
-
-  uint64_t local_server_id = logic_config::me()->get_local_server_id();
-  auto local_server_name = logic_config::me()->get_local_server_name();
-
-  auto slot_id_range = atfw::trade_api::get_index_slot_id_range_in_group_id(group_data.group_id);
-
-  // 用于数据同步，也要同步到scaling目标节点
-  logic_hpa_discovery_select_mode target_mode[] = {
-      logic_hpa_discovery_select_mode::kReady,
-      logic_hpa_discovery_select_mode::kTarget,
-  };
-  for (const auto& mode : target_mode) {
-    for (int32_t slot_id = slot_id_range.first; slot_id <= slot_id_range.second; ++slot_id) {
-      auto service_node = atfw::trade_api::get_server_node_of_index_slot(group_data.area_code, slot_id, mode);
-      if (!service_node) {
-        continue;
-      }
-      if (service_node->get_discovery_info().id() == 0 && service_node->get_discovery_info().name().empty()) {
-        continue;
-      }
-      if (service_node->get_discovery_info().id() == local_server_id ||
-          local_server_name == gsl::string_view{service_node->get_discovery_info().name()}) {
-        continue;
-      }
-
-      group_data.current_group_service_server_ids.insert(service_node);
-    }
-  }
-
-  // 至少应该有自己
-  if (group_data.current_group_service_server_ids.empty()) {
-    FWLOGERROR("Rebuild slot service for area_code {}, group_id {} without any nodes", group_data.area_code,
-               group_data.group_id);
-  } else {
-    FWLOGDEBUG("Rebuild slot service for area_code {}, group_id {} with {} nodes", group_data.area_code,
-               group_data.group_id, group_data.current_group_service_server_ids.size());
-  }
-}
-
 void global_index_manager::do_product_distribution_heartbeat(rpc::context& ctx) {
   std::unordered_set<product_distribution::ptr_type> pending_hearbeat_product_distribution;
   pending_hearbeat_product_distribution.swap(pending_hearbeat_product_distribution_);
@@ -2586,6 +2446,9 @@ void global_index_manager::do_product_distribution_heartbeat(rpc::context& ctx) 
       continue;
     }
 
+    if (!product_ptr->with_replicate_index_slot()) {
+      continue;
+    }
     // index服心跳数据dump
     int32_t slot_id = atfw::trade_api::get_index_main_slot(product_ptr->get_product_key());
     if (slot_id <= 0) {
@@ -2669,68 +2532,27 @@ void global_index_manager::do_product_distribution_sync(rpc::context& ctx) {
   std::unordered_map<product_distribution::ptr_type, bool> pending_sync_product_distribution;
   pending_sync_product_distribution.swap(pending_sync_product_distribution_);
 
-  // group by virtual group id
-  using group_by_group_id_type =
-      std::unordered_map<int32_t, atfw::trade::SSTradeProductDistributionReplicateChangeSync>;
-  using group_by_area_type = std::unordered_map<int32_t, group_by_group_id_type>;
-  group_by_area_type pending_messages;
-
-  for (auto& product_info : pending_sync_product_distribution) {
-    if (!product_info.first) {
+  // 本轮同步不挂起，直接按分组聚合。无远端节点时跳过整份商品快照的构造。
+  std::unordered_map<const group_data_type*, atfw::trade::SSTradeProductDistributionReplicateChangeSync>
+      pending_messages;
+  for (const auto& product_info : pending_sync_product_distribution) {
+    const auto& product = product_info.first;
+    if (!product || !product->with_main_index_slot()) {
       continue;
     }
-
-    // 如果又迁出了，则忽略本次同步
-    if (!product_info.first->with_main_index_slot()) {
+    const auto* group = get_global_index(product->get_product_key());
+    if (group == nullptr || group->current_group_service_server_ids.empty()) {
       continue;
     }
-
-    int32_t group_id = atfw::trade_api::get_index_slot_group_id(product_info.first->get_product_key());
-    if (group_id <= 0) {
-      FWLOGERROR("product_distribution {}:{}:{}(type={})@{} has invalid group id",
-                 product_info.first->get_product_key().area_code(),
-                 product_info.first->get_product_key().trade_market_id(),
-                 product_info.first->get_product_key().trade_product_id(),
-                 static_cast<int>(product_info.first->get_order_type()),
-                 reinterpret_cast<const void*>(product_info.first.get()));
-      continue;
-    }
-
-    auto* product_summary =
-        pending_messages[product_info.first->get_product_key().area_code()][group_id].add_product_summary();
-    product_info.first->dump(*product_summary, true /*with_summary*/, product_info.second /*with_price_pool*/,
-                             0 /*cycle_id*/);
-
-    FWLOGDEBUG("HEARTBEAT_SYNC {} main sync data to replicated. {}", *product_info.first,
-               product_summary->DebugString());
+    auto* product_summary = pending_messages[group].add_product_summary();
+    product->dump(*product_summary, true /*with_summary*/, product_info.second /*with_price_pool*/, 0 /*cycle_id*/);
+    FWLOGDEBUG("HEARTBEAT_SYNC {} main sync data to replicated. {}", *product, product_summary->DebugString());
   }
 
-  for (auto& by_area_code : pending_messages) {
-    for (auto& by_group_id : by_area_code.second) {
-      auto iter_area = global_index_.find(by_area_code.first);
-      if (iter_area == global_index_.end() || !iter_area->second) {
-        FWLOGWARNING("area {} is not under maintained, ignore sync product_distribution {}", by_area_code.first,
-                     collect_all_product_keys(by_group_id.second));
-        continue;
-      }
-
-      auto iter_group = iter_area->second->find(by_group_id.first);
-      if (iter_group == iter_area->second->end() || !iter_group->second) {
-        FWLOGWARNING("area {} group {} is not under maintained, ignore sync product_distribution {}",
-                     by_area_code.first, by_group_id.first, collect_all_product_keys(by_group_id.second));
-        continue;
-      }
-
-      if (iter_group->second->current_group_service_server_ids.empty()) {
-        do_rebuild_group_service_node_ids(*iter_group->second);
-      }
-
-      for (const auto& destination_server : iter_group->second->current_group_service_server_ids) {
-        if (!destination_server) {
-          continue;
-        }
-
-        do_product_distribution_sync_one(ctx, *destination_server, by_group_id.second);
+  for (auto& entry : pending_messages) {
+    for (const auto& destination : entry.first->current_group_service_server_ids) {
+      if (destination) {
+        do_product_distribution_sync_one(ctx, *destination, entry.second);
       }
     }
   }

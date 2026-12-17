@@ -14,6 +14,8 @@ if(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS)
     LINK_LIBRARIES
     service::tradesvr-index::private
     FEATURES
+    DB
+    RESOURCE
     SS
     LABELS
     fast

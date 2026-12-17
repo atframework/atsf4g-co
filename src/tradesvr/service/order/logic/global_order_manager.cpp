@@ -440,29 +440,41 @@ int global_order_manager::init() {
   return 0;
 }
 
+const order_onsale_price_statistics::price_rules& global_order_manager::get_onsale_price_rules(int32_t market_id) {
+  return excel::get_valid_price_rules(market_onsale_price_rules_, market_id);
+}
+
 order_onsale_price_statistics::resolved_range global_order_manager::lookup_onsale_price_range(int32_t market_id,
                                                                                               int64_t price) {
-  auto cached = market_onsale_price_rules_.find(market_id);
-  if (cached == market_onsale_price_rules_.end()) {
-    std::vector<order_onsale_price_statistics::valid_price_segment> segments;
-    auto market = excel::get_ExcelTradeMarket_by_id(market_id);
-    if (market && market->valid_price_id() != 0) {
-      auto rows = excel::get_ExcelTradeValidPrice_by_id(market->valid_price_id());
-      if (rows) {
-        for (const auto& row : *rows) {
-          segments.push_back({row->sp_min(), row->sp_max(), row->range()});
+  return excel::find_valid_price_range(get_onsale_price_rules(market_id), price);
+}
+
+void global_order_manager::reload_onsale_price_rules() {
+  const auto changed = excel::reload_valid_price_rules(market_onsale_price_rules_);
+  if (changed.empty()) {
+    return;
+  }
+
+  // 已汇总的档位不能反推订单价格，仅按受影响市场的原始挂单重新归档。
+  for (auto& area : area_slots_) {
+    if (!area.second) {
+      continue;
+    }
+    for (auto& slot : area.second->slots) {
+      for (auto& product : slot.local_slot_product_onsale_ticket_index) {
+        const auto market_id = product.first.trade_market_id();
+        if (product.second.onsale.ticket_count() == 0 || changed.count(market_id) == 0) {
+          continue;
         }
+        product.second.onsale.reload_price_rules(get_onsale_price_rules(market_id));
+        mark_onsale_stat_dirty(slot, product.first);
       }
     }
-    cached = market_onsale_price_rules_
-                 .emplace(market_id, order_onsale_price_statistics::make_price_rules(std::move(segments)))
-                 .first;
   }
-  return order_onsale_price_statistics::price_bounds(cached->second, price);
 }
 
 int global_order_manager::reload() {
-  market_onsale_price_rules_.clear();
+  reload_onsale_price_rules();
   int32_t area_code = 0;
   metrics_order_ticket_time_histogram_bucket_count_ =
       tradesvr_order_get_service_cfg().metrics_order_ticket_time_histogram_bucket_count();
@@ -3859,10 +3871,11 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
           live->second.onsale.has_ticket(ticket.get_order_ticket_id())) {
         return;
       }
-      auto lookup = [&](int64_t price) {
-        return slot_data.manager->lookup_onsale_price_range(key.trade_market_id(), price);
-      };
-      pending[key].update_ticket(lookup, ticket.get_order_ticket_id(), quote.first, quote.second);
+      const auto bounds = slot_data.manager->lookup_onsale_price_range(key.trade_market_id(), quote.first);
+      if (bounds.low > 0) {
+        pending[key].update_ticket([bounds](int64_t) { return bounds; }, ticket.get_order_ticket_id(), quote.first,
+                                   quote.second);
+      }
     };
 
     // Dump订单
@@ -3915,8 +3928,9 @@ rpc::result_code_type global_order_manager::process_slot_save_by_type_internal(r
         }
         atfw::trade::trade_product_order_price_statistics_info extra;
         it->second.write_ranges(*extra.mutable_price_ranges());
-        order_onsale_price_statistics::merge_snapshot(extra,
-                                                      *metric.mutable_statistics_of_cycle()->mutable_order_price());
+        order_onsale_price_statistics::merge_snapshot(
+            slot_data.manager->get_onsale_price_rules(metric.product_key().trade_market_id()), extra,
+            *metric.mutable_statistics_of_cycle()->mutable_order_price());
         pending.erase(it);
       }
       for (const auto& entry : pending) {
@@ -6238,18 +6252,24 @@ const global_order_manager::order_ticket_price_map_type* global_order_manager::f
 void global_order_manager::foreach_onsale_price_range(
     int32_t market_id, const order_ticket_price_map_type& prices,
     atfw::util::nostd::function_ref<void(order_onsale_price_statistics::resolved_range, int64_t)> observe) {
+  const auto& rules = get_onsale_price_rules(market_id);
+  if (rules.empty()) {
+    return;
+  }
   // 价格索引已按单价排序，每个有订单的档位只查一次边界。
   auto it = prices.lower_bound(trade_order_ticket_price_index_key::min(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT));
   while (it != prices.end()) {
     const int64_t price = it->first.price;
-    const auto range =
-        price == 0 ? order_onsale_price_statistics::resolved_range{0, 0} : lookup_onsale_price_range(market_id, price);
-    int64_t count = 0;
-    do {
-      ++count;
+    const auto range = excel::find_valid_price_range(rules, price);
+    if (range.low <= 0) {
       ++it;
-    } while (it != prices.end() && it->first.price <= range.high);
-    observe(range, count);
+      continue;
+    }
+    // 同价订单按 ID 排序，包含上限价的全部订单，避免对最高价加一。
+    const auto next = prices.upper_bound(
+        trade_order_ticket_price_index_key{it->first.price_type, range.high, std::numeric_limits<int64_t>::max()});
+    observe(range, static_cast<int64_t>(next - it));
+    it = next;
   }
 }
 
@@ -8976,7 +8996,7 @@ std::vector<int32_t> global_order_manager::get_slot_id_by_product_key(const atfw
 }
 
 void global_order_manager::sum_of_product_local_deal_stat(
-    const atfw::trade::trade_product_statistics_detail_by_cycle& in_stats,
+    int32_t market_id, const atfw::trade::trade_product_statistics_detail_by_cycle& in_stats,
     atfw::trade::trade_product_statistics_detail_by_cycle& out_stats) {
   if (in_stats.has_local_deal_summary()) {
     const auto& summary = in_stats.local_deal_summary();
@@ -8987,7 +9007,8 @@ void global_order_manager::sum_of_product_local_deal_stat(
     SUM_OF_LOCAL_DEAL_RATE_STAT(deals, summary.deal_statistics());
   }
   if (!in_stats.order_price().price_ranges().empty()) {
-    order_onsale_price_statistics::merge_snapshot(in_stats.order_price(), *out_stats.mutable_order_price());
+    order_onsale_price_statistics::merge_snapshot(get_onsale_price_rules(market_id), in_stats.order_price(),
+                                                  *out_stats.mutable_order_price());
   }
 }
 

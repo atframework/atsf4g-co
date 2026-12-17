@@ -41,7 +41,6 @@
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -81,9 +80,13 @@ static int64_t calculate_permille(uint64_t value, uint64_t total) {
   }
   auto result = static_cast<uint64_t>(scaled);
   // 大数转浮点可能向上舍入到下一个千分点。用达到该千分点所需的最小数量校正。
-  if (result <= kPercentBase &&
-      value < total / kPercentBase * result + (total % kPercentBase * result + kPercentBase - 1) / kPercentBase) {
-    --result;
+  if (result <= kPercentBase) {
+    const auto whole = (total / kPercentBase) * result;
+    const auto remainder = (total % kPercentBase) * result;
+    const auto threshold = whole + ((remainder + kPercentBase - 1) / kPercentBase);
+    if (value < threshold) {
+      --result;
+    }
   }
   return static_cast<int64_t>(result);
 }
@@ -93,15 +96,23 @@ static int64_t add_price_count(int64_t count, int64_t delta) {
 }
 
 static void merge_price_range(price_range& target, const price_range& range) {
-  target.set_highest_price(std::max({target.highest_price(), range.lowest_price(), range.highest_price()}));
+  target.set_highest_price(range.highest_price());
   target.set_order_ticket_count(add_price_count(target.order_ticket_count(), range.order_ticket_count()));
   target.set_item_count(add_price_count(target.item_count(), range.item_count()));
 }
 
-static void load_price_buckets(const google::protobuf::RepeatedPtrField<price_range>& ranges,
+static void load_price_buckets(int32_t market_id, const google::protobuf::RepeatedPtrField<price_range>& ranges,
                                product_distribution::price_buckets_type& prices) {
+  if (ranges.empty()) {
+    return;
+  }
+  const auto& rules = global_index_manager::me()->get_onsale_price_rules(market_id);
   for (const auto& range : ranges) {
     if (range.lowest_price() <= 0 || range.order_ticket_count() <= 0 || range.item_count() <= 0) {
+      continue;
+    }
+    const auto bounds = excel::find_valid_price_range(rules, range.lowest_price());
+    if (bounds.low != range.lowest_price() || bounds.high != range.highest_price()) {
       continue;
     }
     auto& entry = prices[range.lowest_price()];
@@ -115,10 +126,10 @@ static bool same_price_range(const price_range& left, const price_range& right) 
          left.item_count() == right.item_count();
 }
 
-static bool replace_price_ranges(const google::protobuf::RepeatedPtrField<price_range>& ranges,
+static bool replace_price_ranges(int32_t market_id, const google::protobuf::RepeatedPtrField<price_range>& ranges,
                                  product_distribution::price_buckets_type& prices) {
   product_distribution::price_buckets_type next;
-  load_price_buckets(ranges, next);
+  load_price_buckets(market_id, ranges, next);
   if (next.size() == prices.size() &&
       std::equal(next.begin(), next.end(), prices.begin(), [](const auto& left, const auto& right) {
         return left.first == right.first && same_price_range(left.second, right.second);
@@ -203,6 +214,10 @@ product_distribution::product_distribution(atfw::trade::DTradeOrderTicketMeta::T
 
 product_distribution::~product_distribution() {
   FWLOGINFO("{} destroy", *this);
+  auto timer = timer_handle_.lock();
+  if (timer) {
+    trade_index_timer_type::remove_timer(*timer);
+  }
 
   // 解绑价格池
   product_price_pool_access::unbind(*this);
@@ -264,7 +279,36 @@ void product_distribution::process(gsl::string_view source) {
   }
 }
 
-void product_distribution::reload(reload_mode mode) {
+void product_distribution::reload(reload_mode mode, bool price_rules_changed) {
+  if (price_rules_changed && has_price_stat()) {
+    // 档位快照没有逐单价格，换表时由订单服按原始订单重新提供，不能拆分旧快照。
+    const auto now = atfw::util::time::time_utility::now();
+    auto clear_prices = [now](order_slot_cycle& cycle) {
+      cycle.summary_price_stat_by_price.clear();
+      cycle.summary_price_percentage.clear();
+      cycle.summary_order_ticket_count = 0;
+      for (auto& slot : cycle.order_slots) {
+        if (slot.second) {
+          slot.second->price_stat.reset();
+          slot.second->next_io_timepoint = now;
+        }
+      }
+    };
+    for (auto& cycle : slot_set_.cycle) {
+      clear_prices(cycle);
+    }
+    if (slot_set_.backup_replicate_cycle) {
+      clear_prices(*slot_set_.backup_replicate_cycle);
+    }
+    if (!slot_set_.cycle.empty()) {
+      auto& latest = slot_set_.cycle.back();
+      set_slot_cycle_unready(latest, false);
+      if (!slot_set_.runtime_with_main_slot) {
+        latest.next_heartbeat_timepoint = now;
+      }
+      need_update_index_ = true;
+    }
+  }
   // 重算Slot数量
   slot_set_.configure_index_main_slot_id = atfw::trade_api::get_index_main_slot(product_key_);
   size_t order_slot_count = 0;
@@ -493,6 +537,16 @@ void product_distribution::on_index_slot_move_inout(const std::unordered_set<int
       (!slot_set_.runtime_with_main_slot && !slot_set_.runtime_with_replicate_slot)) {
     FWLOGINFO("MOVEINOUT {} move out all", *this);
     slot_set_.cycle.clear();
+    slot_set_.backup_replicate_cycle.reset();
+    // 分组已清空查询索引，迁回时即使排序键不变也需要重新插入。
+    stored_index_hot_sale_ = {};
+    stored_index_search_ = {};
+    stored_index_custom_index_ = {};
+    auto timer = timer_handle_.lock();
+    if (timer) {
+      trade_index_timer_type::remove_timer(*timer);
+      timer_handle_.reset();
+    }
   } else if (previous_with_main_slot && !slot_set_.runtime_with_main_slot) {
     FWLOGINFO("MOVEINOUT {} move out main(set replicate)", *this);
     for (auto& cycle_data : slot_set_.cycle) {
@@ -697,7 +751,8 @@ const atfw::trade::trade_product_deal_statistics_data* product_distribution::get
 
 int64_t product_distribution::get_summary_version(cycle_mode mode) const noexcept {
   const order_slot_cycle* cycle_data = get_cycle_data(mode);
-  if (nullptr == cycle_data) {
+  // 副本未就绪时用版本 0 请求重发，本地保留最新版本以拒绝迟到的旧快照。
+  if (nullptr == cycle_data || (!slot_set_.runtime_with_main_slot && !cycle_data->ready)) {
     return 0;
   }
 
@@ -788,9 +843,10 @@ void product_distribution::merge_order_slot_price_deal_standard_price(
     }
 
     // 如果该版本的数据已经处理过则忽略
-    if (iter_slot->second->version >= sync_data.order_slot_data_version() &&
-        (!has_deal_stat() || iter_slot->second->deal_stat) && (!has_price_stat() || iter_slot->second->price_stat) &&
-        (!has_single_price_stat() || iter_slot->second->single_price_stat)) {
+    if (iter_slot->second->version > sync_data.order_slot_data_version() ||
+        (iter_slot->second->version == sync_data.order_slot_data_version() &&
+         (!has_deal_stat() || iter_slot->second->deal_stat) && (!has_price_stat() || iter_slot->second->price_stat) &&
+         (!has_single_price_stat() || iter_slot->second->single_price_stat))) {
       FWLOGDEBUG("{} is_main {} slot_id {}. version skip. version {} >= {}", *this, slot_set_.runtime_with_main_slot,
                  order_slot_id, iter_slot->second->version, sync_data.order_slot_data_version());
       break;
@@ -805,7 +861,7 @@ void product_distribution::merge_order_slot_price_deal_standard_price(
         has_change_data = true;
       }
       price_buckets_type input_prices;
-      load_price_buckets(sync_data.price_ranges(), input_prices);
+      load_price_buckets(product_key_.trade_market_id(), sync_data.price_ranges(), input_prices);
       price_summary_change change{target_cycle->summary_order_ticket_count};
       if (internal_update_summary(*target_cycle, *prices, input_prices, order_slot_id, change)) {
         prices->swap(input_prices);
@@ -1029,7 +1085,7 @@ void product_distribution::merge_order_slot(const atfw::trade::trade_product_dis
 void product_distribution::merge_order_slot_price_deal_standard_price(
     const atfw::trade::trade_product_distribution_summary& sync_data, bool update_timer_when_need) {
   // 仅仅副本节点允许Merge index数据
-  if (slot_set_.runtime_with_main_slot) {
+  if (slot_set_.runtime_with_main_slot || !slot_set_.runtime_with_replicate_slot) {
     return;
   }
 
@@ -1054,15 +1110,19 @@ void product_distribution::merge_order_slot_price_deal_standard_price(
   const bool apply_summary =
       sync_data.summary_version() > 0 && sync_data.summary_version() >= target_cycle->summary_version;
   if (apply_summary) {
-    // 副本直接使用主节点的完整区间快照，空快照也要移除之前的挂单。
-    has_change_data = replace_price_ranges(sync_data.summary_price_ranges(), target_cycle->summary_price_stat_by_price);
     target_cycle->summary_version = sync_data.summary_version();
-    target_cycle->summary_price_percentage.clear();
-    for (const auto& price : sync_data.summary_price_percentage()) {
-      if (target_cycle->summary_price_stat_by_price.count(price.min_price()) == 0) {
-        continue;
+    if (has_price_stat() && replace_price_ranges(product_key_.trade_market_id(), sync_data.summary_price_ranges(),
+                                                 target_cycle->summary_price_stat_by_price)) {
+      // 副本只对通过当前配置校验的档位计算占比。
+      has_change_data = true;
+      target_cycle->summary_price_percentage.clear();
+      target_cycle->summary_order_ticket_count = 0;
+      price_summary_change change;
+      for (const auto& price : target_cycle->summary_price_stat_by_price) {
+        target_cycle->summary_price_percentage[price.first].set_min_price(price.first);
+        change.record(price.first, price.second.order_ticket_count());
       }
-      protobuf_copy_message(target_cycle->summary_price_percentage[price.min_price()], price);
+      internal_update_summary_percentage(*target_cycle, change);
     }
 
     // 合并成交统计数据
@@ -1536,7 +1596,7 @@ void product_distribution::process_in_task(
 
 void product_distribution::update_timer(bool check_previous) {
   // 在定时器回调中，不需要重复更新定时器，结尾会再添加一次
-  if (process_timer_callback_) {
+  if (process_timer_callback_ || (!slot_set_.runtime_with_main_slot && !slot_set_.runtime_with_replicate_slot)) {
     return;
   }
 
@@ -2099,31 +2159,12 @@ atfw::util::memory::strong_rc_ptr<product_distribution::order_slot_data_type> pr
 
 void product_distribution::internal_add_to_summary(order_slot_cycle& cycle_data, const price_range& source_onsale,
                                                    price_summary_change& change) {
-  auto& prices = cycle_data.summary_price_stat_by_price;
-  auto iter = prices.upper_bound(source_onsale.lowest_price());
-  if (iter != prices.begin() && std::prev(iter)->second.highest_price() >= source_onsale.lowest_price()) {
-    if (iter == prices.end() || iter->first > source_onsale.highest_price()) {
-      auto& summary = std::prev(iter)->second;
-      const auto count = summary.order_ticket_count();
-      merge_price_range(summary, source_onsale);
-      change.record(summary.lowest_price(), summary.order_ticket_count() - count);
-      return;
-    }
-    --iter;
-  }
-
-  // 只合并与新增区间相交的档位。btree 的插入和删除都会使迭代器失效。
-  price_range merged = source_onsale;
-  while (iter != prices.end() && iter->first <= merged.highest_price()) {
-    merged.set_lowest_price(std::min(merged.lowest_price(), iter->first));
-    merge_price_range(merged, iter->second);
-    change.record(iter->first, -iter->second.order_ticket_count());
-    cycle_data.summary_price_percentage.erase(iter->first);
-    iter = prices.erase(iter);
-  }
-  change.record(merged.lowest_price(), merged.order_ticket_count());
-  const auto low = merged.lowest_price();
-  prices.emplace_hint(iter, low, std::move(merged));
+  const auto low = source_onsale.lowest_price();
+  auto& summary = cycle_data.summary_price_stat_by_price[low];
+  const auto count = summary.order_ticket_count();
+  summary.set_lowest_price(low);
+  merge_price_range(summary, source_onsale);
+  change.record(low, summary.order_ticket_count() - count);
   cycle_data.summary_price_percentage[low].set_min_price(low);
 }
 
@@ -2131,24 +2172,30 @@ void product_distribution::internal_remove_from_summary(order_slot_cycle& cycle_
                                                         const price_range& source_onsale, int32_t order_slot_id,
                                                         price_summary_change& change) {
   const auto low = iter->first;
-  const auto high = iter->second.highest_price();
-  const auto count = iter->second.order_ticket_count();
-  change.record(low, -count);
-  cycle_data.summary_price_percentage.erase(low);
-  cycle_data.summary_price_stat_by_price.erase(iter);
-  if (count == source_onsale.order_ticket_count() && count < std::numeric_limits<int64_t>::max()) {
-    return;
+  auto& summary = iter->second;
+  const auto count = summary.order_ticket_count();
+  if (count == std::numeric_limits<int64_t>::max() || summary.item_count() == std::numeric_limits<int64_t>::max()) {
+    // 饱和计数不能直接做减法，只回查其他 Slot 的同一档。
+    summary.set_order_ticket_count(0);
+    summary.set_item_count(0);
+    for (const auto& slot : cycle_data.order_slots) {
+      if (slot.first == order_slot_id || !slot.second || !slot.second->price_stat) {
+        continue;
+      }
+      const auto& prices = *slot.second->price_stat;
+      auto price = prices.find(low);
+      if (price != prices.end()) {
+        merge_price_range(summary, price->second);
+      }
+    }
+  } else {
+    summary.set_order_ticket_count(count - source_onsale.order_ticket_count());
+    summary.set_item_count(summary.item_count() - source_onsale.item_count());
   }
-
-  // 删除后合并过的档位可能拆分。仅恢复原区间内其他 Slot 的贡献，当前 Slot 稍后按新快照加入。
-  for (const auto& slot : cycle_data.order_slots) {
-    if (slot.first == order_slot_id || !slot.second || !slot.second->price_stat) {
-      continue;
-    }
-    const auto& prices = *slot.second->price_stat;
-    for (auto price = prices.lower_bound(low); price != prices.end() && price->first <= high; ++price) {
-      internal_add_to_summary(cycle_data, price->second, change);
-    }
+  change.record(low, summary.order_ticket_count() - count);
+  if (summary.order_ticket_count() <= 0 || summary.item_count() <= 0) {
+    cycle_data.summary_price_stat_by_price.erase(iter);
+    cycle_data.summary_price_percentage.erase(low);
   }
 }
 
@@ -2156,31 +2203,33 @@ bool product_distribution::internal_update_summary(order_slot_cycle& cycle_data,
                                                    const price_buckets_type& to, int32_t order_slot_id,
                                                    price_summary_change& change) {
   auto& prices = cycle_data.summary_price_stat_by_price;
-  std::vector<std::pair<int64_t, int64_t>> removed;
   bool changed = from.size() != to.size();
-  auto next = to.begin();
+  auto pending = to.begin();
   for (const auto& old : from) {
-    if (!removed.empty() && old.first <= removed.back().second) {
-      continue;
+    // 固定档位只按下限配对，两个有序快照各扫描一次。
+    while (pending != to.end() && pending->first < old.first) {
+      internal_add_to_summary(cycle_data, pending->second, change);
+      ++pending;
     }
-    while (next != to.end() && next->first < old.first) {
-      ++next;
-    }
+    const auto next = pending;
     const bool exists = next != to.end() && next->first == old.first;
+    if (exists) {
+      ++pending;
+    }
     if (exists && same_price_range(old.second, next->second)) {
       continue;
     }
     changed = true;
-    auto iter = prices.upper_bound(old.first);
-    if (iter == prices.begin() || std::prev(iter)->second.highest_price() < old.first) {
+    auto iter = prices.find(old.first);
+    if (iter == prices.end()) {
+      if (exists) {
+        internal_add_to_summary(cycle_data, next->second, change);
+      }
       continue;
     }
-    --iter;
 
-    // 区间未变时直接更新数量。饱和后的计数不能反推，和边界变化一样按原区间恢复。
     auto& summary = iter->second;
-    if (exists && old.second.highest_price() == next->second.highest_price() &&
-        summary.order_ticket_count() < std::numeric_limits<int64_t>::max() &&
+    if (exists && summary.order_ticket_count() < std::numeric_limits<int64_t>::max() &&
         summary.item_count() < std::numeric_limits<int64_t>::max()) {
       const auto count = add_price_count(summary.order_ticket_count() - old.second.order_ticket_count(),
                                          next->second.order_ticket_count());
@@ -2191,29 +2240,15 @@ bool product_distribution::internal_update_summary(order_slot_cycle& cycle_data,
       continue;
     }
 
-    removed.emplace_back(iter->first, summary.highest_price());
     internal_remove_from_summary(cycle_data, iter, old.second, order_slot_id, change);
-  }
-  if (removed.empty() && from.size() == to.size()) {
-    return changed;
-  }
-
-  // 先处理完旧档位再加入新区间，避免一个扩大的区间覆盖尚未处理的旧档位。
-  auto previous = from.begin();
-  auto range = removed.begin();
-  for (const auto& price : to) {
-    while (range != removed.end() && range->second < price.first) {
-      ++range;
-    }
-    while (previous != from.end() && previous->first < price.first) {
-      ++previous;
-    }
-    if (previous == from.end() || previous->first != price.first ||
-        (range != removed.end() && range->first <= price.first)) {
-      internal_add_to_summary(cycle_data, price.second, change);
+    if (exists) {
+      internal_add_to_summary(cycle_data, next->second, change);
     }
   }
-  return true;
+  for (; pending != to.end(); ++pending) {
+    internal_add_to_summary(cycle_data, pending->second, change);
+  }
+  return changed;
 }
 
 void product_distribution::internal_update_summary_percentage(order_slot_cycle& cycle_data,
@@ -2410,11 +2445,30 @@ std::pair<product_distribution::order_slot_cycle*, bool> product_distribution::m
   bool is_new_cycle = false;
   {
     order_slot_cycle* previous_cycle = nullptr;
-    auto iter = slot_set_.cycle.begin();
-    while (iter != slot_set_.cycle.end() && cycle_id > (*iter).cycle_id) {
-      previous_cycle = &(*iter);
-      ++iter;
+    auto iter = slot_set_.cycle.end();
+    // 特殊优化，最常访问的是最后的cycle，或者再最后面追加新周期。所以倒序查找以提升性能
+    if (!slot_set_.cycle.empty()) {
+      --iter;
+      while (iter != slot_set_.cycle.begin()) {
+        if (iter->cycle_id < cycle_id) {
+          previous_cycle = &(*iter);
+          ++iter;
+          break;
+        }
+
+        if (iter->cycle_id == cycle_id) {
+          if (iter != slot_set_.cycle.begin()) {
+            auto previous_iter = iter;
+            --previous_iter;
+            previous_cycle = &(*previous_iter);
+          }
+          break;
+        }
+
+        --iter;
+      }
     }
+
     if (iter == slot_set_.cycle.end() || cycle_id != (*iter).cycle_id) {
       auto insert_result =
           slot_set_.cycle.emplace(iter, cycle_id, previous_cycle == nullptr ? 0 : previous_cycle->summary_version);

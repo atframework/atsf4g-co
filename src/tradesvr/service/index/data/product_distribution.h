@@ -77,7 +77,7 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
 
   void process(gsl::string_view source);
 
-  void reload(reload_mode mode = reload_mode::kLabelsAndCustomIndex);
+  void reload(reload_mode mode = reload_mode::kLabelsAndCustomIndex, bool price_rules_changed = false);
 
   bool reset_order_slot_cache();
 

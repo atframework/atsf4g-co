@@ -29,6 +29,8 @@
 #include <rpc/trade_index/tradeindexservice.atfw.gen.h>
 #include <utility/protobuf_mini_dumper.h>
 
+#include <algorithm>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -291,8 +293,6 @@ rpc::result_code_type product_histogram::pull(rpc::context& ctx) {
   // 拉取成功
   is_need_pull_data_ = false;
 
-  RPC_AWAIT_IGNORE_RESULT(remove_expired_or_same_cycle_data(ctx));
-
   // 拉取完成通知product distribution历史周期变化
   notify_product_distribution_histogram_change();
 
@@ -326,171 +326,47 @@ static bool is_same_cycle_data(const product_histogram::data_type& base_info,
 }
 }  // namespace
 
-ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type product_histogram::remove_expired_or_same_cycle_data(
-    rpc::context& ctx) {
-  do {
-    if (!is_main_node_) {
-      break;
-    }
+std::vector<int64_t> product_histogram::remove_expired_or_same_cycle_data() {
+  std::vector<int64_t> remove_cycles;
+  auto& history = history_standard_price_by_cycle_;
+  if (!is_main_node_ || history.size() <= 3) {
+    return remove_cycles;
+  }
 
-    if (history_standard_price_by_cycle_.empty()) {
-      break;
-    }
-
-    // 至少要保留三个cycle的数据（7天前，最新2个，和中间）
-    if (history_standard_price_by_cycle_.size() <= 3) {
-      break;
-    }
-    std::vector<int64_t> all_cycles;
-    for (auto& product_data : history_standard_price_by_cycle_) {
-      all_cycles.push_back(product_data.first);
-    }
-
-    // 优先判断需要强制保留的cycle
-    // 最新的cycle需要保留
-    auto max_keep_cycle = all_cycles[all_cycles.size() - 1];
-    auto second_max_keep_cycle = all_cycles[all_cycles.size() - 2];
-    auto min_keep_cycle = all_cycles[0];
-    bool has_expired_last_cycle = false;
-    do {
-      // 获取7天前，已经过期的cycles里面最后的cycle，需要保留
-      //    最长保存时间按照slot_cycle_eliminate_interval配置
-      auto expired_interval =
-          std::chrono::duration_cast<std::chrono::seconds>(
-              protobuf_to_system_clock(tradesvr_index_get_service_cfg().slot_cycle_eliminate_interval()))
-              .count();
-      if (second_max_keep_cycle <= expired_interval) {
-        break;
+  // 保留最新两个周期和窗口起点之前（含起点）的最后一个周期。
+  const auto second_latest = std::next(history.rbegin())->first;
+  const auto interval = std::chrono::duration_cast<std::chrono::seconds>(
+                            protobuf_to_system_clock(tradesvr_index_get_service_cfg().slot_cycle_eliminate_interval()))
+                            .count();
+  if (interval > 0 && second_latest > interval) {
+    auto first = history.upper_bound(second_latest - interval);
+    if (first != history.begin()) {
+      --first;
+      for (auto it = history.begin(); it != first; ++it) {
+        remove_cycles.push_back(it->first);
+        FWLOGDEBUG("PRODUCT_HISTOGRAM {} remove expired cycle {}", log_product_key_info_, it->first);
       }
-      auto search_min_cycle = second_max_keep_cycle - expired_interval;
-      // FWLOGDEBUG(
-      //     "PRODUCT_HISTOGRAM {} min_keep_cycle {} search_min_cycle {} second_max_keep_cycle {} max_keep_cycle {}",
-      //     log_product_key_info_, min_keep_cycle, search_min_cycle, second_max_keep_cycle, max_keep_cycle);
-      if (search_min_cycle > min_keep_cycle && search_min_cycle < second_max_keep_cycle) {
-        // 有过期的数据
-        // 从前向后遍历，找到最小于等search_min_cycle的cycle进行保留
-        for (size_t i = 0; i < all_cycles.size() - 1; i++) {
-          if (all_cycles[i] <= search_min_cycle && all_cycles[i + 1] > search_min_cycle) {
-            // FWLOGDEBUG("PRODUCT_HISTOGRAM {} found min_keep_cycle {} search_min_cycle {}", log_product_key_info_,
-            //            min_keep_cycle, search_min_cycle);
-            min_keep_cycle = all_cycles[i];
-            has_expired_last_cycle = true;
-            break;
-          }
-        }
-      }
-    } while (false);
-    // 此时已获得max_keep_cycle, second_max_keep_cycle 和min_keep_cycle
-    FWLOGDEBUG(
-        "PRODUCT_HISTOGRAM {} max_keep_cycle {} second_max_keep_cycle {} min_keep_cycle {} "
-        "has_expired_last_cycle {}",
-        log_product_key_info_, max_keep_cycle, second_max_keep_cycle, min_keep_cycle, has_expired_last_cycle);
-
-    std::vector<std::pair<int64_t, std::string>> all_db_remove_cycles;
-    std::vector<int64_t> expired_cycles;
-    std::vector<int64_t> same_cycles;
-
-    // 判断过期数据，后续执行db删除
-    // 低于min_keep_cycle的都需要删除
-    for (auto& product_data : history_standard_price_by_cycle_) {
-      if (product_data.first < min_keep_cycle) {
-        expired_cycles.push_back(product_data.first);
-        all_db_remove_cycles.emplace_back(product_data.first, "expired");
-      } else {
-        break;
-      }
+      history.erase(history.begin(), first);
     }
-    for (const auto& expired : expired_cycles) {
-      history_standard_price_by_cycle_.erase(expired);
-      FWLOGWARNING("PRODUCT_HISTOGRAM {} remove expired cycle {}", log_product_key_info_, expired);
+  }
+
+  // 比较相邻保留点。B-tree 删除会使迭代器失效，先收集周期再统一删除。
+  const auto expired_count = remove_cycles.size();
+  auto base = history.begin();
+  for (auto it = std::next(base); it != history.end() && it->first < second_latest; ++it) {
+    if (is_same_cycle_data(*base->second, *it->second)) {
+      remove_cycles.push_back(it->first);
+    } else {
+      base = it;
     }
+  }
+  for (size_t i = expired_count; i < remove_cycles.size(); ++i) {
+    history.erase(remove_cycles[i]);
+    FWLOGDEBUG("PRODUCT_HISTOGRAM {} remove same cycle {}", log_product_key_info_, remove_cycles[i]);
+  }
 
-    if (history_standard_price_by_cycle_.size() <= 3) {
-      break;
-    }
-
-    // 合并重复数据，后续执行db删除
-    all_cycles.clear();
-    for (auto& product_data : history_standard_price_by_cycle_) {
-      all_cycles.push_back(product_data.first);
-    }
-    // 从min_keep_cycle向后遍历，如果相同则删除后一个，直到second_max_keep_cycle
-    size_t base_index = 0;
-    size_t check_index = base_index + 1;
-    // 从min_keep_cycle作为base开始向后遍历，和base相同的则删除，不同的重置base继续向前比较
-    // 最后两个为second_max_keep_cycle和max_keep_cycle，不需要比较删除，遍历完成
-    size_t check_end_index = all_cycles.size() - 2;
-    while (check_index < check_end_index) {
-      auto& base_cycle = all_cycles[base_index];
-      auto& current_cycle = all_cycles[check_index];
-      FWLOGDEBUG("PRODUCT_HISTOGRAM {} check check_index {} base_index {}", log_product_key_info_, check_index,
-                 base_index);
-
-      if (current_cycle == second_max_keep_cycle || current_cycle == max_keep_cycle) {
-        // 比较结束
-        break;
-      }
-
-      if (history_standard_price_by_cycle_.find(current_cycle) == history_standard_price_by_cycle_.end()) {
-        // current_cycle已经不存在，current_cycle后移
-        FWLOGERROR("PRODUCT_HISTOGRAM {} fail to get current_cycle {} in history_standard_price_by_cycle_",
-                   log_product_key_info_, current_cycle);
-        check_index++;
-        if (check_index == check_end_index) {
-          break;
-        }
-        continue;
-      }
-      if (history_standard_price_by_cycle_.find(base_cycle) == history_standard_price_by_cycle_.end()) {
-        // base_cycle已经不存在，整体后移
-        FWLOGERROR("PRODUCT_HISTOGRAM {} fail to get base_cycle {} in history_standard_price_by_cycle_",
-                   log_product_key_info_, base_cycle);
-        base_index = check_index;
-        check_index = base_index + 1;
-        if (check_index == check_end_index) {
-          break;
-        }
-        continue;
-      }
-
-      auto& current_info = *history_standard_price_by_cycle_[current_cycle];
-      auto& base_info = *history_standard_price_by_cycle_[base_cycle];
-
-      // 不比较timestamp和version
-      bool same_cycle = is_same_cycle_data(base_info, current_info);
-      if (same_cycle) {
-        same_cycles.push_back(current_cycle);
-        all_db_remove_cycles.emplace_back(current_cycle, "same");
-        // 相同则current_index后移
-        check_index++;
-        if (check_index == check_end_index) {
-          break;
-        }
-        continue;
-      }
-      // 不同则base_index和current_index都前移
-      base_index = check_index;
-      check_index = base_index + 1;
-      if (check_index == check_end_index) {
-        break;
-      }
-    }
-    for (const auto& same : same_cycles) {
-      history_standard_price_by_cycle_.erase(same);
-      FWLOGWARNING("PRODUCT_HISTOGRAM {} remove same cycle {}", log_product_key_info_, same);
-    }
-
-    FWLOGDEBUG("PRODUCT_HISTOGRAM {} status history_standard_price_by_cycle_ left size {}", log_product_key_info_,
-               history_standard_price_by_cycle_.size());
-    // for (auto& product_data : history_standard_price_by_cycle_) {
-    //   FWLOGDEBUG("PRODUCT_HISTOGRAM {} status min_cycle {} cycle {} second_max_keep_cycle {} max_keep_cycle {}",
-    //              log_product_key_info_, min_keep_cycle, product_data.first, second_max_keep_cycle, max_keep_cycle);
-    // }
-
-    // 通知删除db内数据
-    RPC_AWAIT_IGNORE_RESULT(main_remove_product_calculate_pool_from_db(ctx, all_db_remove_cycles));
-  } while (false);
-  RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_SUCCESS);
+  // NRVO
+  return remove_cycles;
 }
 
 void product_histogram::notify_product_distribution_histogram_change() {
@@ -597,6 +473,9 @@ rpc::result_code_type product_histogram::main_load_from_db(rpc::context& ctx) {
       ctx, deployment_environment_, product_key_.area_code(), pool_id, product_key_.trade_product_id(), db_data));
 
   if (ret == PROJECT_NAMESPACE_ID::err::EN_DB_RECORD_NOT_FOUND || ret == PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND) {
+    if (is_main_node_ && pool_id == calculate_pool_id_) {
+      history_standard_price_by_cycle_.clear();
+    }
     FWLOGWARNING("PRODUCT_HISTOGRAM {} main_load_from_db no record.", log_product_key_info_);
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_SUCCESS);
   }
@@ -623,13 +502,16 @@ rpc::result_code_type product_histogram::main_load_from_db(rpc::context& ctx) {
       FWLOGDEBUG("PRODUCT_HISTOGRAM {} main_load_from_db cycle == 0. skip", log_product_key_info_);
       continue;
     }
-    history_standard_price_by_cycle_[cycle] = atfw::util::memory::make_strong_rc<data_type>();
-    if (!history_standard_price_by_cycle_[cycle]) {
+    auto& data = history_standard_price_by_cycle_[cycle];
+    if (!data) {
+      data = atfw::util::memory::make_strong_rc<data_type>();
+    }
+    if (!data) {
       FWLOGERROR("PRODUCT_HISTOGRAM {} fail to create new data in history_standard_price_by_cycle_ cycle {}",
                  log_product_key_info_, cycle);
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC);
     }
-    auto& stats_info_ref = *history_standard_price_by_cycle_[cycle];
+    auto& stats_info_ref = *data;
     protobuf_copy_message(stats_info_ref, record.product_metric_blob_data().product_standard_price_summary());
     FWLOGDEBUG("PRODUCT_HISTOGRAM {} main_load_from_db cycle {} data {}", log_product_key_info_, cycle,
                stats_info_ref.DebugString());
@@ -637,6 +519,32 @@ rpc::result_code_type product_histogram::main_load_from_db(rpc::context& ctx) {
     // TODO(any): OSSLOG
   }
   pull_successed_timepoint_ = now;
+
+  const auto remove_cycles = remove_expired_or_same_cycle_data();
+  if (!remove_cycles.empty() && db_delete_batch_max_count_ > 0) {
+    // 周期按过期、重复的顺序排列，且每个周期都来自本次读取，只索引本批能删到的周期。
+    const auto count = std::min(remove_cycles.size(), static_cast<size_t>(db_delete_batch_max_count_));
+    cycle_index_map indexes_by_cycle;
+    indexes_by_cycle.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+      indexes_by_cycle[remove_cycles[i]];
+    }
+    for (const auto& entry : db_data) {
+      if (!entry.message) {
+        continue;
+      }
+      auto it = indexes_by_cycle.find((**entry.message).timestamp());
+      if (it != indexes_by_cycle.end()) {
+        it->second.push_back(entry.list_index);
+      }
+    }
+    auto cleanup =
+        RPC_AWAIT_CODE_RESULT(main_remove_product_calculate_pool_from_db(ctx, remove_cycles, indexes_by_cycle));
+    if (cleanup < 0 && cleanup != PROJECT_NAMESPACE_ID::err::EN_DB_RECORD_NOT_FOUND) {
+      FCTXLOGERROR(ctx, "PRODUCT_HISTOGRAM {} remove_by_index failed, result {}({})", log_product_key_info_, cleanup,
+                   protobuf_mini_dumper_get_error_msg(cleanup));
+    }
+  }
   RPC_RETURN_CODE(ret);
 }
 
@@ -709,55 +617,33 @@ rpc::result_code_type product_histogram::pull_from_main_internal(rpc::context& c
 }
 
 rpc::result_code_type product_histogram::main_remove_product_calculate_pool_from_db(
-    rpc::context& ctx, std::vector<std::pair<int64_t, std::string>>& all_db_remove_cycles) {
-  // 判断是否主节点
-  if (!is_main_node_) {
-    FWLOGERROR("PRODUCT_HISTOGRAM {} main_remove_product_calculate_pool_from_db not in main node.return.",
-               log_product_key_info_);
-    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_INIT);
-  }
-  if (calculate_pool_id_ < 0) {
-    FWLOGWARNING("PRODUCT_HISTOGRAM {} calculate_pool_id_ {} < 0.return", log_product_key_info_, calculate_pool_id_);
-    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_INIT);
-  }
-
-  if (all_db_remove_cycles.empty()) {
+    rpc::context& ctx, const std::vector<int64_t>& remove_cycles, const cycle_index_map& indexes_by_cycle) {
+  if (!is_main_node_ || calculate_pool_id_ < 0 || db_delete_batch_max_count_ <= 0) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_SUCCESS);
   }
-
-  const int32_t pool_id = calculate_pool_id_;
-  std::vector<rpc::db::table_trade_product_price_pool::table_trade_product_price_pool_list_message> db_data;
-  auto result = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_product_price_pool::get_all(
-      ctx, deployment_environment_, product_key_.area_code(), pool_id, product_key_.trade_product_id(), db_data));
-  if (result == PROJECT_NAMESPACE_ID::err::EN_DB_RECORD_NOT_FOUND ||
-      result == PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND) {
-    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_SUCCESS);
-  }
-  if (result < 0) {
-    RPC_RETURN_CODE(result);
-  }
-
+  const auto limit = static_cast<size_t>(db_delete_batch_max_count_);
   std::vector<uint64_t> remove_indexes;
-  for (const auto& cycle : all_db_remove_cycles) {
-    for (const auto& entry : db_data) {
-      if (entry.message && (**entry.message).timestamp() == cycle.first) {
-        remove_indexes.push_back(entry.list_index);
-      }
+  remove_indexes.reserve(std::min(limit, remove_cycles.size()));
+  for (auto cycle : remove_cycles) {
+    auto found = indexes_by_cycle.find(cycle);
+    if (found == indexes_by_cycle.end()) {
+      continue;
     }
-    if (remove_indexes.size() >= static_cast<size_t>(db_delete_batch_max_count_)) {
-      remove_indexes.resize(static_cast<size_t>(db_delete_batch_max_count_));
+    const auto& indexes = found->second;
+    const auto count = std::min(indexes.size(), limit - remove_indexes.size());
+    remove_indexes.insert(remove_indexes.end(), indexes.begin(),
+                          indexes.begin() + static_cast<std::vector<uint64_t>::difference_type>(count));
+    if (remove_indexes.size() == limit) {
       break;
     }
   }
 
-  if (remove_indexes.empty() || !is_main_node_ || pool_id != calculate_pool_id_) {
+  if (remove_indexes.empty()) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_SUCCESS);
   }
-  result = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_product_price_pool::remove_by_index(
-      ctx, deployment_environment_, product_key_.area_code(), pool_id, product_key_.trade_product_id(),
-      gsl::span<const uint64_t>{remove_indexes}));
-  // TODO(any): OSSLOG
-  RPC_RETURN_CODE(result);
+  RPC_RETURN_CODE(RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_product_price_pool::remove_by_index(
+      ctx, deployment_environment_, product_key_.area_code(), calculate_pool_id_, product_key_.trade_product_id(),
+      gsl::span<const uint64_t>{remove_indexes})));
 }
 
 rpc::result_code_type product_histogram::process_remove_histogram_async(rpc::context& ctx) {

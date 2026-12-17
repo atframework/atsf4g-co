@@ -1080,7 +1080,8 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
                                       const atfw::trade::DTradeMarketProductKey& key);
   void increase_local_slot_stat_version(slot_data_set_type& slot_data, const atfw::trade::DTradeMarketProductKey& key);
 
-  void sum_of_product_local_deal_stat(const atfw::trade::trade_product_statistics_detail_by_cycle& in_stats,
+  void sum_of_product_local_deal_stat(int32_t market_id,
+                                      const atfw::trade::trade_product_statistics_detail_by_cycle& in_stats,
                                       atfw::trade::trade_product_statistics_detail_by_cycle& out_stats);
 
   bool init_trade_product_standard_price_info_summary(
@@ -1162,7 +1163,9 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
 
   // Slot索引, key: (area_id)
   area_slots_index_type area_slots_;
-  std::unordered_map<int32_t, order_onsale_price_statistics::price_rules> market_onsale_price_rules_;
+  excel::valid_price_cache market_onsale_price_rules_;
+  const order_onsale_price_statistics::price_rules& get_onsale_price_rules(int32_t market_id);
+  void reload_onsale_price_rules();
   order_onsale_price_statistics::resolved_range lookup_onsale_price_range(int32_t market_id, int64_t price);
   const order_ticket* repricing_sales_ticket_ = nullptr;
   const order_ticket_price_map_type* find_onsale_price_index(int32_t area_code, int32_t market_id, int32_t product_id);

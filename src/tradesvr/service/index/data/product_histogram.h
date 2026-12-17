@@ -26,6 +26,7 @@
 #include <rpc/trade_index/tradeindexservice.atfw.gen.h>
 
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -73,14 +74,15 @@ class product_histogram : public atfw::util::memory::enable_shared_rc_from_this<
   int32_t get_product_pool_id();
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type main_load_from_db(rpc::context& ctx);
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type replicated_load_from_main(rpc::context& ctx);
+  using cycle_index_map = std::unordered_map<int64_t, std::vector<uint64_t>>;
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type main_remove_product_calculate_pool_from_db(
-      rpc::context& ctx, std::vector<std::pair<int64_t, std::string>>& all_db_remove_cycles);
+      rpc::context& ctx, const std::vector<int64_t>& remove_cycles, const cycle_index_map& indexes_by_cycle);
   void notify_product_distribution_histogram_change();
 
   // table_trade_product_histogram的过期删除和重复裁剪
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type process_remove_histogram_async(rpc::context& ctx);
 
-  ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type remove_expired_or_same_cycle_data(rpc::context& ctx);
+  std::vector<int64_t> remove_expired_or_same_cycle_data();
 
   // 通用信息
   bool is_main_node_;

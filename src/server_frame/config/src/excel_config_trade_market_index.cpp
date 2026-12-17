@@ -2,6 +2,8 @@
 
 #include "config/excel_config_trade_market_index.h"
 
+#include <lock/lock_holder.h>
+#include <lock/spin_lock.h>
 #include <log/log_wrapper.h>
 #include <random/random_generator.h>
 
@@ -19,71 +21,230 @@
 #include <config/compiler/protobuf_suffix.h>
 // clang-format on
 
+#include <algorithm>
+#include <limits>
+#include <memory>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
 #include "config/excel/config_easy_api.h"
 #include "config/excel/config_manager.h"
 #include "config/excel_config_const_index.h"
 
 namespace excel {
 
-EXCEL_CONFIG_LOADER_API void setup_trade_market_index(config_group_t& group) {
-  // 版本未变的全量重载可能复用同一个配置组，不能重复追加索引。
-  group.trade_market_index = {};
-  for (const auto& data : group.ExcelTradeMarket.get_all_of_id()) {
-    if (data.second->calculate_pool_id() > 0) {
-      group.trade_market_index.calculate_pool_sharing_market_config_[data.second->calculate_pool_id()].insert(
-          data.second->id());
+EXCEL_CONFIG_LOADER_API valid_price_rules make_valid_price_rules(std::vector<valid_price_segment> rows) {
+  for (auto& row : rows) {
+    if (row.step == 0) {
+      // 零步长表示整个区间一档。先限定正价格，再计算闭区间宽度，避免溢出。
+      row.min_price = std::max<int64_t>(1, row.min_price);
+      if (row.min_price <= row.max_price) {
+        row.step = row.max_price - row.min_price + 1;
+      }
+    } else if (row.min_price <= 0 && row.step > 0) {
+      // 非正起点仍按原步长对齐，避免计算 price - INT64_MIN。
+      row.min_price = row.step + (row.min_price % row.step);
     }
+  }
+  rows.erase(
+      std::remove_if(rows.begin(), rows.end(),
+                     [](const valid_price_segment& row) { return row.step <= 0 || row.min_price > row.max_price; }),
+      rows.end());
+  std::sort(rows.begin(), rows.end(), [](const valid_price_segment& l, const valid_price_segment& r) {
+    return std::tie(l.min_price, l.max_price, l.step) < std::tie(r.min_price, r.max_price, r.step);
+  });
+  rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+  bool has_overlap = false;
+  for (size_t i = 1; i < rows.size(); ++i) {
+    // 共用端点归下一行。
+    if (rows[i - 1].max_price == rows[i].min_price && rows[i - 1].min_price < rows[i].min_price) {
+      --rows[i - 1].max_price;
+    }
+    has_overlap = has_overlap || rows[i - 1].max_price >= rows[i].min_price;
+  }
+  return {std::move(rows), has_overlap};
+}
 
-    int32_t valid_price_id = data.second->valid_price_id();
-    if (valid_price_id == 0) {
-      group.trade_market_index.market_config_[data.second->id()];
+EXCEL_CONFIG_LOADER_API valid_price_range find_valid_price_range(const valid_price_rules& rules, int64_t price) {
+  const auto& rows = rules.segments;
+  auto it = std::upper_bound(rows.begin(), rows.end(), price,
+                             [](int64_t value, const valid_price_segment& row) { return value < row.min_price; });
+  if (it == rows.begin()) {
+    return {};
+  }
+  auto bucket = [price](const valid_price_segment& row) -> valid_price_range {
+    if (row.step < 0 || row.min_price <= 0 || price > row.max_price) {
+      return {};
+    }
+    if (row.step == 0) {
+      return {row.min_price, row.max_price};
+    }
+    const auto low = price - ((price - row.min_price) % row.step);
+    return {low, low + std::min(row.step - 1, row.max_price - low)};
+  };
+  if (!rules.has_overlap) {
+    return bucket(*(it - 1));
+  }
+
+  // 交叉配置可能有较早开始的长段，取下限最高的整档。
+  valid_price_range result{};
+  while (it != rows.begin()) {
+    const auto candidate = bucket(*--it);
+    if (candidate.low > result.low || (candidate.low == result.low && candidate.high > result.high)) {
+      result = candidate;
+    }
+  }
+  return result;
+}
+
+namespace {
+static const config_manager::config_group_ptr_t& get_trade_market_group() {
+  const auto& group = get_current_config_group();
+  // 按需加载只创建配置组，不触发全表加载后的跨表索引回调。
+  if (group && !group->trade_market_index.initialized_) {
+    setup_trade_market_index(*group);
+  }
+  return group;
+}
+
+static const valid_price_rules_ptr& get_market_rules(int32_t market_id) {
+  static const valid_price_rules_ptr empty;
+  const auto& group = get_trade_market_group();
+  if (!group) {
+    return empty;
+  }
+  const auto& markets = group->trade_market_index.market_config_;
+  auto it = markets.find(market_id);
+  return it == markets.end() ? empty : it->second;
+}
+}  // namespace
+
+EXCEL_CONFIG_LOADER_API valid_price_range find_valid_price_range(int32_t market_id, int64_t price) {
+  const auto rules = get_market_rules(market_id);
+  return rules ? find_valid_price_range(*rules, price) : valid_price_range{};
+}
+
+EXCEL_CONFIG_LOADER_API const valid_price_rules& get_valid_price_rules(valid_price_cache& cache, int32_t market_id) {
+  auto it = cache.find(market_id);
+  if (it == cache.end()) {
+    it = cache.emplace(market_id, get_market_rules(market_id)).first;
+  }
+  static const valid_price_rules empty;
+  return it->second ? *it->second : empty;
+}
+
+EXCEL_CONFIG_LOADER_API std::unordered_set<int32_t> reload_valid_price_rules(valid_price_cache& cache) {
+  std::unordered_set<int32_t> changed;
+  for (auto it = cache.begin(); it != cache.end();) {
+    const auto& rules = get_market_rules(it->first);
+    if (rules != it->second) {
+      changed.insert(it->first);
+      it->second = rules;
+    }
+    if (!it->second && !get_ExcelTradeMarket_by_id(it->first)) {
+      it = cache.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  return changed;
+}
+
+EXCEL_CONFIG_LOADER_API void setup_trade_market_index(config_group_t& group) {
+  static atfw::util::lock::spin_lock snapshot_lock;
+  static auto latest = std::make_shared<const valid_price_cache>();
+  std::shared_ptr<const valid_price_cache> previous;
+  {
+    atfw::util::lock::lock_holder<atfw::util::lock::spin_lock> guard{snapshot_lock};
+    previous = latest;
+  }
+
+  trade_market_index_t market_index;
+  std::unordered_map<int32_t, std::vector<int32_t>> markets_by_price_id;
+  for (const auto& data : group.ExcelTradeMarket.get_all_of_id()) {
+    const auto market_id = data.second->id();
+    if (data.second->calculate_pool_id() > 0) {
+      market_index.calculate_pool_sharing_market_config_[data.second->calculate_pool_id()].insert(market_id);
+    }
+    if (data.second->valid_price_id() == 0) {
+      market_index.market_config_[market_id];
+    } else {
+      markets_by_price_id[data.second->valid_price_id()].push_back(market_id);
+    }
+  }
+
+  for (const auto& entry : markets_by_price_id) {
+    auto rows = group.ExcelTradeValidPrice.get_list_by_id(entry.first);
+    if (!rows) {
       continue;
     }
-    auto row = group.ExcelTradeValidPrice.get_list_by_id(valid_price_id);
-    if (row == nullptr) {
-      continue;
-    }
-    auto& market = group.trade_market_index.market_config_[data.second->id()];
-    for (const auto& id_data : *row) {
-      const auto range = id_data->range();
-      if (range <= 0) {
-        FWLOGERROR("Invalid trade price range step {} for market {}", range, data.second->id());
+    std::vector<valid_price_segment> segments;
+    segments.reserve(rows->size());
+    for (const auto& row : *rows) {
+      if (row->range() < 0 || row->min_price() > row->max_price()) {
+        FWLOGERROR("Invalid trade price segment [{}, {}] step {} for market {}", row->min_price(), row->max_price(),
+                   row->range(), entry.second.front());
         continue;
       }
-      for (int64_t price = id_data->sp_min(); price <= id_data->sp_max(); price += range) {
-        market.valid_price_.insert(price);
-        market.valid_price_vec_.push_back(price);
+      segments.push_back({row->min_price(), row->max_price(), row->range()});
+    }
+
+    // 只与上一次构建的市场规则比较，共用同一规则时避免重复比较价格段。
+    auto normalized = make_valid_price_rules(std::move(segments));
+    valid_price_rules_ptr rules;
+    const valid_price_rules* last_checked = nullptr;
+    for (auto market_id : entry.second) {
+      auto old = previous->find(market_id);
+      if (old == previous->end() || !old->second || old->second.get() == last_checked) {
+        continue;
+      }
+      last_checked = old->second.get();
+      if (last_checked->segments == normalized.segments) {
+        rules = old->second;
+        break;
       }
     }
-    std::sort(market.valid_price_vec_.begin(), market.valid_price_vec_.end());
+    if (!rules) {
+      rules = std::make_shared<valid_price_rules>(std::move(normalized));
+    }
+    for (auto market_id : entry.second) {
+      market_index.market_config_.emplace(market_id, rules);
+    }
+  }
+  auto next = std::make_shared<const valid_price_cache>(market_index.market_config_);
+  {
+    atfw::util::lock::lock_holder<atfw::util::lock::spin_lock> guard{snapshot_lock};
+    latest.swap(next);
   }
 
   for (const auto& iter : group.ExcelTradeAmountCoefficient.get_all_of_id_group()) {
     int32_t id_group = std::get<0>(iter.first);
-    auto& cache_data = group.trade_market_index.trade_amount_coefficient_config_[id_group];
+    auto& cache_data = market_index.trade_amount_coefficient_config_[id_group];
     for (const auto& data : *iter.second) {
-      cache_data.emplace_back(-data->trade_amount(), data->trade_amount_cofficient());
+      cache_data.emplace_back(data->trade_amount(), data->trade_amount_cofficient());
     }
-    std::sort(
-        cache_data.begin(), cache_data.end(),
-        [](const std::pair<int32_t, int32_t>& l, const std::pair<int32_t, int32_t>& r) { return l.first < r.first; });
+    std::sort(cache_data.begin(), cache_data.end(), [](const auto& l, const auto& r) { return l.first > r.first; });
   }
 
   for (const auto& iter : group.ExcelTradeCommodity.get_all_of_id_market_id()) {
-    auto& item = iter.second;
+    const auto& item = iter.second;
     auto market_config = group.ExcelTradeMarket.get_by_id(item->market_id());
     if (nullptr == market_config) {
       continue;
     }
 
-    auto& sort_by_product_id_map =
-        group.trade_market_index.calculate_pool_product_config_[market_config->calculate_pool_id()];
+    auto& sort_by_product_id_map = market_index.calculate_pool_product_config_[market_config->calculate_pool_id()];
     sort_by_product_id_map[item->id()].emplace_back(item->market_id());
 
     auto& sort_product_id_by_pool_id =
-        group.trade_market_index.product_ids_by_calculate_pool_id_config_[market_config->calculate_pool_id()];
+        market_index.product_ids_by_calculate_pool_id_config_[market_config->calculate_pool_id()];
     sort_product_id_by_pool_id.emplace_back(item->id());
   }
+  market_index.initialized_ = true;
+  group.trade_market_index = std::move(market_index);
 }
 
 EXCEL_CONFIG_LOADER_API const product_sharing_market_config_t* get_trade_product_sharing_makert_by_calculate_pool_id(
@@ -113,12 +274,12 @@ EXCEL_CONFIG_LOADER_API const std::vector<int32_t>* get_trade_product_id_by_calc
     return nullptr;
   }
 
-  return &(it_find->second);
+  return &it_find->second;
 }
 
 EXCEL_CONFIG_LOADER_API const std::vector<int32_t>*
 get_trade_product_sharing_market_by_calculate_pool_id_and_product_id(int32_t calculate_pool_id, int32_t product_id) {
-  auto market_config_t = excel::get_trade_product_sharing_makert_by_calculate_pool_id(calculate_pool_id);
+  const auto* market_config_t = excel::get_trade_product_sharing_makert_by_calculate_pool_id(calculate_pool_id);
   if (nullptr == market_config_t) {
     return nullptr;
   }
@@ -134,9 +295,9 @@ get_trade_product_sharing_market_by_calculate_pool_id_and_product_id(int32_t cal
 EXCEL_CONFIG_LOADER_API ::excel::excel_config_type_traits::shared_ptr<
     const ::PROJECT_NAMESPACE_ID::config::ExcelTradeCommodity>
 get_trade_product_cfg_by_calculate_pool_id_and_product_id(int32_t calculate_pool_id, int32_t product_id) {
-  auto* sharing_market_ids =
+  const auto* sharing_market_ids =
       get_trade_product_sharing_market_by_calculate_pool_id_and_product_id(calculate_pool_id, product_id);
-  if (!sharing_market_ids) {
+  if (sharing_market_ids == nullptr) {
     return nullptr;
   }
 
@@ -150,12 +311,31 @@ get_trade_product_cfg_by_calculate_pool_id_and_product_id(int32_t calculate_pool
   return nullptr;
 }
 
+namespace {
+// 标准价乘百分比可能超过 int64，先分解整数和余数，最终超出上限时饱和。
+int64_t scale_price(int64_t standard_price, int64_t percent) {
+  if (standard_price <= 0 || percent <= 0) {
+    return 0;
+  }
+  const auto limit = std::numeric_limits<int64_t>::max();
+  constexpr int64_t kPricePercentBase = 100;
+  const auto whole = standard_price / kPricePercentBase;
+  const auto fraction = standard_price % kPricePercentBase;
+  const auto fractional_part = (fraction * (percent % kPricePercentBase)) + (kPricePercentBase / 2);
+  const auto remainder = (fraction * (percent / kPricePercentBase)) + (fractional_part / kPricePercentBase);
+  if (whole > (limit - remainder) / percent) {
+    return limit;
+  }
+  return (whole * percent) + remainder;
+}
+}  // namespace
+
 EXCEL_CONFIG_LOADER_API bool trade_market_index_sales_is_valid_price(int32_t market_id, int32_t product_id,
                                                                      int64_t current_standard_price,
                                                                      int64_t input_price, bool auction,
                                                                      int64_t& current_min_price,
                                                                      int64_t& current_max_price) {
-  auto current_group = excel::get_current_config_group();
+  auto current_group = get_trade_market_group();
   if (current_group == nullptr) {
     return false;
   }
@@ -177,37 +357,9 @@ EXCEL_CONFIG_LOADER_API bool trade_market_index_sales_is_valid_price(int32_t mar
   if (input_price < market_row->valid_lower_limit()) {
     return false;
   }
-  int64_t upper_limit = item_row->price_upper_limit();
-  int64_t lower_limit = item_row->price_lower_limit();
-
-  int64_t upper_price = (current_standard_price * upper_limit) / 10;
-  int64_t lower_price = (current_standard_price * lower_limit) / 10;
-
-  int64_t tmp = 0;
-
-  tmp = upper_price % 10;
-  upper_price /= 10;
-  if (tmp >= 5) {
-    ++upper_price;
-  }
-
-  tmp = lower_price % 10;
-  lower_price /= 10;
-  if (tmp >= 5) {
-    ++lower_price;
-  }
-
-  if (upper_price <= 0) {
-    upper_price = 1;
-  }
-  if (lower_price <= 0) {
-    lower_price = 1;
-  }
-
-  current_max_price = upper_price;
-  current_min_price = lower_price;
-
-  if (input_price > upper_price || input_price < lower_price) {
+  current_max_price = std::max<int64_t>(1, scale_price(current_standard_price, item_row->price_upper_limit()));
+  current_min_price = std::max<int64_t>(1, scale_price(current_standard_price, item_row->price_lower_limit()));
+  if (input_price > current_max_price || input_price < current_min_price) {
     return false;
   }
 
@@ -215,15 +367,15 @@ EXCEL_CONFIG_LOADER_API bool trade_market_index_sales_is_valid_price(int32_t mar
     return true;
   }
 
-  return market_config.valid_price_.find(input_price) != market_config.valid_price_.end();
+  return market_config && input_price > 0 && find_valid_price_range(*market_config, input_price).low == input_price;
 }
 
 EXCEL_CONFIG_LOADER_API int32_t trade_market_index_get_trade_amount_coefficient(int32_t coefficient_group,
-                                                                                int32_t trade_number) {
+                                                                                int64_t trade_number) {
   if (trade_number <= 0) {
     return 0;
   }
-  auto current_group = excel::get_current_config_group();
+  auto current_group = get_trade_market_group();
   if (current_group == nullptr) {
     return 0;
   }
@@ -231,15 +383,15 @@ EXCEL_CONFIG_LOADER_API int32_t trade_market_index_get_trade_amount_coefficient(
   if (group_iter == current_group->trade_market_index.trade_amount_coefficient_config_.end()) {
     return 0;
   }
-  auto iter =
-      std::lower_bound(group_iter->second.begin(), group_iter->second.end(), -trade_number,
-                       [](const std::pair<int32_t, int32_t>& l, int32_t number) -> bool { return l.first < number; });
+  auto iter = std::lower_bound(group_iter->second.begin(), group_iter->second.end(), trade_number,
+                               [](const auto& l, int64_t number) { return l.first > number; });
   if (iter == group_iter->second.end()) {
     return 0;
   }
   return iter->second;
 }
 
+namespace {
 using RandomGenerator = util::random::xoshiro256_starstar;
 
 static RandomGenerator& GetRandomGenerator() {
@@ -252,6 +404,7 @@ static RandomGenerator& GetRandomGenerator() {
   ret->init_seed(static_cast<RandomGenerator::result_type>(time(NULL)));
   return *ret;
 }
+}  // namespace
 
 EXCEL_CONFIG_LOADER_API int32_t trade_market_index_random_sell_delay(int32_t sell_delay_id, int32_t hour) {
   auto current_group = excel::get_current_config_group();
@@ -275,114 +428,6 @@ EXCEL_CONFIG_LOADER_API int32_t trade_market_index_random_sell_delay(int32_t sel
 
   return static_cast<int32_t>(
       GetRandomGenerator().random_between<int64_t>(config.min().seconds(), config.max().seconds()));
-}
-
-EXCEL_CONFIG_LOADER_API int64_t trade_market_index_get_price_by_price_level(int32_t market_id, int64_t standard_price,
-                                                                            int32_t price_level, int32_t product_id,
-                                                                            int32_t auction) {
-  auto current_group = excel::get_current_config_group();
-  if (current_group == nullptr) {
-    return 0;
-  }
-
-  const auto& market_config_iter = current_group->trade_market_index.market_config_.find(market_id);
-  if (market_config_iter == current_group->trade_market_index.market_config_.end()) {
-    return 0;
-  }
-  const auto& market_config = market_config_iter->second;
-
-  int64_t price = 0;
-  if (!auction) {
-    // 同质化
-    if (market_config.valid_price_vec_.empty()) {
-      return 0;
-    }
-
-    auto iter =
-        std::lower_bound(market_config.valid_price_vec_.begin(), market_config.valid_price_vec_.end(), standard_price);
-    if (iter == market_config.valid_price_vec_.end()) {
-      --iter;
-    }
-    int32_t total_size = static_cast<int32_t>(market_config.valid_price_vec_.size());
-    int32_t index = static_cast<int32_t>(iter - market_config.valid_price_vec_.begin());
-    int32_t price_index = index + price_level;
-    if (price_index >= total_size) {
-      price_index = total_size - 1;
-    } else if (price_index < 0) {
-      price_index = 0;
-    }
-    price = market_config.valid_price_vec_[static_cast<size_t>(price_index)];
-  } else {
-    // 拍卖
-    price = static_cast<int32_t>(static_cast<int64_t>(price_level) * standard_price / 100);
-  }
-
-  auto item_row = current_group->ExcelTradeCommodity.get_by_id_market_id(product_id, market_id);
-  if (item_row == nullptr) {
-    return 0;
-  }
-  auto market_row = current_group->ExcelTradeMarket.get_by_id(market_id);
-  if (market_row == nullptr) {
-    return 0;
-  }
-
-  int64_t upper_limit = item_row->price_upper_limit();
-  int64_t lower_limit = item_row->price_lower_limit();
-
-  int64_t upper_price = (standard_price * upper_limit) / 10;
-  int64_t lower_price = (standard_price * lower_limit) / 10;
-
-  int64_t tmp = 0;
-
-  tmp = upper_price % 10;
-  upper_price /= 10;
-  if (tmp >= 5) {
-    ++upper_price;
-  }
-
-  tmp = lower_price % 10;
-  lower_price /= 10;
-  if (tmp >= 5) {
-    ++lower_price;
-  }
-
-  if (upper_price <= 0) {
-    upper_price = 1;
-  }
-  if (lower_price <= 0) {
-    lower_price = 1;
-  }
-
-  if (price <= upper_price && price >= lower_price) {
-    return price;
-  }
-
-  // 超过上下限
-  if (auction) {
-    if (price > upper_price) {
-      return static_cast<int32_t>(upper_price);
-    }
-    return static_cast<int32_t>(lower_price);
-  }
-
-  // 同质化 找到能出价的价格
-  if (price > upper_price) {
-    // 找最高的
-    auto iter =
-        std::upper_bound(market_config.valid_price_vec_.begin(), market_config.valid_price_vec_.end(), upper_price);
-    if (iter != market_config.valid_price_vec_.begin()) {
-      --iter;
-    }
-    return *iter;
-  }
-
-  // 找最低的
-  auto iter =
-      std::lower_bound(market_config.valid_price_vec_.begin(), market_config.valid_price_vec_.end(), lower_price);
-  if (iter == market_config.valid_price_vec_.end()) {
-    --iter;
-  }
-  return *iter;
 }
 
 }  // namespace excel

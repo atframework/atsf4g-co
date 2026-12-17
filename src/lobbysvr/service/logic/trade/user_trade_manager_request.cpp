@@ -409,7 +409,7 @@ rpc::result_code_type user_trade_manager::trade_sales_order_publish(
   for (const auto& item : req_item) {
     merged_item.mutable_item_basic()->set_count(merged_item.item_basic().count() + item.item_basic().count());
   }
-  int32_t sale_count = static_cast<int32_t>(merged_item.item_basic().count());
+  const int64_t sale_count = merged_item.item_basic().count();
 
   if (sale_count <= 0) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM);
@@ -427,7 +427,7 @@ rpc::result_code_type user_trade_manager::trade_sales_order_publish(
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SALE_ITEM_INVAILD);
   }
 
-  if (commodity_row->sale_count_limit() != 0 && merged_item.item_basic().count() > commodity_row->sale_count_limit()) {
+  if (commodity_row->sale_count_limit() != 0 && sale_count > commodity_row->sale_count_limit()) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SALE_COUNT_LIMIT);
   }
 
@@ -1496,7 +1496,7 @@ rpc::result_code_type user_trade_manager::trade_purchase_order_publish_batch(
     }
   }
 
-  auto trader_guard = gsl::finally([failed_order_statistics, &out_failed_order_statistics]() {
+  auto trader_guard = gsl::finally([failed_order_statistics, &out_failed_order_statistics] {
     if (!failed_order_statistics) {
       return;
     }
@@ -1532,9 +1532,9 @@ rpc::result_code_type user_trade_manager::trade_purchase_order_publish_batch(
       continue;
     }
 
-    int32_t purchase_count_limit = commodity_row->purchase_count_limit();
-    int32_t price_purchase_count_limit =
-        static_cast<int32_t>(global_trade_cache_manager::TRADE_SYSTEM_MAX_PRICE / order_list.second.price());
+    int64_t purchase_count_limit = commodity_row->purchase_count_limit();
+    const int64_t price_purchase_count_limit =
+        global_trade_cache_manager::TRADE_SYSTEM_MAX_PRICE / order_list.second.price();
     if (price_purchase_count_limit <= 0) {
       continue;
     }
@@ -1566,17 +1566,17 @@ rpc::result_code_type user_trade_manager::trade_purchase_order_publish_batch(
           continue;
         }
 
-        int32_t current_order_add_count =
-            static_cast<int32_t>(std::min<int64_t>(purchase_count_limit - current_order->count(), position.count()));
+        const int64_t current_order_add_count =
+            std::min(purchase_count_limit - current_order->count(), position.count());
+        current_order->set_count(current_order->count() + current_order_add_count);
         if (current_order_add_count >= position.count()) {
           protobuf_move_message(*current_order->mutable_auto_receive_position()->Add(), std::move(position));
-        } else {
-          auto& new_position = *current_order->mutable_auto_receive_position()->Add();
-          protobuf_copy_message(new_position, position);
-          new_position.set_count(current_order_add_count);
-          position.set_count(position.count() - current_order_add_count);
+          break;
         }
-        current_order->set_count(current_order->count() + current_order_add_count);
+        auto& new_position = *current_order->mutable_auto_receive_position()->Add();
+        protobuf_copy_message(new_position, position);
+        new_position.set_count(current_order_add_count);
+        position.set_count(position.count() - current_order_add_count);
       }
     }
   }
