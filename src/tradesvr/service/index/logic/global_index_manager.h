@@ -105,6 +105,8 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
   ~global_index_manager() = default;
 
   const excel::valid_price_rules& get_onsale_price_rules(int32_t market_id);
+  excel::valid_price_rules_ptr get_previous_price_rules(int32_t market_id,
+                                                        std::chrono::system_clock::time_point cycle_end) const;
 
   int init();
   void ready();
@@ -350,6 +352,11 @@ class global_index_manager : public atfw::util::design_pattern::singleton<global
 
   product_index_versions product_index_versions_;
   excel::valid_price_cache market_onsale_price_rules_;
+  struct price_rule_change {
+    std::chrono::system_clock::time_point changed_at;
+    excel::valid_price_rules_ptr previous;
+  };
+  std::unordered_map<int32_t, price_rule_change> market_price_rule_changes_;
   area_group_data_type global_index_;
   trade_index_timer_type::timer_wptr_t global_index_cleanup_timer_handle_;
   std::pair<bool, std::chrono::system_clock::time_point> schedule_reload_action_;

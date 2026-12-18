@@ -70,6 +70,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 #include "data/index_algorithm.h"
 #include "trade/trade_index_ulility.h"
 
@@ -1449,6 +1450,15 @@ const excel::valid_price_rules& global_index_manager::get_onsale_price_rules(int
   return excel::get_valid_price_rules(market_onsale_price_rules_, market_id);
 }
 
+excel::valid_price_rules_ptr global_index_manager::get_previous_price_rules(
+    int32_t market_id, std::chrono::system_clock::time_point cycle_end) const {
+  auto iter = market_price_rule_changes_.find(market_id);
+  if (iter == market_price_rule_changes_.end() || cycle_end > iter->second.changed_at) {
+    return nullptr;
+  }
+  return iter->second.previous;
+}
+
 product_distribution::reload_mode global_index_manager::update_product_index_versions() {
   using reload_mode = product_distribution::reload_mode;
   const auto& group = excel::get_current_config_group();
@@ -1486,7 +1496,28 @@ void global_index_manager::update_index_slot_distribution(bool reload_configure)
   const auto mode = reload_configure ? update_product_index_versions() : product_distribution::reload_mode::kSlotsOnly;
   std::unordered_set<int32_t> changed_price_markets;
   if (reload_configure) {
+    // 重载会原地替换规则指针。只暂存市场和指针，不复制档位或重建哈希表。
+    std::vector<std::pair<int32_t, excel::valid_price_rules_ptr>> previous(market_onsale_price_rules_.begin(),
+                                                                           market_onsale_price_rules_.end());
     changed_price_markets = excel::reload_valid_price_rules(market_onsale_price_rules_);
+    const auto now = atfw::util::time::time_utility::now();
+    for (auto& market : previous) {
+      auto current = market_onsale_price_rules_.find(market.first);
+      if (current == market_onsale_price_rules_.end()) {
+        market_price_rule_changes_.erase(market.first);
+        continue;
+      }
+      if (current->second == market.second) {
+        continue;
+      }
+      // 仅保留最近一次实际换表前的规则，未配置过档位的市场沿用空规则。
+      auto& change = market_price_rule_changes_[market.first];
+      change.changed_at = now;
+      change.previous = std::move(market.second);
+      if (!change.previous) {
+        change.previous = std::make_shared<const excel::valid_price_rules>();
+      }
+    }
   }
   bool need_setup_cleanup = false;
 
@@ -1664,6 +1695,11 @@ void global_index_manager::reload_area_products(int32_t area_code, group_map_typ
     }
     if (!is_available_market_type(market_cfg.second->market_type())) {
       continue;
+    }
+
+    // 即使尚未收到在售快照，也要能在下一次换表时识别迟到的历史周期。
+    if (market_cfg.second->market_type() == PROJECT_NAMESPACE_ID::config::EN_TRADE_MARKET_TYPE_HOMOGENEOUS) {
+      get_onsale_price_rules(market_cfg.second->id());
     }
 
     auto product_list_cfg = excel::get_ExcelTradeCommodity_by_market_id(config_group, market_cfg.second->id());

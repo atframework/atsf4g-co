@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <config/excel_config_trade_market_index.h>
 #include <config/server_frame_build_feature.h>
 
 // clang-format off
@@ -29,6 +30,7 @@
 #include <rpc/rpc_common_types.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <list>
 #include <memory>
@@ -210,6 +212,10 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
 
     // 是否所有的数据都可用
     bool ready;
+    // 就绪的历史周期冻结在售档位，成交统计仍可更新。
+    bool price_ranges_frozen = false;
+    // 换表时尚未收齐的历史快照继续使用同一份旧规则。
+    excel::valid_price_rules_ptr pending_history_rules;
 
     std::chrono::system_clock::time_point next_heartbeat_timepoint;
     ::google::protobuf::Timestamp begin_time;
@@ -239,6 +245,7 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
 
     // 依据配置计算出的order服务slot id集合
     int32_t configure_index_main_slot_id;
+    std::size_t configure_order_slot_count = 0;
     std::unordered_set<int32_t> configure_order_slot_ids;
 
     // 当前运行时配置
@@ -257,7 +264,6 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
 
  private:
   order_slot_cycle* get_cycle_data(int64_t cycle_id) noexcept;
-  order_slot_cycle* get_cycle_data(cycle_mode mode) noexcept;
   const order_slot_cycle* get_cycle_data(cycle_mode mode) const noexcept;
   int64_t get_lowest_price(const order_slot_cycle* cycle_data) const noexcept;
 
@@ -305,8 +311,10 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
   void internal_remove_from_summary(order_slot_cycle& cycle_data, price_buckets_type::iterator iter,
                                     const atfw::trade::DTradeMarketProductOnSaleDistribution& source_onsale,
                                     int32_t order_slot_id, price_summary_change& change);
-  bool internal_update_summary(order_slot_cycle& cycle_data, const price_buckets_type& from,
-                               const price_buckets_type& to, int32_t order_slot_id, price_summary_change& change);
+  void internal_update_summary(order_slot_cycle& cycle_data,
+                               const atfw::trade::DTradeMarketProductOnSaleDistribution* from,
+                               const atfw::trade::DTradeMarketProductOnSaleDistribution* to, int32_t order_slot_id,
+                               price_summary_change& change);
   void internal_update_summary_percentage(order_slot_cycle& cycle_data, const price_summary_change& change);
 
   bool internal_update_summary_deal_stat(order_slot_cycle& cycle_data,
@@ -336,8 +344,10 @@ class product_distribution : public atfw::util::memory::enable_shared_rc_from_th
   void on_histogram_changed(const atfw::util::memory::strong_rc_ptr<product_histogram>& hist);
 
   // 按 cycle_id 获取或创建周期数据，如果cycle_id过老则返回0
-  std::pair<order_slot_cycle*, bool> mutable_cycle_data(int64_t cycle_id);
+  std::pair<order_slot_cycle*, bool> mutable_cycle_data(int64_t cycle_id, const google::protobuf::Timestamp& end_time,
+                                                        int32_t order_slot_id = 0);
 
+  void normalize_custom_index();
   void update_index();
 
  private:
