@@ -57,6 +57,14 @@
 #  define TRADE_INDEX_DEBUG_VERBOSE 0
 #endif
 
+#ifdef max
+#  undef max
+#endif
+
+#ifdef min
+#  undef min
+#endif
+
 namespace {
 constexpr static const size_t kSlotCycleKeepCount = 3;
 
@@ -2300,9 +2308,11 @@ bool product_distribution::internal_update_summary_deal_stat(
     return false;
   }
 
-  // 涉及最大值变化需要完全重建
-  if (nullptr != from && from->max_premium_price_rate() >= cycle_data.summary_deal_stat.max_premium_price_rate()) {
-    if (nullptr == to || to->max_premium_price_rate() < from->max_premium_price_rate()) {
+  // 饱和后无法从汇总值扣回旧分片，和最大溢价下降一样需要重新汇总。
+  if (nullptr != from) {
+    if (cycle_data.summary_deal_stat.deal_count() == std::numeric_limits<int64_t>::max() ||
+        (from->max_premium_price_rate() >= cycle_data.summary_deal_stat.max_premium_price_rate() &&
+         (nullptr == to || to->max_premium_price_rate() < from->max_premium_price_rate()))) {
       return internal_rebuild_summary_deal_stat(cycle_data, from, to);
     }
   }
@@ -2311,16 +2321,15 @@ bool product_distribution::internal_update_summary_deal_stat(
   int64_t previous_deal_count = cycle_data.summary_deal_stat.deal_count();
 
   if (nullptr != from) {
-    cycle_data.summary_deal_stat.set_deal_count(cycle_data.summary_deal_stat.deal_count() - from->deal_count());
+    cycle_data.summary_deal_stat.set_deal_count(
+        std::max<int64_t>(0, previous_deal_count - std::max<int64_t>(0, from->deal_count())));
   }
   if (nullptr != to) {
     if (to->max_premium_price_rate() > cycle_data.summary_deal_stat.max_premium_price_rate()) {
       cycle_data.summary_deal_stat.set_max_premium_price_rate(to->max_premium_price_rate());
     }
-    cycle_data.summary_deal_stat.set_deal_count(cycle_data.summary_deal_stat.deal_count() + to->deal_count());
-  }
-  if (cycle_data.summary_deal_stat.deal_count() < 0) {
-    cycle_data.summary_deal_stat.set_deal_count(0);
+    cycle_data.summary_deal_stat.set_deal_count(
+        add_price_count(cycle_data.summary_deal_stat.deal_count(), std::max<int64_t>(0, to->deal_count())));
   }
 
   if (previous_max_premium_price_rate != cycle_data.summary_deal_stat.max_premium_price_rate() ||
@@ -2357,7 +2366,8 @@ bool product_distribution::internal_rebuild_summary_deal_stat(order_slot_cycle& 
     if (deal_stat->max_premium_price_rate() > cycle_data.summary_deal_stat.max_premium_price_rate()) {
       cycle_data.summary_deal_stat.set_max_premium_price_rate(deal_stat->max_premium_price_rate());
     }
-    cycle_data.summary_deal_stat.set_deal_count(cycle_data.summary_deal_stat.deal_count() + deal_stat->deal_count());
+    cycle_data.summary_deal_stat.set_deal_count(
+        add_price_count(cycle_data.summary_deal_stat.deal_count(), std::max<int64_t>(0, deal_stat->deal_count())));
   }
 
   if (previous_max_premium_price_rate != cycle_data.summary_deal_stat.max_premium_price_rate() ||

@@ -853,21 +853,26 @@ class trade_order_slot_recovery_test {
 
       auto& index = type_index.product_recommend_score_index[product];
       index = atfw::memory::stl::make_strong_rc<global_order_manager::order_ticket_recommend_score_map_type>();
-      auto add_order = [&](int64_t id, int64_t score, int64_t price) {
+      const auto now = std::chrono::system_clock::to_time_t(ctx.logical_now());
+      auto add_order = [&](int64_t id, int64_t score, int64_t price, int64_t expiration) {
         atfw::trade::DTradeOrderTicketMeta meta;
         *meta.mutable_trade_product_key() = product;
         meta.set_trade_order_ticket_id(id);
         meta.set_ticket_state(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_TRADING);
+        meta.mutable_valid_begin_timestamp()->set_seconds(now - 60);
+        meta.mutable_valid_end_timestamp()->set_seconds(expiration);
         meta.mutable_sales_order()->set_unit_price(price);
         (*index)[{score, price, id, 0, price_mode}] = order_ticket::create(std::move(meta));
       };
       const int64_t order_id_base = static_cast<int64_t>(product_id) * 10;
-      add_order(order_id_base + 1, 3, 150);
-      add_order(order_id_base + 2, 2, 100);
+      // 定时器尚未移除的到期订单不应占用推荐名额，也不能使末页多出下一页。
+      add_order(order_id_base, 4, 100, now);
+      add_order(order_id_base + 1, 3, 150, now + 60);
+      add_order(order_id_base + 2, 2, 100, now + 60);
       if (product_id == 73) {
-        add_order(733, 1, 100);
+        add_order(733, 1, 100, now + 60);
       }
-      add_order(order_id_base + 4, 0, 150);
+      add_order(order_id_base + 4, 0, 150, now + 60);
     }
 
     atfw::trade::SSTradeOrderGetRecommendOrderTicketReq recommend;
@@ -10244,6 +10249,20 @@ CASE_TEST(trade_order, auction_recommendations_apply_custom_filters_and_remove_c
             CASE_EXPECT_EQ(excluded, paginated.order_ticket(0).trade_order_ticket_id());
           }
         }
+
+        // 订单仍在新上架索引中，到期时即应从结果消失，不依赖定时器清理。
+        using clock = atfw::util::time::time_utility;
+        const auto offset = clock::get_global_now_offset();
+        auto restore_clock = gsl::finally([offset] { clock::set_global_now_offset(offset); });
+        clock::set_global_now_offset(offset + std::chrono::hours{1});
+        query->mutable_publish_new_rule()->set_count(1);
+        page.Clear();
+        result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_recommend_order_ticket(ctx, server, request, page));
+        if (result < 0) {
+          RPC_RETURN_CODE(result);
+        }
+        CASE_EXPECT_TRUE(page.result().publish_new_result().order_ticket().empty());
+        CASE_EXPECT_FALSE(page.result().publish_new_result().has_more());
 
         query->set_area_code(area + 1);
         page.Clear();

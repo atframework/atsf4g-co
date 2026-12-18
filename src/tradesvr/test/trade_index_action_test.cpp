@@ -1287,6 +1287,62 @@ CASE_TEST(trade_index, auction_minimum_drives_product_search_and_recommendations
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_index, deal_count_recovers_after_slot_totals_exceed_int64) {
+  with_primary_product([](atfw::testing::runtime& test, global_index_manager&, product_distribution& primary) {
+    auto unbind = bind_price_config(test);
+    load_price_config(test, "index-deal-totals", {{80, 149, 10}});
+    const auto& key = primary.get_product_key();
+    const auto slots = atfw::trade_api::get_sales_slot_count(key);
+    CASE_EXPECT_TRUE(slots >= 2);
+    if (slots < 2) {
+      return;
+    }
+    const auto cycle = std::chrono::system_clock::to_time_t(atfw::util::time::time_utility::now());
+    atfw::trade::trade_product_standard_price_info price;
+    price.mutable_timestamp()->set_seconds(cycle);
+    price.set_standard_price(kStandardPrice);
+    CASE_EXPECT_TRUE(primary.get_price_pool()->merge(price));
+    auto update = [&](size_t slot, int64_t version, int64_t count, int32_t premium) {
+      atfw::trade::trade_product_distribution_order_detail detail;
+      detail.set_order_type(kOrderType);
+      *detail.mutable_product_key() = key;
+      detail.set_order_slot_id(atfw::trade_api::get_sales_slot_id(key, slot));
+      detail.set_order_slot_data_version(version);
+      detail.set_cycle_id(cycle);
+      detail.mutable_cycle_begin_time()->set_seconds(cycle);
+      detail.mutable_cycle_end_time()->set_seconds(
+          cycle + std::chrono::duration_cast<std::chrono::seconds>(kCycleDuration).count());
+      detail.mutable_order_deal_statistics()->set_deal_count(count);
+      detail.mutable_order_deal_statistics()->set_max_premium_price_rate(premium);
+      primary.merge_order_slot(detail);
+    };
+    auto check = [&](int64_t count, int32_t premium) {
+      atfw::trade::trade_product_distribution_summary summary;
+      primary.dump(summary, true, false, cycle);
+      CASE_EXPECT_TRUE(summary.summary_ready());
+      CASE_EXPECT_EQ(count, summary.summary_deal_stat().deal_count());
+      CASE_EXPECT_EQ(premium, summary.summary_deal_stat().max_premium_price_rate());
+    };
+    for (size_t index = 0; index < slots; ++index) {
+      update(index, 1, 0, 0);
+    }
+    constexpr auto limit = std::numeric_limits<int64_t>::max();
+    update(0, 2, limit - 2, 30);
+    update(1, 2, 2, 10);
+    check(limit, 30);
+    update(1, 3, 9, 10);
+    check(limit, 30);
+    // 最大溢价下降时会重新汇总所有分片，仍要保留饱和值。
+    update(0, 3, limit - 2, 5);
+    check(limit, 10);
+    update(0, 4, 3, 5);
+    check(12, 10);
+    update(0, 5, limit - 1, 5);
+    check(limit, 10);
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_index, price_ranges_follow_slot_changes_and_removals) {
   with_primary_product([](atfw::testing::runtime& test, global_index_manager& manager, product_distribution& primary) {
     auto unbind = bind_price_config(test);
@@ -1885,10 +1941,21 @@ CASE_TEST(trade_index, replica_prefers_ready_cycles_and_compares_versions_within
     product.merge_order_slot(summary(oldest, 100, true));
     product.reload(reload_mode::kSlotsOnly, true);
     CASE_EXPECT_EQ(100, product.get_lowest_price(kCurrent));
-    product.merge_order_slot(summary(now, 2, false));
+    auto pending = summary(now, 2, false);
+    pending.mutable_price_pool()->mutable_timestamp()->set_seconds(now);
+    pending.mutable_price_pool()->set_standard_price(kStandardPrice + 1);
+    product.merge_order_slot(pending);
     product.merge_order_slot(summary(now - duration, 99, false));
     CASE_EXPECT_EQ(now, product.get_cycle_id(latest));
     CASE_EXPECT_EQ(oldest, product.get_cycle_id(kCurrent));
+    // 基准价使用最新价格，挂单统计与时间仍取最近就绪的周期。
+    atfw::trade::DTradeMarketProductBasicIndexInfo basic;
+    product.dump(basic);
+    CASE_EXPECT_EQ(kStandardPrice + 1, basic.standard_price());
+    CASE_EXPECT_EQ(100, basic.lowest_price());
+    CASE_EXPECT_EQ(oldest, basic.timestamp().seconds());
+    CASE_EXPECT_EQ(oldest + duration, basic.next_update_standard_price_time().seconds());
+    CASE_EXPECT_EQ(100, basic.summary_version());
     product.merge_order_slot(summary(now, 2, true));
     CASE_EXPECT_EQ(2, product.get_summary_version(latest));
     CASE_EXPECT_EQ(now, product.get_cycle_id(kCurrent));

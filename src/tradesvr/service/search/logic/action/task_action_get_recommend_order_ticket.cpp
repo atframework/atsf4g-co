@@ -101,6 +101,9 @@ task_action_get_recommend_order_ticket::result_type task_action_get_recommend_or
       config.order_ticket_max_internal_groups() > 0 ? config.order_ticket_max_internal_groups() : kDefaultGroupLimit;
   const size_t available_group_count = manager->get_recommend_order_ticket_order_group_count();
   const size_t group_count = std::min(group_limit, available_group_count);
+  if (group_count == 0) {
+    response.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE);
+  }
   size_t queried_group_count = 0;
   global_order_ticket_recommend_result_data combined;
   uint64_t seed = request.random_seed();

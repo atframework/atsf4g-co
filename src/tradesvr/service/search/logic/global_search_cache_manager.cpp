@@ -476,14 +476,14 @@ ATFW_EXPLICIT_NODISCARD_ATTR static rpc::result_code_type initialize_query_produ
   int32_t index_slot_id =
       atfw::trade_api::get_index_random_slot_of_group_id(cache.group_id, atfw::trade_api::EnIndexSlotType::kAll);
   if (index_slot_id <= 0) {
-    RPC_RETURN_CODE(0);
+    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE);
   }
 
   auto server_node = atfw::trade_api::get_server_node_of_index_slot(cache.area_code, index_slot_id,
                                                                     logic_hpa_discovery_select_mode::kReady);
   if (!server_node) {
     FWLOGERROR("Trade index server node for area_code {}, slot {} not found", cache.area_code, index_slot_id);
-    RPC_RETURN_CODE(0);
+    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE);
   }
 
   if (cache.index_fetch_response == nullptr) {
@@ -493,7 +493,7 @@ ATFW_EXPLICIT_NODISCARD_ATTR static rpc::result_code_type initialize_query_produ
   if (nullptr == cache.index_fetch_response) {
     FWLOGERROR("Trade index create request/response object for area_code {}, slot {} failed", cache.area_code,
                index_slot_id);
-    RPC_RETURN_CODE(0);
+    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC);
   }
 
   cache.index_fetch_request->set_slot_id(index_slot_id);
@@ -527,7 +527,7 @@ static rpc::result_code_type::value_type initialize_query_product_request_to_sea
   if (nullptr == cache.search_fetch_response) {
     FWLOGERROR("Trade search create request/response object for area_code {}, slot {} failed", cache.area_code,
                rpc_req_body.slot_id());
-    return 0;
+    return PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC;
   }
 
   protobuf_copy_message(*rpc_req_body.add_group_query(), *cache.search_fetch_request);
@@ -909,7 +909,7 @@ static bool check_order_ticket_match(std::chrono::system_clock::time_point now,
   }
 
   const auto expires_at = protobuf_to_system_clock(meta.valid_end_timestamp());
-  if (expires_at.time_since_epoch().count() > 0 && now > expires_at) {
+  if (expires_at.time_since_epoch().count() > 0 && now >= expires_at) {
     return false;
   }
 
@@ -1604,7 +1604,7 @@ int global_search_cache_manager::tick() {
       continue;
     }
 
-    if (lru_cache_search_.front().second->expired_timepoint < now) {
+    if (lru_cache_search_.front().second->expired_timepoint <= now) {
       erase_search_view_price_bound(view_key_bound_, lru_cache_search_.front().first);
       lru_cache_search_.pop_front();
       ++stats_search_.minute.remove_cache_count;
@@ -4716,14 +4716,6 @@ rpc::result_code_type global_search_cache_manager::internal_recommend_product(
   // FWLOGWARNING("IO_TASK {} collect_io_tasks_in_existed_caches done", ctx.get_task_context().task_id);
 
   // 准备跨节点请求数据
-  if (search_slot_id <= 0) {
-    RPC_RETURN_CODE(0);
-  }
-  auto server_node = atfw::trade_api::get_server_node_of_search_slot(first_area_code, search_slot_id);
-  if (!server_node) {
-    FWLOGERROR("SEARCH Trade search server node for area_code {}, slot {} not found", first_area_code, search_slot_id);
-    RPC_RETURN_CODE(0);
-  }
   rpc::context::message_holder<atfw::trade::SSTradeSearchQueryProductByGroupReq> rpc_req_body{ctx};
   rpc::context::message_holder<atfw::trade::SSTradeSearchQueryProductByGroupRsp> rpc_rsp_body{ctx};
   rpc_req_body->set_slot_id(search_slot_id);
@@ -4754,11 +4746,20 @@ rpc::result_code_type global_search_cache_manager::internal_recommend_product(
     if (result < 0) {
       FWLOGERROR("SEARCH initialize query product request to index failed, result: {}({})", result,
                  protobuf_mini_dumper_get_error_msg(result));
-      continue;
+      RPC_RETURN_CODE(result);
     }
   }
 
   if (rpc_req_body->group_query_size() > 0) {
+    if (search_slot_id <= 0) {
+      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE);
+    }
+    auto server_node = atfw::trade_api::get_server_node_of_search_slot(first_area_code, search_slot_id);
+    if (!server_node) {
+      FCTXLOGERROR(ctx, "Trade search server node for area_code {}, slot {} not found", first_area_code,
+                   search_slot_id);
+      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE);
+    }
     // 设置 io_task
     task_type_trait::task_type task_inst = task_manager::me()->get_task(ctx.get_task_context().task_id);
     if (!task_type_trait::empty(task_inst)) {
@@ -4914,14 +4915,6 @@ ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type global_search_cache_manager::
   }
 
   // 准备跨节点请求数据
-  if (search_slot_id <= 0) {
-    RPC_RETURN_CODE(0);
-  }
-  auto server_node = atfw::trade_api::get_server_node_of_search_slot(first_area_code, search_slot_id);
-  if (!server_node) {
-    FWLOGERROR("Trade search server node for area_code {}, slot {} not found", first_area_code, search_slot_id);
-    RPC_RETURN_CODE(0);
-  }
   rpc::context::message_holder<atfw::trade::SSTradeSearchQueryProductByGroupReq> rpc_req_body{ctx};
   rpc::context::message_holder<atfw::trade::SSTradeSearchQueryProductByGroupRsp> rpc_rsp_body{ctx};
   rpc_req_body->set_slot_id(search_slot_id);
@@ -4954,11 +4947,20 @@ ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type global_search_cache_manager::
     if (result < 0) {
       FWLOGERROR("initialize query product request to index failed, result: {}({})", result,
                  protobuf_mini_dumper_get_error_msg(result));
-      continue;
+      RPC_RETURN_CODE(result);
     }
   }
 
   if (rpc_req_body->group_query_size() > 0) {
+    if (search_slot_id <= 0) {
+      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE);
+    }
+    auto server_node = atfw::trade_api::get_server_node_of_search_slot(first_area_code, search_slot_id);
+    if (!server_node) {
+      FCTXLOGERROR(ctx, "Trade search server node for area_code {}, slot {} not found", first_area_code,
+                   search_slot_id);
+      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE);
+    }
     // 设置 io_task
     task_type_trait::task_type task_inst = task_manager::me()->get_task(ctx.get_task_context().task_id);
     if (!task_type_trait::empty(task_inst)) {
@@ -5092,6 +5094,7 @@ ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type global_search_cache_manager::
     combine_existed_caches_hot_sale(ctx, request_body.group_query(0).query(), combine_existed_cache);
   }
   // 缓存无数据则从index服务拉取
+  int32_t ret = PROJECT_NAMESPACE_ID::EN_SUCCESS;
   for (auto& group_cache : group_caches) {
     auto& existed_group_cache = combine_existed_cache.existed_groups[group_cache.first];
 
@@ -5112,11 +5115,12 @@ ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type global_search_cache_manager::
     if (result < 0) {
       FWLOGERROR("initialize query product request to index failed, result: {}({})", result,
                  protobuf_mini_dumper_get_error_msg(result));
-      continue;
+      if (ret >= 0) {
+        ret = result;
+      }
     }
   }
 
-  int32_t ret = 0;
   if (!rpc_waiters.empty()) {
     // 设置 io_task
     task_type_trait::task_type task_inst = task_manager::me()->get_task(ctx.get_task_context().task_id);
@@ -5124,35 +5128,47 @@ ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type global_search_cache_manager::
       setup_io_task(task_inst, group_caches, true);
     }
 
-    ret = RPC_AWAIT_CODE_RESULT(rpc::wait(ctx, rpc_waiters, received_message));
+    const auto wait_result = RPC_AWAIT_CODE_RESULT(rpc::wait(ctx, rpc_waiters, received_message));
 
     // 重置 io_task
     if (!task_type_trait::empty(task_inst)) {
       clear_io_task(task_inst, group_caches);
     }
 
-    if (ret < 0) {
-      FCTXLOGDEBUG(ctx,
-                   "Trade query product as main got response failed, expect {} responses, real got {}, result: {}({})",
-                   rpc_waiters.size(), received_message.size(), ret, protobuf_mini_dumper_get_error_msg(ret));
-      RPC_RETURN_CODE(ret);
+    if (wait_result < 0) {
+      FCTXLOGDEBUG(
+          ctx, "Trade query product as main got response failed, expect {} responses, real got {}, result: {}({})",
+          rpc_waiters.size(), received_message.size(), wait_result, protobuf_mini_dumper_get_error_msg(wait_result));
+      if (ret >= 0) {
+        ret = wait_result;
+      }
     }
   }
 
   for (auto& ss_msg : received_message) {
-    if (ss_msg.second.body_bin().empty()) {
-      FCTXLOGDEBUG(ctx, "Trade condition index got empty response from: {:#x}, sequence={}",
-                   ss_msg.second.head().node_id(), ss_msg.first);
+    if (ss_msg.second.head().error_code() < 0) {
+      if (ret >= 0) {
+        ret = ss_msg.second.head().error_code();
+      }
       continue;
     }
 
     rpc::context::message_holder<atfw::trade::SSTradeConditionIndexRsp> rpc_response_body{ctx};
-    if (!rpc::trade_index::packer::unpack_condition_index(ss_msg.second.body_bin(), *rpc_response_body)) {
+    if (ss_msg.second.body_bin().empty() ||
+        !rpc::trade_index::packer::unpack_condition_index(ss_msg.second.body_bin(), *rpc_response_body)) {
+      FCTXLOGDEBUG(ctx, "Trade condition index got invalid response from: {:#x}, sequence={}",
+                   ss_msg.second.head().node_id(), ss_msg.first);
+      if (ret >= 0) {
+        ret = PROJECT_NAMESPACE_ID::err::EN_SYS_PACK;
+      }
       continue;
     }
 
-    if (rpc_response_body->result_code() < 0 && ret >= 0) {
-      ret = rpc_response_body->result_code();
+    if (rpc_response_body->result_code() < 0) {
+      if (ret >= 0) {
+        ret = rpc_response_body->result_code();
+      }
+      continue;
     }
 
     if (!rpc_response_body->has_search_result()) {
@@ -5643,9 +5659,13 @@ rpc::result_code_type global_search_cache_manager::internal_search_query(
       break;
     }
 
-    if (!cache_iter->second) {
+    if (!cache_iter->second || cache_iter->second->expired_timepoint <= ctx.logical_now()) {
       erase_search_view_price_bound(view_key_bound_, view_key);
       lru_cache_search_.erase(cache_iter);
+      ++stats_search_.minute.remove_cache_count;
+      ++stats_search_.hour.remove_cache_count;
+      ++stats_search_.day.remove_cache_count;
+      ++stats_search_.sum.remove_cache_count;
 
       lru_cache_search_count_.store(lru_cache_search_.size(), std::memory_order_release);
       break;

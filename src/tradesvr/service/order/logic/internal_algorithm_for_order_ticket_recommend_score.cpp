@@ -47,19 +47,11 @@ bool internal_algorithm_for_order_ticket_recommend_score::search_recommend_with_
     ::google::protobuf::RepeatedPtrField<atfw::trade::DTradeOrderTicketMeta>& output,
     trade_order_ticket_recommend_score_index_key& output_bound, bool& more_data,
     const std::shared_ptr<metrics_market_data>& /*metrics_data*/) {
-  auto iter = index_set.lower_bound(output_bound);
-
-  iter = index_set.lower_bound(output_bound);
-  if (iter != index_set.end()) {
-    if (iter->first == output_bound) {
-      ++iter;
-    }
-  }
-
+  const auto now = std::chrono::system_clock::to_time_t(ctx.logical_now());
+  auto iter = index_set.upper_bound(output_bound);
   bool has_data = false;
-  atfw::util::memory::strong_rc_ptr<order_ticket> last_select;
   for (; (!more_data || output.size() < count) && iter != index_set.end(); ++iter) {
-    if (!iter->second) {
+    if (!iter->second || !iter->second->is_trading() || now >= iter->second->get_expire_timepoint().first) {
       continue;
     }
 
@@ -662,6 +654,7 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_sell
   }
 
   // 每轮从每个商品最多选一张符合条件的委托单。
+  const auto now = std::chrono::system_clock::to_time_t(ctx.logical_now());
   bool has_match = true;
   while (has_match) {
     has_match = false;
@@ -669,7 +662,7 @@ void internal_algorithm_for_order_ticket_recommend_score::recommend_by_best_sell
       while (range.first != range.second) {
         auto* ticket = range.first->second.get();
         ++range.first;
-        if (ticket == nullptr) {
+        if (ticket == nullptr || !ticket->is_trading() || now >= ticket->get_expire_timepoint().first) {
           continue;
         }
 
