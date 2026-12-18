@@ -28,6 +28,7 @@
 #include <trade/trade_algorithm.h>
 #include <trade/trade_index_ulility.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -186,6 +187,7 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
 
   struct recommend_order_ticket_view_cache {
     std::chrono::system_clock::time_point expired_timepoint;
+    int64_t requested_count = 0;
     atfw::util::memory::strong_rc_ptr<global_recommend_order_ticket_view_data> response;
     task_type_trait::task_type io_task;
     bool io_task_main_slot = false;
@@ -216,6 +218,7 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
 
   struct recommend_order_ticket_view_group {
     uint64_t group_id;
+    std::array<int64_t, static_cast<size_t>(recommend_order_ticket_kind::kMax)> kind_count{};
     atfw::util::memory::strong_rc_ptr<area_product_view_key_with_group>
         view_keys[static_cast<size_t>(recommend_order_ticket_kind::kMax)];
     atfw::util::memory::strong_rc_ptr<recommend_order_ticket_view_cache>

@@ -131,6 +131,16 @@ static time_t convert_to_timer_tick(std::chrono::system_clock::time_point tp) {
   return convert_to_timer_tick(tp.time_since_epoch());
 }
 
+static int64_t add_deal_stat(int64_t current, int64_t delta) {
+  if (delta > 0 && current > std::numeric_limits<int64_t>::max() - delta) {
+    return std::numeric_limits<int64_t>::max();
+  }
+  if (delta < 0 && current < std::numeric_limits<int64_t>::min() - delta) {
+    return std::numeric_limits<int64_t>::min();
+  }
+  return current + delta;
+}
+
 template <class Rep, class Period>
 static std::chrono::system_clock::duration random_duration(const ::google::protobuf::Duration& l,
                                                            const ::google::protobuf::Duration& rand_add,
@@ -168,25 +178,25 @@ struct global_order_manager::slot_data_order_type_db_slice_set {
     }                                                                                                                \
   } while (false);
 
-#define SUM_OF_LOCAL_DEAL_STAT(out_stat, in_stat)                                          \
-  do {                                                                                     \
-    (out_stat).set_total_price((out_stat).total_price() + (in_stat).total_price());        \
-    (out_stat).set_total_count((out_stat).total_count() + (in_stat).total_count());        \
-    if ((in_stat).max_price() > (out_stat).max_price()) {                                  \
-      (out_stat).set_max_price((in_stat).max_price());                                     \
-    }                                                                                      \
-    if ((in_stat).min_price() > 0 &&                                                       \
-        (0 == (out_stat).min_price() || (in_stat).min_price() < (out_stat).min_price())) { \
-      (out_stat).set_min_price((in_stat).min_price());                                     \
-    }                                                                                      \
+#define SUM_OF_LOCAL_DEAL_STAT(out_stat, in_stat)                                                 \
+  do {                                                                                            \
+    (out_stat).set_total_price(add_deal_stat((out_stat).total_price(), (in_stat).total_price())); \
+    (out_stat).set_total_count(add_deal_stat((out_stat).total_count(), (in_stat).total_count())); \
+    if ((in_stat).max_price() > (out_stat).max_price()) {                                         \
+      (out_stat).set_max_price((in_stat).max_price());                                            \
+    }                                                                                             \
+    if ((in_stat).min_price() > 0 &&                                                              \
+        (0 == (out_stat).min_price() || (in_stat).min_price() < (out_stat).min_price())) {        \
+      (out_stat).set_min_price((in_stat).min_price());                                            \
+    }                                                                                             \
   } while (false);
 
-#define SUM_OF_LOCAL_DEAL_RATE_STAT(out_stat, in_stat)                              \
-  do {                                                                              \
-    (out_stat).set_deal_count((out_stat).deal_count() + (in_stat).deal_count());    \
-    if ((in_stat).max_premium_price_rate() > (out_stat).max_premium_price_rate()) { \
-      (out_stat).set_max_premium_price_rate((in_stat).max_premium_price_rate());    \
-    }                                                                               \
+#define SUM_OF_LOCAL_DEAL_RATE_STAT(out_stat, in_stat)                                         \
+  do {                                                                                         \
+    (out_stat).set_deal_count(add_deal_stat((out_stat).deal_count(), (in_stat).deal_count())); \
+    if ((in_stat).max_premium_price_rate() > (out_stat).max_premium_price_rate()) {            \
+      (out_stat).set_max_premium_price_rate((in_stat).max_premium_price_rate());               \
+    }                                                                                          \
   } while (false);
 
 global_order_manager::global_order_manager()
@@ -8503,17 +8513,8 @@ void global_order_manager::update_product_deal_info(rpc::context& ctx, int32_t a
   auto& local_summary_info = *product_stats_info.mutable_local_deal_summary();
   auto* local_stat_info = local_summary_info.mutable_local_deal();
 
-  const auto sum = [](int64_t current, int64_t delta) {
-    if (delta > 0 && current > std::numeric_limits<int64_t>::max() - delta) {
-      return std::numeric_limits<int64_t>::max();
-    }
-    if (delta < 0 && current < std::numeric_limits<int64_t>::min() - delta) {
-      return std::numeric_limits<int64_t>::min();
-    }
-    return current + delta;
-  };
-  local_stat_info->set_total_price(sum(local_stat_info->total_price(), total_price));
-  local_stat_info->set_total_count(sum(local_stat_info->total_count(), total_count));
+  local_stat_info->set_total_price(add_deal_stat(local_stat_info->total_price(), total_price));
+  local_stat_info->set_total_count(add_deal_stat(local_stat_info->total_count(), total_count));
   if (unit_price > local_stat_info->max_price()) {
     local_stat_info->set_max_price(unit_price);
   }
@@ -8529,7 +8530,7 @@ void global_order_manager::update_product_deal_info(rpc::context& ctx, int32_t a
   increase_local_slot_stat_version(*slot_data, key);
   // 成交单数
   auto* sales_stats_info = local_summary_info.mutable_deal_statistics();
-  sales_stats_info->set_deal_count(sales_stats_info->deal_count() + 1);
+  sales_stats_info->set_deal_count(add_deal_stat(sales_stats_info->deal_count(), 1));
   // 最大溢价比例 (同质化交易 不存在溢价比例)
   if (premium_rate > sales_stats_info->max_premium_price_rate()) {
     sales_stats_info->set_max_premium_price_rate(premium_rate);

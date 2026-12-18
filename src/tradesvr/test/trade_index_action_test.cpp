@@ -1287,6 +1287,63 @@ CASE_TEST(trade_index, auction_minimum_drives_product_search_and_recommendations
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_index, standard_price_query_waits_for_matching_order_cycle) {
+  with_primary_product([](atfw::testing::runtime& test, global_index_manager&, product_distribution& primary) {
+    const auto& key = primary.get_product_key();
+    const auto cycle = std::chrono::system_clock::to_time_t(atfw::util::time::time_utility::now());
+    atfw::trade::trade_product_standard_price_info price;
+    price.mutable_timestamp()->set_seconds(cycle);
+    price.set_standard_price(kStandardPrice);
+    CASE_EXPECT_TRUE(primary.get_price_pool()->merge(price));
+
+    atfw::trade::SSTradeIndexQueryStandardPriceReq query;
+    query.set_slot_id(atfw::trade_api::get_index_main_slot(key));
+    query.mutable_query()->set_area_code(key.area_code());
+    query.mutable_query()->set_trade_market_id(key.trade_market_id());
+    auto& rule = *query.mutable_query()->add_batch_query_standard_price_rule();
+    rule.set_order_type(kOrderType);
+    rule.set_count(1);
+    rule.set_callback_sequence(6);
+    auto check = [&](uint64_t sequence, int expected_count) {
+      const auto response = request<actions::task_action_query_standard_price>(
+          test, packer::get_full_name_of_query_standard_price(), query, sequence);
+      CASE_EXPECT_EQ(0, response.result_code());
+      CASE_EXPECT_EQ(1, response.result().query_standard_price_result_size());
+      if (response.result().query_standard_price_result_size() == 1) {
+        const auto& page = response.result().query_standard_price_result(0);
+        CASE_EXPECT_EQ(6, page.callback_sequence());
+        CASE_EXPECT_EQ(expected_count, page.basic_info_size());
+        CASE_EXPECT_FALSE(page.has_more());
+        if (page.basic_info_size() == 1) {
+          CASE_EXPECT_EQ(key.trade_product_id(), page.basic_info(0).trade_product_key().trade_product_id());
+          CASE_EXPECT_EQ(kStandardPrice, page.basic_info(0).standard_price());
+          CASE_EXPECT_EQ(cycle, page.basic_info(0).timestamp().seconds());
+        }
+      }
+    };
+
+    // 冷启动时基础信息可读，批量查询仍需对应周期的挂单快照。
+    atfw::trade::DTradeMarketProductBasicIndexInfo basic;
+    primary.dump(basic);
+    CASE_EXPECT_EQ(kStandardPrice, basic.standard_price());
+    check(1, 0);
+    atfw::trade::trade_product_distribution_order_detail detail;
+    detail.set_order_type(kOrderType);
+    *detail.mutable_product_key() = key;
+    detail.set_order_slot_data_version(1);
+    detail.set_cycle_id(cycle);
+    detail.mutable_cycle_begin_time()->set_seconds(cycle);
+    detail.mutable_cycle_end_time()->set_seconds(
+        cycle + std::chrono::duration_cast<std::chrono::seconds>(kCycleDuration).count());
+    for (size_t slot = 0; slot < atfw::trade_api::get_sales_slot_count(key); ++slot) {
+      detail.set_order_slot_id(atfw::trade_api::get_sales_slot_id(key, slot));
+      primary.merge_order_slot(detail);
+    }
+    check(2, 1);
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_index, deal_count_recovers_after_slot_totals_exceed_int64) {
   with_primary_product([](atfw::testing::runtime& test, global_index_manager&, product_distribution& primary) {
     auto unbind = bind_price_config(test);

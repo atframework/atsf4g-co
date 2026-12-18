@@ -645,7 +645,7 @@ static rpc::result_code_type::value_type initialize_query_standard_price_request
   if (nullptr == cache.search_query_response) {
     FWLOGERROR("Trade search create request/response object for area_code {}, slot {} failed", cache.area_code,
                rpc_req_body.slot_id());
-    return 0;
+    return PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC;
   }
 
   protobuf_copy_message(*rpc_req_body.add_group_query(), *cache.search_query_request);
@@ -932,17 +932,10 @@ static bool internal_append_recommend_response(
 
   auto now = ctx.logical_now();
 
-  if (reorder == internal_recommend_reorder::kPublishTime) {
-    auto counter_iter = iter;
-    size_t reserve_count = 0;
-    while (counter_iter != source.end()) {
-      ++counter_iter;
-      ++reserve_count;
-    }
+  // 缓存按推荐分排序。新上架结果需要截断时，先按发布时间选出最新的订单。
+  if (reorder == internal_recommend_reorder::kPublishTime && source.size() > static_cast<uint64_t>(count)) {
     std::vector<std::pair<Key, const atfw::trade::DTradeOrderTicketMeta*>> orders;
-    if (reserve_count > 0) {
-      orders.reserve(reserve_count);
-    }
+    orders.reserve(source.size());
     for (; iter != source.end(); ++iter) {
       orders.push_back(std::make_pair(iter->first, &iter->second));
     }
@@ -1001,7 +994,8 @@ static void internal_select_basic_recommend_response(
     const atfw::util::memory::strong_rc_ptr<global_search_cache_manager::recommend_order_ticket_view_cache>&
         zero_page_cache,
     int64_t count, const global_search_cache_manager::area_product_view_key_with_group* with_view,
-    ATFW_EXPLICIT_UNUSED_ATTR gsl::string_view group_name) {
+    ATFW_EXPLICIT_UNUSED_ATTR gsl::string_view group_name,
+    internal_recommend_reorder reorder = internal_recommend_reorder::kNone) {
   if (count <= 0) {
     return;
   }
@@ -1015,7 +1009,7 @@ static void internal_select_basic_recommend_response(
     bool trancate_data = false;
     if (current_cache->response) {
       trancate_data = internal_append_recommend_response(ctx, output, price_mode, current_cache->response->basic_orders,
-                                                         count, with_view, internal_recommend_reorder::kNone);
+                                                         count, with_view, reorder);
     }
     if (current_cache->more_data || trancate_data) {
       output.more_data = true;
@@ -1044,7 +1038,7 @@ static void internal_select_basic_recommend_response(
       trancate_data =
           internal_append_recommend_response(ctx, output, price_mode, zero_page_cache->response->basic_orders, count,
                                              // 过滤规则要用非零页规则
-                                             with_view, internal_recommend_reorder::kNone, false);
+                                             with_view, reorder, false);
     }
     if (zero_page_cache->more_data || trancate_data) {
       output.more_data = true;
@@ -1065,7 +1059,8 @@ static void combine_existed_caches_hot_sale(rpc::context& ctx, const atfw::trade
   const auto now = ctx.logical_now();
   for (auto& group : existed_cache.existed_groups) {
     auto& cache = group.second.select_cache_hot_sale;
-    if (cache && cache->expired_timepoint <= now) {
+    // 其他分组即使已凑够一页，加载失败的分组也必须重新查询。
+    if (cache && (!cache->loaded || cache->expired_timepoint <= now)) {
       cache.reset();
     } else if (cache && cache->more_data && cache->response && !cache->response->index_data.empty()) {
       existed_cache.limit_max_bound_hot_sale = cache->response->index_data.rbegin()->first;
@@ -1125,9 +1120,8 @@ static void combine_existed_caches_hot_sale(rpc::context& ctx, const atfw::trade
         continue;
       }
 
-      if (!group_cache.second.select_cache_hot_sale->loaded ||
-          (group_cache.second.select_cache_hot_sale->more_data &&
-           (!allow_short_prefetch || group_cache.second.select_cache_hot_sale->bound_key != search_bound))) {
+      if (group_cache.second.select_cache_hot_sale->more_data &&
+          (!allow_short_prefetch || group_cache.second.select_cache_hot_sale->bound_key != search_bound)) {
         group_cache.second.select_cache_hot_sale.reset();
 
 #if TRADE_SEARCH_DEBUG_QUERY_PRODUCT
@@ -2036,8 +2030,8 @@ rpc::result_code_type global_search_cache_manager::recommend_order_ticket(
   time_t now = std::chrono::system_clock::to_time_t(ctx.logical_now());
 
   const atfw::trade::DTradeRecommendOrderTicketRule& rules = request_query;
-  std::array<int64_t, static_cast<size_t>(recommend_order_ticket_kind::kMax)> kind_count = {0};
   recommend_order_ticket_view_group cache_group{get_recommend_order_ticket_order_group_id(seed)};
+  auto& kind_count = cache_group.kind_count;
   if (rules.has_publish_new_rule() && rules.publish_new_rule().count() > 0) {
     auto index = static_cast<size_t>(recommend_order_ticket_kind::kPublishNew);
     if (rules.publish_new_rule().has_filter_rule()) {
@@ -2170,6 +2164,7 @@ rpc::result_code_type global_search_cache_manager::recommend_order_ticket(
 
   rpc::result_code_type::value_type ret = PROJECT_NAMESPACE_ID::EN_SUCCESS;
   recommend_order_ticket_view_group zero_page_cache_group{cache_group.group_id};
+  zero_page_cache_group.kind_count = kind_count;
 
   // 1，先判断零页索引是否需要拉取
   do {
@@ -2370,10 +2365,10 @@ rpc::result_code_type global_search_cache_manager::recommend_order_ticket(
     if (kind_count[index] <= 0) {
       break;
     }
-    internal_select_basic_recommend_response(ctx, cache_group.group_id, rules, response.publish_new_result,
-                                             cache_group.caches[index], zero_page_cache_group.caches[index],
-                                             kind_count[index], cache_group.view_keys[index].get(),
-                                             get_recommend_order_ticket_kind_name(current_kind));
+    internal_select_basic_recommend_response(
+        ctx, cache_group.group_id, rules, response.publish_new_result, cache_group.caches[index],
+        zero_page_cache_group.caches[index], kind_count[index], cache_group.view_keys[index].get(),
+        get_recommend_order_ticket_kind_name(current_kind), internal_recommend_reorder::kPublishTime);
   } while (false);
 
   do {
@@ -4217,7 +4212,12 @@ rpc::result_code_type global_search_cache_manager::internal_recommend_order_tick
   std::unordered_map<recommend_order_ticket_view_cache*,
                      atfw::util::memory::strong_rc_ptr<recommend_order_ticket_view_cache>>
       fetched_caches;
-  const auto stage_cache = [&](recommend_order_ticket_view_cache& cache) {
+  // 同一请求可能因分组或预取上限拿到短页。只在请求量增大且实际结果不足时补拉。
+  const auto can_reuse = [](const recommend_order_ticket_view_cache& cache, int64_t requested, int64_t limit) {
+    return cache.loaded && (!cache.more_data || requested <= cache.requested_count ||
+                            (cache.response && cache.response->basic_orders.size() >= static_cast<uint64_t>(limit)));
+  };
+  const auto stage_cache = [&](recommend_order_ticket_view_cache& cache, int64_t requested) {
     auto& fetched = fetched_caches[&cache];
     if (!fetched) {
       fetched = atfw::util::memory::make_strong_rc<recommend_order_ticket_view_cache>();
@@ -4225,17 +4225,26 @@ rpc::result_code_type global_search_cache_manager::internal_recommend_order_tick
         fetched->is_zero_page_cache = cache.is_zero_page_cache;
       }
     }
+    if (fetched) {
+      fetched->requested_count = std::max(fetched->requested_count, requested);
+    }
     return fetched;
   };
+  std::array<int64_t, static_cast<size_t>(recommend_order_ticket_kind::kMax)> requested_counts{};
+  requested_counts[static_cast<size_t>(recommend_order_ticket_kind::kPublishNew)] = rules.publish_new_rule().count();
+  requested_counts[static_cast<size_t>(recommend_order_ticket_kind::kBestSellingAmount)] =
+      rules.best_selling_amount_rule().count();
+  requested_counts[static_cast<size_t>(recommend_order_ticket_kind::kBestSellingPriceIncrease)] =
+      rules.best_selling_price_increase_rule().count();
   for (uint32_t i = 0; i < static_cast<uint32_t>(recommend_order_ticket_kind::kMax); ++i) {
     if (!cache_group.caches[i]) {
       continue;
     }
 
-    if (cache_group.caches[i]->loaded) {
+    if (can_reuse(*cache_group.caches[i], requested_counts[i], cache_group.kind_count[i])) {
       continue;
     }
-    fetch_group.caches[i] = stage_cache(*cache_group.caches[i]);
+    fetch_group.caches[i] = stage_cache(*cache_group.caches[i], requested_counts[i]);
     if (!fetch_group.caches[i]) {
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC);
     }
@@ -4248,12 +4257,13 @@ rpc::result_code_type global_search_cache_manager::internal_recommend_order_tick
       continue;
     }
 
-    if (batch_cache.second.caches->loaded) {
+    const auto requested = batch_rules.at(batch_cache.first)->rule().count();
+    if (can_reuse(*batch_cache.second.caches, requested, batch_cache.second.count)) {
       continue;
     }
 
     auto& fetch_batch_cache = fetch_group.batch[batch_cache.first];
-    fetch_batch_cache.caches = stage_cache(*batch_cache.second.caches);
+    fetch_batch_cache.caches = stage_cache(*batch_cache.second.caches, requested);
     if (!fetch_batch_cache.caches) {
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC);
     }
@@ -4290,6 +4300,7 @@ rpc::result_code_type global_search_cache_manager::internal_recommend_order_tick
       cache->io_task_main_slot = false;
       if (ret >= 0) {
         cache->response = fetched->response;
+        cache->requested_count = fetched->requested_count;
         cache->loaded = fetched->loaded;
         cache->more_data = fetched->more_data;
         return;
@@ -4350,6 +4361,10 @@ rpc::result_code_type global_search_cache_manager::internal_recommend_order_tick
     RPC_RETURN_CODE(ret);
   }
 
+  if (!response_body->has_result()) {
+    RPC_RETURN_CODE(response_body->result_code() < 0 ? response_body->result_code()
+                                                     : PROJECT_NAMESPACE_ID::err::EN_SYS_PACK);
+  }
   internal_unpack_recommend_rules(response_body->result(), cache_group);
   RPC_RETURN_CODE(response_body->result_code());
 }
@@ -4456,11 +4471,6 @@ rpc::result_code_type global_search_cache_manager::internal_recommend_order_tick
       }
       continue;
     }
-    if (ss_msg.second.body_bin().empty()) {
-      FCTXLOGDEBUG(ctx, "Order search got empty response from {}({:#x}, sequence={}", ss_msg.second.head().node_name(),
-                   ss_msg.second.head().node_id(), ss_msg.first);
-      continue;
-    }
     atfw::trade::SSTradeOrderGetRecommendOrderTicketRsp* response_body = nullptr;
     if (used_response_message_idx < order_recommend_responses.size()) {
       response_body = order_recommend_responses[used_response_message_idx++];
@@ -4468,10 +4478,15 @@ rpc::result_code_type global_search_cache_manager::internal_recommend_order_tick
       response_body = &(*shared_response_body);
       response_body->Clear();
     }
-    if (rpc::trade_order::packer::unpack_get_recommend_order_ticket(ss_msg.second.body_bin(), *response_body)) {
+    if (rpc::trade_order::packer::unpack_get_recommend_order_ticket(ss_msg.second.body_bin(), *response_body) &&
+        response_body->has_result()) {
       internal_unpack_recommend_rules(response_body->result(), cache_group);
-    } else if (ret >= 0) {
-      ret = PROJECT_NAMESPACE_ID::err::EN_SYS_PACK;
+    } else {
+      FCTXLOGDEBUG(ctx, "Order recommendation got invalid response from {}({:#x}), sequence={}",
+                   ss_msg.second.head().node_name(), ss_msg.second.head().node_id(), ss_msg.first);
+      if (ret >= 0) {
+        ret = PROJECT_NAMESPACE_ID::err::EN_SYS_PACK;
+      }
     }
   }
 
@@ -4568,11 +4583,13 @@ rpc::result_code_type global_search_cache_manager::internal_fetch_product_query_
     RPC_RETURN_CODE(0);
   }
 
-  for (; iter_begin != index_data.end() && result->hot_sale_result().info_size() < count_limit; ++iter_begin) {
-    protobuf_copy_message(*result->mutable_hot_sale_result()->add_info(), iter_begin->second);
+  // 保留成功加载的空末页，便于上游区分空结果与未加载的分组。
+  auto& page = *result->mutable_hot_sale_result();
+  for (; iter_begin != index_data.end() && page.info_size() < count_limit; ++iter_begin) {
+    protobuf_copy_message(*page.add_info(), iter_begin->second);
   }
   if (iter_begin != index_data.end() || use_cache->more_data) {
-    result->mutable_hot_sale_result()->set_more_info(true);
+    page.set_more_info(true);
   }
 
   RPC_RETURN_CODE(0);
@@ -5328,7 +5345,7 @@ rpc::result_code_type global_search_cache_manager::internal_query_standard_price
     if (result < 0) {
       FWLOGERROR("SEARCH initialize query standard price request to index failed, result: {}({})", result,
                  protobuf_mini_dumper_get_error_msg(result));
-      continue;
+      RPC_RETURN_CODE(result);
     }
   }
 
@@ -5567,22 +5584,22 @@ rpc::result_code_type global_search_cache_manager::internal_query_standard_price
       }
       continue;
     }
-    if (ss_msg.second.body_bin().empty()) {
-      FCTXLOGDEBUG(ctx, "Trade condition index got empty response from: {:#x}, sequence={}",
-                   ss_msg.second.head().node_id(), ss_msg.first);
-      continue;
-    }
-
     rpc::context::message_holder<atfw::trade::SSTradeIndexQueryStandardPriceRsp> rpc_response_body{ctx};
-    if (!rpc::trade_index::packer::unpack_query_standard_price(ss_msg.second.body_bin(), *rpc_response_body)) {
+    if (ss_msg.second.body_bin().empty() ||
+        !rpc::trade_index::packer::unpack_query_standard_price(ss_msg.second.body_bin(), *rpc_response_body)) {
+      FCTXLOGDEBUG(ctx, "Trade standard price got invalid response from: {:#x}, sequence={}",
+                   ss_msg.second.head().node_id(), ss_msg.first);
       if (ret >= 0) {
         ret = PROJECT_NAMESPACE_ID::err::EN_SYS_PACK;
       }
       continue;
     }
 
-    if (rpc_response_body->result_code() < 0 && ret >= 0) {
-      ret = rpc_response_body->result_code();
+    if (rpc_response_body->result_code() < 0) {
+      if (ret >= 0) {
+        ret = rpc_response_body->result_code();
+      }
+      continue;
     }
 
     if (!rpc_response_body->has_result()) {
