@@ -342,9 +342,9 @@ message table_trade_order_ticket_detail_mutable_blob_data {
 
 message table_trade_matchmaking_product_recycle_time_info {
   bool valid = 1;
-  int32 min_price = 2;
-  int32 max_price = 3;
-  int32 left_count = 4;
+  int64 min_price = 2;
+  int64 max_price = 3;
+  int64 left_count = 4;
   uint32 recycle_date = 5;
   bool src_zero = 6;
   int32 type = 7;
