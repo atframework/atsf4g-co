@@ -10,6 +10,13 @@
 #include <utility>
 #include <vector>
 
+#ifdef max
+#  undef max
+#endif
+#ifdef min
+#  undef min
+#endif
+
 namespace trade_matchmaking {
 namespace {
 struct purchase_balance {
@@ -34,14 +41,16 @@ static bool quick_purchase_check_can_packed_matched_sales_orders(const orders& s
   const auto& buyer = match.main->purchase_order();
   purchase_balance balance{buyer.left_item_count(), buyer.left_price()};
   std::vector<size_t> selected;
+  selected.reserve(std::min(sales.size(), limit));
   match.pairs.clear();
-  for (size_t index = 0; index < sales.size() && balance.count > 0 && selected.size() < limit; ++index) {
+  for (size_t index = 0;
+       index < sales.size() && index < remaining.size() && balance.count > 0 && selected.size() < limit; ++index) {
     if (remaining[index] <= 0) {
       continue;
     }
     const int64_t count = std::min(balance.count, remaining[index]);
     const int64_t price = sales[index]->sales_order().unit_price();
-    if (price > balance.price / (use_unit_price ? balance.count : count)) {
+    if (price > balance.price / (use_unit_price && count > 0 ? balance.count : count)) {
       break;
     }
     selected.push_back(index);
@@ -61,6 +70,7 @@ static bool quick_purchase_check_can_packed_matched_sales_orders(const orders& s
 static matches quick_purchase_matchmaking(const orders& sales, const orders& purchases, size_t limit) {
   matches result;
   std::vector<int64_t> remaining;
+  remaining.reserve(sales.size());
   for (const auto* sale : sales) {
     remaining.push_back(sale->sales_order().left_item_count());
   }
@@ -87,7 +97,8 @@ static matches preorder_matchmaking(const orders& sales, const orders& purchases
     const int64_t price = sale->sales_order().unit_price();
     int64_t count = sale->sales_order().left_item_count();
     candidates.clear();
-    for (size_t index = 0; index < purchases.size(); ++index) {
+    candidates.reserve(purchases.size());
+    for (size_t index = 0; index < purchases.size() && index < remaining.size(); ++index) {
       const auto& balance = remaining[index];
       const auto& buyer = purchases[index]->purchase_order();
       // 订单服每次部分成交后都按剩余预算和剩余件数重算均价。

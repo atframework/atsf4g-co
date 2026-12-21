@@ -78,17 +78,20 @@ class main_module final : public atfw::atapp::module_impl {
 };
 }  // namespace
 
-int main(int argc, char* argv[]) try {
-  return trade_service::run<main_module>(
-      argc, argv, __FILE__, [](atfw::atapp::app& app, logic_config&, logic_config::server_instance_config_ptr& config) {
-        auto settings = atfw::component::memory::stl::make_strong_rc<atfw::trade::config::tradesvr_matchmaking_cfg>();
-        app.parse_configures_into(*settings, "tradesvr_matchmaking", "ATAPP_TRADESVR_MATCHMAKING");
-        config = atfw::util::memory::static_pointer_cast<google::protobuf::Message>(settings);
-      });
-} catch (const std::exception& error) {
-  std::fprintf(stderr, "tradesvr-matchmaking failed with %s\n", error.what());
-  return EXIT_FAILURE;
-} catch (...) {
-  std::fputs("tradesvr-matchmaking failed with an unknown exception\n", stderr);
-  return EXIT_FAILURE;
+int main(int argc, char* argv[]) {
+  try {
+    return trade_service::run<main_module>(
+        argc, argv, __FILE__,
+        [](atfw::atapp::app& app, logic_config&, logic_config::server_instance_config_ptr& config) {
+          auto settings = atfw::component::memory::stl::make_strong_rc<atfw::trade::config::tradesvr_matchmaking_cfg>();
+          app.parse_configures_into(*settings, "tradesvr_matchmaking", "ATAPP_TRADESVR_MATCHMAKING");
+          config = atfw::util::memory::static_pointer_cast<google::protobuf::Message>(settings);
+        });
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "tradesvr-matchmaking failed with %s\n", error.what());
+    return EXIT_FAILURE;
+  } catch (...) {
+    std::fputs("tradesvr-matchmaking failed with an unknown exception\n", stderr);
+    return EXIT_FAILURE;
+  }
 }

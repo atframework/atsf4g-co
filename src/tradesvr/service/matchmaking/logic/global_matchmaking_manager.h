@@ -3,8 +3,9 @@
 #pragma once
 
 #include <design_pattern/singleton.h>
+#include <time/jiffies_timer.h>
 
-#include <map>
+#include <list>
 #include <memory>
 #include <unordered_map>
 #include <utility>
@@ -49,15 +50,18 @@ class global_matchmaking_manager : public atfw::util::design_pattern::singleton<
 
   struct product_matchmaking_data;
   using product_pointer = std::shared_ptr<product_matchmaking_data>;
-  using product_timers = std::multimap<time_point, product_pointer>;
+  using product_timers = atfw::util::time::jiffies_timer<>;
+  using product_queue = std::list<product_pointer>;
 
   struct product_matchmaking_data {
-    product_matchmaking_data(product_key product, product_timers& timers)
-        : key(std::move(product)), timer(timers.end()) {}
+    product_matchmaking_data(product_key product, product_queue& ready_products)
+        : key(std::move(product)), ready_position(ready_products.end()) {}
     product_key key;
     uint64_t main_node_id = 0;
     uint64_t owner_task_id = 0;
-    product_timers::iterator timer;
+    product_timers::timer_wptr_t timer;
+    product_queue::iterator ready_position;
+    time_point timer_deadline;
     time_point recycle_ready_time;
     std::shared_ptr<trade_matchmaking::gm_recycle_product> recycle;
     quick_batch pending;
@@ -87,7 +91,9 @@ class global_matchmaking_manager : public atfw::util::design_pattern::singleton<
   void remove_product_not_main_node_old_recycle_and_timer(product_matchmaking_data& product);
   void preorder_tick_for_timer(time_point now);
   void preorder_process_product_timer_for_main_node(const product_pointer& product, bool traded);
+  bool preorder_has_product_timer(const product_matchmaking_data& product) const;
   void preorder_insert_product_timer(const product_pointer& product, time_point time);
+  void preorder_enqueue_product(const product_pointer& product);
   void preorder_remove_product_timer(product_matchmaking_data& product);
   void preorder_check_product_timer_lost(time_point now, bool recover);
 
@@ -107,6 +113,7 @@ class global_matchmaking_manager : public atfw::util::design_pattern::singleton<
   trade_matchmaking::transaction_client transaction_client_;
   product_map products_;
   product_timers timers_;
+  product_queue ready_products_;
   int64_t discovery_version_ = 0;
   time_point ready_time_;
   time_point next_distribution_check_;

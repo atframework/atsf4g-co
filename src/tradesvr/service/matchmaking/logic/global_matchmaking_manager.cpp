@@ -76,6 +76,7 @@ constexpr auto kDiscoveryType =
     PROJECT_NAMESPACE_ID::config::logic_discovery_selector_cfg::kTradesvrMatchmakingFieldNumber;
 constexpr auto kNoMatch = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED;
 constexpr auto kInternalError = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_INTERAL_ERROR;
+constexpr std::chrono::milliseconds kProductTimerTick{100};
 
 static const atfw::trade::config::tradesvr_matchmaking_cfg& settings() {
   return logic_config::me()->get_server_instance_config<atfw::trade::config::tradesvr_matchmaking_cfg>();
@@ -143,6 +144,10 @@ static int32_t check_order_valid(const order_meta& order, bool fixed) {
   return 0;
 }
 
+static time_t product_timer_tick(trade_matchmaking::time_point time) {
+  return static_cast<time_t>(time.time_since_epoch() / kProductTimerTick);
+}
+
 static duration next_delay(bool traded) {
   if (traded) {
     return std::max<duration>(seconds{1}, protobuf_to_system_clock(settings().preorder_defalut_timer_delta_tick()));
@@ -181,6 +186,10 @@ void global_matchmaking_manager::tick() {
 }
 
 int global_matchmaking_manager::init() {
+  const int result = timers_.init(product_timer_tick(time_utility::now()));
+  if (result < 0) {
+    return result;
+  }
   stopping_ = false;
   ready_ = false;
   transaction_client_ = trade_matchmaking::create_transaction_client();
@@ -206,12 +215,15 @@ void global_matchmaking_manager::reload() {
 }
 
 void global_matchmaking_manager::stop() {
+  if (stopping_) {
+    return;
+  }
   stopping_ = true;
   ready_ = false;
-  for (const auto& timer : timers_) {
-    timer.second->timer = timers_.end();
+  for (const auto& entry : products_) {
+    preorder_remove_product_timer(*entry.second);
   }
-  timers_.clear();
+  timers_ = product_timers{};
   products_.clear();
 }
 
@@ -533,7 +545,7 @@ void global_matchmaking_manager::preorder_add_product_timers_by_cfg() {
 void global_matchmaking_manager::init_product_matchmaking_data(const product_key& key, uint64_t local, time_point now) {
   auto& product = products_[key];
   if (!product) {
-    product = std::make_shared<product_matchmaking_data>(key, timers_);
+    product = std::make_shared<product_matchmaking_data>(key, ready_products_);
   }
   product->seen_in_config = true;
   product->main_node_id = get_product_main_node_id(key);
@@ -546,7 +558,7 @@ void global_matchmaking_manager::init_product_matchmaking_data(const product_key
   if (!product->recycle) {
     product->recycle = std::make_shared<gm_recycle_product>(key);
     product->recycle_ready_time = now + protobuf_to_system_clock(settings().recycle_system_wait_protect_time());
-  } else if (product->timer != timers_.end() || product->owner_task_id != 0) {
+  } else if (preorder_has_product_timer(*product) || product->owner_task_id != 0) {
     return;
   }
   preorder_insert_product_timer(product, std::max(ready_time_, now));
@@ -558,13 +570,19 @@ void global_matchmaking_manager::remove_product_not_main_node_old_recycle_and_ti
 }
 
 void global_matchmaking_manager::preorder_tick_for_timer(time_point now) {
-  for (uint32_t count = 0; count < settings().preorder_batch_product_count() && !timers_.empty(); ++count) {
-    if (timers_.begin()->first > now || running_preorders_ >= settings().preorder_product_batch_task_count() ||
-        busy()) {
+  // 时间轮一次取出所有到期商品，超过本轮派发上限的商品留在队列中。
+  timers_.tick(product_timer_tick(now));
+  for (uint32_t count = 0; count < settings().preorder_batch_product_count() && !ready_products_.empty(); ++count) {
+    if (running_preorders_ >= settings().preorder_product_batch_task_count() || busy()) {
       break;
     }
-    auto product = timers_.begin()->second;
+    auto product = ready_products_.front();
     preorder_remove_product_timer(*product);
+    // 超出时间轮量程的定时器分段挂载，实际派发以原始截止时间为准。
+    if (product->timer_deadline > now) {
+      preorder_insert_product_timer(product, product->timer_deadline);
+      continue;
+    }
     if (!is_current_main(*product) || product->owner_task_id != 0 || !product->pending.empty()) {
       preorder_insert_product_timer(product, now + next_delay(true));
       continue;
@@ -579,7 +597,9 @@ void global_matchmaking_manager::preorder_tick_for_timer(time_point now) {
           auto finish = gsl::finally([&] {
             --running_preorders_;
             --running_tasks_;
-            product->owner_task_id = 0;
+            if (product->owner_task_id == ctx.get_task_context().task_id) {
+              product->owner_task_id = 0;
+            }
             preorder_process_product_timer_for_main_node(product, traded);
           });
           product->owner_task_id = ctx.get_task_context().task_id;
@@ -621,20 +641,50 @@ void global_matchmaking_manager::preorder_process_product_timer_for_main_node(co
   preorder_insert_product_timer(product, next);
 }
 
+bool global_matchmaking_manager::preorder_has_product_timer(const product_matchmaking_data& product) const {
+  return !product.timer.expired() || product.ready_position != ready_products_.end();
+}
+
 void global_matchmaking_manager::preorder_insert_product_timer(const product_pointer& product, time_point time) {
-  if (product->timer != timers_.end()) {
-    if (product->timer->first <= time) {
+  if (preorder_has_product_timer(*product)) {
+    if (product->timer_deadline <= time) {
       return;
     }
     preorder_remove_product_timer(*product);
   }
-  product->timer = timers_.emplace(time, product);
+  product->timer_deadline = time;
+  if (time > time_utility::now()) {
+    // 当前时间向下取整，截止时间向上取整，避免在 100ms 边界之前触发。
+    auto deadline = product_timer_tick(time);
+    if (kProductTimerTick * deadline < time.time_since_epoch()) {
+      ++deadline;
+    }
+    const auto delta = std::min(deadline - timers_.get_last_tick(), product_timers::get_max_tick_distance());
+    const int result = timers_.add_timer(
+        delta, [this, product](time_t, const product_timers::timer_t&) { preorder_enqueue_product(product); }, nullptr,
+        &product->timer);
+    if (result == 0) {
+      return;
+    }
+    FWLOGERROR("Cannot schedule preorder timer for product {}, result {}", product->key.trade_product_id(), result);
+  }
+  preorder_enqueue_product(product);
+}
+
+void global_matchmaking_manager::preorder_enqueue_product(const product_pointer& product) {
+  product->timer.reset();
+  product->ready_position = ready_products_.insert(ready_products_.end(), product);
 }
 
 void global_matchmaking_manager::preorder_remove_product_timer(product_matchmaking_data& product) {
-  if (product.timer != timers_.end()) {
-    timers_.erase(product.timer);
-    product.timer = timers_.end();
+  auto timer = product.timer.lock();
+  if (timer != nullptr) {
+    product_timers::remove_timer(*timer);
+    product.timer.reset();
+  }
+  if (product.ready_position != ready_products_.end()) {
+    ready_products_.erase(product.ready_position);
+    product.ready_position = ready_products_.end();
   }
 }
 
@@ -644,7 +694,7 @@ void global_matchmaking_manager::preorder_check_product_timer_lost(time_point no
         now + std::max<duration>(seconds{1}, protobuf_to_system_clock(settings().preorder_check_timer_lost_time()));
     for (const auto& entry : products_) {
       const auto& product = entry.second;
-      if (product->recycle && (recover || product->timer == timers_.end()) && product->owner_task_id == 0 &&
+      if (product->recycle && (recover || !preorder_has_product_timer(*product)) && product->owner_task_id == 0 &&
           is_current_main(*product)) {
         preorder_insert_product_timer(product, now);
       }
@@ -695,7 +745,7 @@ rpc::result_code_type global_matchmaking_manager::preorder_matchmaking_for_singl
     RPC_RETURN_CODE(result);
   }
 
-  // 2. 主节点先回收符合条件的卖单，剩余卖单继续普通撮合。
+  // 2. 主节点先回收（系统回收）符合条件的卖单，剩余卖单继续普通撮合。
   if (is_current_main(product)) {
     result =
         RPC_AWAIT_CODE_RESULT(preorder_matchmaking_for_recycle_sales_orders(ctx, product, sales_page.tickets, traded));

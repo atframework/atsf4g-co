@@ -47,6 +47,15 @@
 struct global_matchmaking_manager_test_accessor {
   static const auto& products() { return global_matchmaking_manager::me()->products_; }
   static const auto& timers() { return global_matchmaking_manager::me()->timers_; }
+  static const auto& ready_products() { return global_matchmaking_manager::me()->ready_products_; }
+
+  static void tick_for_timer(trade_matchmaking::time_point now) {
+    global_matchmaking_manager::me()->preorder_tick_for_timer(now);
+  }
+
+  static void remove_timer(const trade_matchmaking::product_key& key) {
+    global_matchmaking_manager::me()->preorder_remove_product_timer(*products().at(key));
+  }
 
   static void advance_timer(const trade_matchmaking::product_key& key, trade_matchmaking::time_point time) {
     global_matchmaking_manager::me()->preorder_insert_product_timer(products().at(key), time);
@@ -278,13 +287,14 @@ CASE_TEST(trade_matchmaking, reload_keeps_existing_products_and_timers) {
     using access = global_matchmaking_manager_test_accessor;
     auto& manager = *global_matchmaking_manager::me();
     const auto& products = access::products();
-    const auto& timers = access::timers();
+    const auto& ready = access::ready_products();
     const auto key = make_key();
     auto added = key;
     added.set_area_code(kArea + 1);
     CASE_EXPECT_EQ(1U, products.count(key));
-    CASE_EXPECT_EQ(1U, timers.size());
-    if (products.count(key) == 0 || timers.empty()) {
+    CASE_EXPECT_EQ(1U, ready.size());
+    CASE_EXPECT_EQ(0U, access::timers().size());
+    if (products.count(key) == 0 || ready.empty()) {
       return;
     }
 
@@ -292,10 +302,13 @@ CASE_TEST(trade_matchmaking, reload_keeps_existing_products_and_timers) {
     const auto product = *entry;
     const auto recycle = product->recycle;
     CASE_EXPECT_TRUE(recycle != nullptr);
-    const auto due = timers.begin()->first - seconds{1};
+    const auto due = product->timer_deadline - seconds{1};
     access::advance_timer(key, due);
-    CASE_EXPECT_EQ(1U, timers.size());
-    const auto* timer = &*timers.begin();
+    CASE_EXPECT_EQ(1U, ready.size());
+    if (ready.empty()) {
+      return;
+    }
+    const auto* timer = &ready.front();
 
     auto& trade = *logic_config::me()->mutable_logic_cfg()->mutable_trade();
     trade.add_available_area_code(added.area_code());
@@ -303,21 +316,100 @@ CASE_TEST(trade_matchmaking, reload_keeps_existing_products_and_timers) {
     CASE_EXPECT_EQ(2U, products.size());
     CASE_EXPECT_EQ(1U, products.count(added));
     CASE_EXPECT_TRUE(products.count(key) != 0 && entry == &products.at(key));
-    CASE_EXPECT_EQ(2U, timers.size());
+    CASE_EXPECT_EQ(2U, ready.size());
     trade.mutable_available_area_code()->RemoveLast();
     manager.reload();
     CASE_EXPECT_EQ(1U, products.size());
     CASE_EXPECT_EQ(0U, products.count(added));
-    CASE_EXPECT_EQ(1U, timers.size());
+    CASE_EXPECT_EQ(1U, ready.size());
+    CASE_EXPECT_EQ(0U, access::timers().size());
     CASE_EXPECT_EQ(1U, products.count(key));
-    if (products.count(key) != 0 && !timers.empty()) {
+    if (products.count(key) != 0 && !ready.empty()) {
       CASE_EXPECT_TRUE(entry == &products.at(key));
       CASE_EXPECT_TRUE(product == products.at(key));
       CASE_EXPECT_TRUE(recycle == product->recycle);
-      CASE_EXPECT_TRUE(timer == &*timers.begin());
-      CASE_EXPECT_TRUE(due == timers.begin()->first);
-      CASE_EXPECT_TRUE(product == timers.begin()->second);
+      CASE_EXPECT_TRUE(timer == &ready.front());
+      CASE_EXPECT_TRUE(due == product->timer_deadline);
+      CASE_EXPECT_TRUE(product == ready.front());
     }
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, earlier_timer_replaces_only_once_and_stop_releases_product) {
+  with_market([](atfw::testing::runtime&) {
+    using access = global_matchmaking_manager_test_accessor;
+    auto& manager = *global_matchmaking_manager::me();
+    const auto key = make_key();
+    const auto product = access::products().at(key);
+    const auto now = time_utility::now();
+    access::remove_timer(key);
+    access::advance_timer(key, now + std::chrono::hours{24 * 180});
+    const auto original = product->timer;
+    CASE_EXPECT_FALSE(original.expired());
+    const auto due = now + seconds{2};
+    access::advance_timer(key, due);
+    CASE_EXPECT_TRUE(original.expired());
+    const auto replacement = product->timer;
+    CASE_EXPECT_FALSE(replacement.expired());
+    access::advance_timer(key, due + seconds{1});
+    manager.reload();
+    CASE_EXPECT_TRUE(replacement.lock() == product->timer.lock());
+    CASE_EXPECT_TRUE(product->timer_deadline == due);
+    CASE_EXPECT_EQ(1U, access::timers().size());
+    CASE_EXPECT_TRUE(access::ready_products().empty());
+
+    manager.stop();
+    CASE_EXPECT_TRUE(replacement.expired());
+    CASE_EXPECT_EQ(0U, access::timers().size());
+    CASE_EXPECT_TRUE(access::ready_products().empty());
+    CASE_EXPECT_EQ(1, product.use_count());
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, expired_products_survive_batch_limit_and_reload) {
+  with_market([](atfw::testing::runtime& test) {
+    using access = global_matchmaking_manager_test_accessor;
+    auto& manager = *global_matchmaking_manager::me();
+    auto& trade = *logic_config::me()->mutable_logic_cfg()->mutable_trade();
+    for (int32_t area = kArea + 1; area <= kArea + 5; ++area) {
+      trade.add_available_area_code(area);
+    }
+    manager.reload();
+    const auto start = std::chrono::time_point_cast<seconds>(time_utility::now()) + seconds{1};
+    const auto due = start + milliseconds{50};
+    const auto dispatch = start + milliseconds{100};
+    for (const auto& entry : access::products()) {
+      access::remove_timer(entry.first);
+      access::advance_timer(entry.first, due);
+    }
+    std::set<int32_t> fetched;
+    auto fetch = rpc::trade_order::mock::fetch_sales_order(
+        [&](rpc::context&, const atfw::trade::SSTradeOrderFetchSalesOrderReq& request,
+            atfw::trade::SSTradeOrderFetchSalesOrderRsp&) -> rpc::result_code_type {
+          CASE_EXPECT_TRUE(fetched.insert(request.product_key().area_code()).second);
+          RPC_RETURN_CODE(0);
+        });
+    auto wait_for_reschedule = [&](size_t count) {
+      const auto deadline = std::chrono::steady_clock::now() + seconds{5};
+      while (access::timers().size() < count && std::chrono::steady_clock::now() < deadline) {
+        test.pump_once();
+      }
+      CASE_EXPECT_EQ(count, access::timers().size());
+      CASE_EXPECT_EQ(count, fetched.size());
+    };
+    access::tick_for_timer(dispatch - milliseconds{1});
+    CASE_EXPECT_EQ(6U, access::timers().size());
+    CASE_EXPECT_TRUE(access::ready_products().empty());
+    access::tick_for_timer(dispatch);
+    wait_for_reschedule(5);
+    CASE_EXPECT_EQ(1U, access::ready_products().size());
+    manager.reload();
+    CASE_EXPECT_EQ(1U, access::ready_products().size());
+    access::tick_for_timer(dispatch);
+    wait_for_reschedule(6);
+    CASE_EXPECT_TRUE(access::ready_products().empty());
   });
 }
 
@@ -339,7 +431,8 @@ CASE_TEST(trade_matchmaking, reload_detaches_timer_when_main_node_is_lost) {
     global_matchmaking_manager::me()->reload();
     CASE_EXPECT_EQ(0U, product->main_node_id);
     CASE_EXPECT_TRUE(product->recycle == nullptr);
-    CASE_EXPECT_TRUE(access::timers().empty());
+    CASE_EXPECT_TRUE(access::ready_products().empty());
+    CASE_EXPECT_EQ(0U, access::timers().size());
 
     atfw::testing::mock_node node;
     node.set_id(local_id)
@@ -354,7 +447,8 @@ CASE_TEST(trade_matchmaking, reload_detaches_timer_when_main_node_is_lost) {
     CASE_EXPECT_EQ(1U, products.count(key));
     CASE_EXPECT_EQ(local_id, product->main_node_id);
     CASE_EXPECT_TRUE(product->recycle != nullptr);
-    CASE_EXPECT_EQ(1U, access::timers().size());
+    CASE_EXPECT_EQ(1U, access::ready_products().size());
+    CASE_EXPECT_EQ(0U, access::timers().size());
   });
 }
 
