@@ -103,7 +103,7 @@ rpc::result_code_type fetch_orders_meta(rpc::context& ctx, const product_key& ke
       page.has_more = page.has_more || response.has_more_data();
       // 按首批实际回包预留，避免按请求上限乘以分片数分配空间。
       if (page.tickets.empty()) {
-        page.tickets.reserve(response.orders().size());
+        page.tickets.reserve(static_cast<size_t>(response.orders().size()));
       }
       for (const auto& order : response.orders()) {
         if (!equal_product(order.trade_product_key(), key) || destination.second.count(order.slot_id()) == 0 ||
