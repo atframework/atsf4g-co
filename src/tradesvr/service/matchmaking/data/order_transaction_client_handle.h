@@ -20,6 +20,6 @@ rpc::result_code_type matchmaking_single_main_order_transaction(rpc::context& ct
                                                                 order_transaction_client_handle& client,
                                                                 const matched_order& match,
                                                                 const order_details& details, int32_t currency,
-                                                                duration timeout, time_point fetch_deadline,
-                                                                bool& decision_unknown);
+                                                                duration timeout, duration sales_timeout,
+                                                                time_point fetch_deadline, bool& decision_unknown);
 }  // namespace trade_matchmaking

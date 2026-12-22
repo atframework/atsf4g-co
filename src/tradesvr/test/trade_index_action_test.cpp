@@ -1992,6 +1992,13 @@ CASE_TEST(trade_index, replica_prefers_ready_cycles_and_compares_versions_within
     product.reload(reload_mode::kSlotsOnly, true);
     CASE_EXPECT_EQ(100, product.get_lowest_price(kCurrent));
 
+    // 订单槽位尚未补齐就再次切主，仍应返回最后一次就绪的副本快照。
+    product.on_index_slot_move_inout({}, true);
+    product.on_index_slot_move_inout({atfw::trade_api::get_index_main_slot(product.get_product_key())}, false);
+    CASE_EXPECT_EQ(100, product.get_lowest_price(kCurrent));
+    CASE_EXPECT_EQ(100, product.get_summary_version(kCurrent));
+    CASE_EXPECT_EQ(0, product.get_lowest_price(latest));
+
     product.on_index_slot_move_inout({}, false);
     product.on_index_slot_move_inout({}, true);
     const auto oldest = now - (2 * duration);

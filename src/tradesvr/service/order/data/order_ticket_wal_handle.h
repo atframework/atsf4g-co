@@ -26,10 +26,10 @@
 #include <cstdint>
 #include <functional>
 
-namespace PROJECT_NAMESPACE_ID {
+PROJECT_NAMESPACE_BEGIN
 class DUserIDKey;
 class SSTradeOrderTicketEventSync;
-};  // namespace PROJECT_NAMESPACE_ID
+PROJECT_NAMESPACE_END
 
 class order_ticket;
 class order_ticket_subscriber;

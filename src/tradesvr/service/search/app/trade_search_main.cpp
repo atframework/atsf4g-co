@@ -1,6 +1,6 @@
 // Copyright 2026 atframework
 
-#include "shared/trade_service_main.h"
+#include <trade_service_main.h>
 
 #include <logic/logic_server_macro.h>
 
@@ -24,7 +24,7 @@ class main_module final : public atfw::atapp::module_impl {
   const char* name() const override { return "trade_search_main_module"; }
 
   int init() override {
-    INIT_CALL_FN(handle::trade_search::register_handles_for_tradesearchservice);
+    INIT_CALL_FN(handle::trade_search::register_handles_for_tradesearchservice, /* no arguments */);
 
     is_inited_ = true;
     return 0;

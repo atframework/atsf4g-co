@@ -12,9 +12,9 @@
 
 #include "data/order_ticket_wal_handle.h"
 
-namespace PROJECT_NAMESPACE_ID {
+PROJECT_NAMESPACE_BEGIN
 class DUserIDKey;
-};  // namespace PROJECT_NAMESPACE_ID
+PROJECT_NAMESPACE_END
 
 class order_ticket;
 

@@ -42,9 +42,9 @@
 #include "data/order_ticket_participator_handle.h"
 #include "data/order_ticket_wal_handle.h"
 
-namespace PROJECT_NAMESPACE_ID {
+PROJECT_NAMESPACE_BEGIN
 class DUserIDKey;
-};  // namespace PROJECT_NAMESPACE_ID
+PROJECT_NAMESPACE_END
 
 namespace atframework {
 namespace trade {
@@ -418,8 +418,7 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   bool fetch_lockable(rpc::context& ctx, uint64_t ignore_server_id = 0, gsl::string_view ignore_server_name = {},
                       uint32_t lock_type = 0) const noexcept;
 
-  bool fetch_unlock(rpc::context& ctx, uint64_t expected_server_id, gsl::string_view expected_server_name,
-                    uint32_t expected_lock_type) noexcept;
+  bool fetch_unlock(rpc::context& ctx, const atfw::trade::trade_order_fetch_lock_data& expected) noexcept;
 
   int32_t fetch_lock(rpc::context& ctx, const atfw::trade::trade_order_fetch_lock_data& fetch_lock_data);
 

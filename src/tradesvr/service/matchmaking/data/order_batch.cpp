@@ -204,6 +204,7 @@ rpc::result_code_type order_batch::try_lock(rpc::context& ctx, const orders& can
           if (release == nullptr) {
             release = ctx.create<atfw::trade::SSTradeOrderFetchUnlockOrderReq>();
             set_owner(*release->mutable_check_lock_data(), type_);
+            protobuf_from_system_clock(*release->mutable_check_lock_data()->mutable_lock_timeout(), deadline_);
             *release->add_unlock()->mutable_product_key() = key_;
           }
           release->mutable_unlock(0)->add_trade_order_ticket_id(order.trade_order_ticket_id());

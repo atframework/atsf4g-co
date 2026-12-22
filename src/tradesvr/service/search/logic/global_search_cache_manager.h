@@ -710,7 +710,7 @@ class global_search_cache_manager : public atfw::util::design_pattern::local_sin
   friend struct global_search_cache_manager_test_accessor;
 #endif
 
-  bool need_cleanup_index_groups_;
+  std::pair<int32_t, int32_t> index_group_range_;
   std::chrono::system_clock::time_point next_leak_checking_timepoint_;
 
   mutable bool need_rebuild_tradesvr_order_recommend_groups_;

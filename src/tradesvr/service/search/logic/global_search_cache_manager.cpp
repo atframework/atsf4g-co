@@ -1360,7 +1360,7 @@ struct global_search_cache_manager_internal_utility {
 
 #if defined(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS) && PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS
   static void reset_for_unit_test(global_search_cache_manager& manager) {
-    manager.need_cleanup_index_groups_ = false;
+    manager.index_group_range_ = {};
     manager.next_leak_checking_timepoint_ = std::chrono::system_clock::from_time_t(0);
     manager.need_rebuild_tradesvr_order_recommend_groups_ = true;
     manager.need_rebuild_tradesvr_order_search_groups_ = true;
@@ -1448,7 +1448,7 @@ global_search_cache_manager::area_product_view_key_with_group::get_bound_exclude
 }
 
 global_search_cache_manager::global_search_cache_manager()
-    : need_cleanup_index_groups_{false},
+    : index_group_range_(0, 0),
       next_leak_checking_timepoint_(std::chrono::system_clock::from_time_t(0)),
       need_rebuild_tradesvr_order_recommend_groups_{true},
       need_rebuild_tradesvr_order_search_groups_{true},
@@ -1471,6 +1471,7 @@ global_search_cache_manager::global_search_cache_manager()
 global_search_cache_manager::~global_search_cache_manager() {}
 
 void global_search_cache_manager::ready() {
+  cleanup_invalid_index_groups();
   setup_metrics();
 
   auto* common_module = logic_server_last_common_module();
@@ -1500,7 +1501,7 @@ void global_search_cache_manager::ready() {
 }
 
 int global_search_cache_manager::reload() {
-  need_cleanup_index_groups_ = true;
+  cleanup_invalid_index_groups();
   need_rebuild_tradesvr_order_recommend_groups_ = true;
   need_rebuild_tradesvr_order_search_groups_ = true;
   return 0;
@@ -1824,12 +1825,6 @@ int global_search_cache_manager::tick() {
   if (stats_timepoint != stats_standard_price_.minute.timepoint) {
     update_stats_group(stats_standard_price_, "standard price");
     stats_standard_price_.minute.timepoint = stats_timepoint;
-  }
-
-  // 清理无效的Index缓存Group
-  if (need_cleanup_index_groups_) {
-    need_cleanup_index_groups_ = false;
-    cleanup_invalid_index_groups();
   }
 
   // Clear metric second and minute lru cache order detail count
@@ -3915,7 +3910,7 @@ void global_search_cache_manager::pack_query_standard_price_request_to_index(
   if (nullptr == group_cache.index_query_request) {
     group_cache.index_query_request = ctx.create<atfw::trade::SSTradeIndexQueryStandardPriceReq>();
     if (nullptr == group_cache.index_query_request) {
-      FCTXLOGERROR(ctx, "malloc DTradeBatchQueryStandardPriceRule failed");
+      FCTXLOGERROR(ctx, "{}", "malloc DTradeBatchQueryStandardPriceRule failed");
       return;
     }
     group_cache.index_query_request->mutable_query()->set_area_code(group_cache.area_code);
@@ -3924,7 +3919,7 @@ void global_search_cache_manager::pack_query_standard_price_request_to_index(
 
   auto* group_request = group_cache.index_query_request->mutable_query()->add_batch_query_standard_price_rule();
   if (nullptr == group_request) {
-    FCTXLOGERROR(ctx, "malloc batch_query_standard_price_rule failed");
+    FCTXLOGERROR(ctx, "{}", "malloc batch_query_standard_price_rule failed");
     return;
   }
   protobuf_copy_message(*group_request, *query_rule);
@@ -6201,7 +6196,7 @@ rpc::result_code_type global_search_cache_manager::internal_get_orders_main_slot
     }
 
     if (!iter->second) {
-      FCTXLOGERROR(ctx, "malloc order_ticket_cache failed");
+      FCTXLOGERROR(ctx, "{}", "malloc order_ticket_cache failed");
       continue;
     }
 
@@ -6210,7 +6205,7 @@ rpc::result_code_type global_search_cache_manager::internal_get_orders_main_slot
     }
 
     if (!iter->second->response) {
-      FCTXLOGERROR(ctx, "malloc global_search_order_data failed");
+      FCTXLOGERROR(ctx, "{}", "malloc global_search_order_data failed");
       continue;
     }
 
@@ -6352,7 +6347,7 @@ rpc::result_code_type global_search_cache_manager::internal_get_orders_order(rpc
         }
 
         if (!iter->second) {
-          FCTXLOGERROR(ctx, "malloc order_ticket_cache failed");
+          FCTXLOGERROR(ctx, "{}", "malloc order_ticket_cache failed");
           continue;
         }
 
@@ -6369,7 +6364,7 @@ rpc::result_code_type global_search_cache_manager::internal_get_orders_order(rpc
         }
 
         if (!iter->second) {
-          FCTXLOGERROR(ctx, "malloc order_ticket_cache failed");
+          FCTXLOGERROR(ctx, "{}", "malloc order_ticket_cache failed");
           continue;
         }
 
@@ -6378,7 +6373,7 @@ rpc::result_code_type global_search_cache_manager::internal_get_orders_order(rpc
         }
 
         if (!iter->second->response) {
-          FCTXLOGERROR(ctx, "malloc global_search_order_data failed");
+          FCTXLOGERROR(ctx, "{}", "malloc global_search_order_data failed");
           continue;
         }
 
@@ -6463,7 +6458,7 @@ rpc::result_code_type global_search_cache_manager::internal_batch_get_product_ba
     }
 
     if (!iter->second) {
-      FCTXLOGERROR(ctx, "malloc market_product_cache failed");
+      FCTXLOGERROR(ctx, "{}", "malloc market_product_cache failed");
       continue;
     }
 
@@ -6472,7 +6467,7 @@ rpc::result_code_type global_search_cache_manager::internal_batch_get_product_ba
     }
 
     if (!iter->second->response) {
-      FCTXLOGERROR(ctx, "malloc global_search_product_data failed");
+      FCTXLOGERROR(ctx, "{}", "malloc global_search_product_data failed");
       continue;
     }
 
@@ -6565,70 +6560,28 @@ bool global_search_cache_manager::area_market_order_type_key_equal::operator()(
 }
 
 void global_search_cache_manager::cleanup_invalid_index_groups() {
-  size_t remove_cache_record_count = 0;
-  std::pair<int32_t, int32_t> index_group_range = atfw::trade_api::get_index_group_id_range();
-  std::unordered_set<int32_t> invalid_group_ids;
-
-  for (auto& group_cache : product_query_group_cache_) {
-    if (group_cache.first >= index_group_range.first && group_cache.first <= index_group_range.second) {
-      continue;
-    }
-    invalid_group_ids.insert(group_cache.first);
-    if (!group_cache.second) {
-      continue;
-    }
-
-    // 热销
-    for (auto& hot_sale : group_cache.second->hot_sale_default) {
-      for (auto& cache_data : hot_sale.second.sort_bound_data) {
-        if (!cache_data.second) {
-          continue;
-        }
-
-        ++remove_cache_record_count;
-      }
-    }
-
-    for (auto& hot_sale : group_cache.second->hot_sale_view) {
-      for (auto& cache_data : hot_sale.second.sort_bound_data) {
-        if (!cache_data.second) {
-          continue;
-        }
-
-        ++remove_cache_record_count;
-      }
-    }
-
-    // 自定义索引
-    for (auto& custom_index : group_cache.second->custom_index_default) {
-      for (auto& cache_data : custom_index.second.sort_bound_data) {
-        if (!cache_data.second) {
-          continue;
-        }
-
-        ++remove_cache_record_count;
-      }
-    }
-
-    for (auto& custom_index : group_cache.second->custom_index_view) {
-      for (auto& cache_data : custom_index.second.sort_bound_data) {
-        if (!cache_data.second) {
-          continue;
-        }
-
-        ++remove_cache_record_count;
-      }
-    }
+  const auto groups = atfw::trade_api::get_index_group_id_range();
+  if (groups == index_group_range_) {
+    return;
   }
-
-  for (const auto& invalid_id : invalid_group_ids) {
-    product_query_group_cache_.erase(invalid_id);
-  }
-
-  stats_search_.minute.remove_cache_count += remove_cache_record_count;
-  stats_search_.hour.remove_cache_count += remove_cache_record_count;
-  stats_search_.day.remove_cache_count += remove_cache_record_count;
-  stats_search_.sum.remove_cache_count += remove_cache_record_count;
+  // 商品按分组数取模。扩缩容后，即使组号相同，旧分页也不能与新分组的结果合并。
+  index_group_range_ = groups;
+  auto clear_groups = [](auto& caches, auto& timers, stats_group& stats) {
+    size_t removed = 0;
+    for (auto& timer : timers) {
+      if (timer.second && timer.second()) {
+        ++removed;
+      }
+    }
+    timers.clear();
+    caches.clear();
+    stats.minute.remove_cache_count += removed;
+    stats.hour.remove_cache_count += removed;
+    stats.day.remove_cache_count += removed;
+    stats.sum.remove_cache_count += removed;
+  };
+  clear_groups(product_query_group_cache_, product_query_expire_list_, stats_query_product_);
+  clear_groups(standard_price_query_group_cache_, standard_price_query_expire_list_, stats_standard_price_);
 }
 
 void global_search_cache_manager::init_stats_group(stats_group& group) {

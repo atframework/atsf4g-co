@@ -1,6 +1,6 @@
 // Copyright 2026 atframework
 
-#include "shared/trade_service_main.h"
+#include <trade_service_main.h>
 
 #include <logic/logic_server_macro.h>
 
@@ -38,9 +38,9 @@ class main_module final : public atfw::atapp::module_impl {
   const char* name() const override { return "trade_index_main_module"; }
 
   int init() override {
-    INIT_CALL_FN(handle::trade_index::register_handles_for_tradeindexservice);
+    INIT_CALL_FN(handle::trade_index::register_handles_for_tradeindexservice, /* no arguments */);
 
-    INIT_CALL(global_index_manager);
+    INIT_CALL(global_index_manager, /* no arguments */);
 
     logic_server_common_module* logic_module = logic_server_last_common_module();
     if (logic_module != nullptr) {

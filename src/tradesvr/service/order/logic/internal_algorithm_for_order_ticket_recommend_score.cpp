@@ -490,7 +490,7 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
 
 #if PROJECT_TRADE_DEBUG_TRACE_ORDER
     if (nullptr == view_key) {
-      FCTXLOGDEBUG(ctx, "[OWenT Debug]: search from index without allow_out_of_index_view");
+      FCTXLOGDEBUG(ctx, "{}", "[OWenT Debug]: search from index without allow_out_of_index_view");
     } else {
       FCTXLOGDEBUG(ctx, "[OWenT Debug]: search from new view: {} without allow_out_of_index_view",
                    view_key->get_search_rule().ShortDebugString());

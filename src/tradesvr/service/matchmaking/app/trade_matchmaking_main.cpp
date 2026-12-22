@@ -1,6 +1,6 @@
 // Copyright 2026 atframework
 
-#include "shared/trade_service_main.h"
+#include <trade_service_main.h>
 
 #include <logic/hpa/logic_hpa_controller.h>
 #include <logic/logic_server_macro.h>
@@ -35,8 +35,8 @@ class main_module final : public atfw::atapp::module_impl {
   const char* name() const override { return "trade_matchmaking_main_module"; }
 
   int init() override {
-    INIT_CALL_FN(handle::trade_matchmaking::register_handles_for_tradematchmakingservice);
-    INIT_CALL(global_matchmaking_manager);
+    INIT_CALL_FN(handle::trade_matchmaking::register_handles_for_tradematchmakingservice, /* no arguments */);
+    INIT_CALL(global_matchmaking_manager, /* no arguments */);
     auto* module = logic_server_last_common_module();
     if (module == nullptr || !module->get_hpa_controller()) {
       return -1;

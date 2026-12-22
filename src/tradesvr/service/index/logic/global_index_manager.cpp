@@ -580,7 +580,7 @@ rpc::result_code_type global_index_manager::query_standard_price(
   for (const auto& req_query : req.query().batch_query_standard_price_rule()) {
     auto* rsp_result = rsp.mutable_result()->add_query_standard_price_result();
     if (nullptr == rsp_result) {
-      FCTXLOGERROR(ctx, "malloc standard price result failed");
+      FCTXLOGERROR(ctx, "{}", "malloc standard price result failed");
       continue;
     }
 

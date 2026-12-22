@@ -1367,7 +1367,7 @@ void order_ticket::subscribe(rpc::context& ctx, uint64_t server_inst_id,
                  user_key.user_id(), server_inst_id, event_id);
     subscriber = order_ticket_subscriber::create(*this, user_key, wal_ctx, now, event_id, server_inst_id);
     if (!subscriber) {
-      FCTXLOGERROR(ctx, "order_ticket_subscriber::create failed");
+      FCTXLOGERROR(ctx, "{}", "order_ticket_subscriber::create failed");
       return;
     }
   }
@@ -3746,16 +3746,23 @@ bool order_ticket::fetch_lockable(rpc::context& ctx, uint64_t ignore_server_id, 
   return true;
 }
 
-bool order_ticket::fetch_unlock(rpc::context& ctx, uint64_t expected_server_id, gsl::string_view expected_server_name,
-                                uint32_t expected_lock_type) noexcept {
+bool order_ticket::fetch_unlock(rpc::context& ctx, const atfw::trade::trade_order_fetch_lock_data& expected) noexcept {
   if (!is_writeable()) {
     return false;
   }
 
-  if (expected_lock_type != 0 && fetch_lock_.lock_type() != expected_lock_type) {
+  if (expected.lock_type() != 0 && fetch_lock_.lock_type() != expected.lock_type()) {
     return false;
   }
 
+  // 未带截止时间的请求沿用原规则。续锁后，旧截止时间不能释放新锁。
+  if (expected.has_lock_timeout() && (expected.lock_timeout().seconds() != fetch_lock_.lock_timeout().seconds() ||
+                                      expected.lock_timeout().nanos() != fetch_lock_.lock_timeout().nanos())) {
+    return false;
+  }
+
+  const auto expected_server_id = expected.lock_by_server_id();
+  const auto& expected_server_name = expected.lock_by_server_name();
   bool allowed = false;
   if (expected_server_id == 0 && expected_server_name.empty()) {
     allowed = true;

@@ -1,6 +1,6 @@
 // Copyright 2026 atframework
 
-#include "shared/trade_service_main.h"
+#include <trade_service_main.h>
 
 #include <logic/logic_server_macro.h>
 
@@ -22,7 +22,7 @@ class main_module final : public atfw::atapp::module_impl {
   const char* name() const override { return "trade_price_main_module"; }
 
   int init() override {
-    INIT_CALL_FN(handle::trade_price::register_handles_for_tradepriceservice);
+    INIT_CALL_FN(handle::trade_price::register_handles_for_tradepriceservice, /* no arguments */);
     return 0;
   }
 };

@@ -330,7 +330,7 @@ rpc::result_code_type global_matchmaking_manager::submit_order_transaction(
   auto finish = gsl::finally([this] { --running_transactions_; });
   RPC_RETURN_CODE(RPC_AWAIT_CODE_RESULT(matchmaking_single_main_order_transaction(
       ctx, *client, match, details, currency, protobuf_to_system_clock(settings().transaction_expired_time()),
-      fetch_deadline, decision_unknown)));
+      protobuf_to_system_clock(settings().sales_order_timeout_pre()), fetch_deadline, decision_unknown)));
 }
 
 // 快速购买

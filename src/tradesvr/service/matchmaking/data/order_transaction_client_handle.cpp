@@ -152,8 +152,8 @@ transaction_client create_transaction_client() {
 rpc::result_code_type matchmaking_single_main_order_transaction(rpc::context& ctx, client_type& client,
                                                                 const matched_order& match,
                                                                 const order_details& details, int32_t currency,
-                                                                duration timeout, time_point fetch_deadline,
-                                                                bool& decision_unknown) {
+                                                                duration timeout, duration sales_timeout,
+                                                                time_point fetch_deadline, bool& decision_unknown) {
   decision_unknown = false;
   if (match.pairs.empty() || match.main == nullptr || currency <= 0) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_CONFIRMATION);
@@ -211,9 +211,16 @@ rpc::result_code_type matchmaking_single_main_order_transaction(rpc::context& ct
     RPC_RETURN_CODE(result);
   }
 
-  // 分配确认号也可能让出执行权。超过拉单锁的期限后，等下一轮重新拉取。
-  if (atfw::util::time::time_utility::now() >= fetch_deadline) {
+  // 分配追踪号和确认号可能让出执行权。提交前重新检查拉单锁和每张订单的可撮合时间。
+  const auto submit_time = atfw::util::time::time_utility::now();
+  if (submit_time >= fetch_deadline) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_PURCHASE_SYSTEM_BUSY);
+  }
+  for (const auto& pair : match.pairs) {
+    if (!is_trading(*pair.sales, submit_time, sales_timeout) ||
+        (pair.purchase != nullptr && !is_trading(*pair.purchase, submit_time))) {
+      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED);
+    }
   }
   result = RPC_AWAIT_CODE_RESULT(client.submit_transaction(ctx, storage));
   if (result < 0) {

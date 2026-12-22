@@ -1392,14 +1392,17 @@ void product_distribution::make_replicate_cycle_backup(order_slot_cycle& cycle) 
   next_cycle.begin_time = cycle.begin_time;
   next_cycle.end_time = cycle.end_time;
 
-  if (!slot_set_.backup_replicate_cycle) {
-    slot_set_.backup_replicate_cycle = std::make_unique<order_slot_cycle>(cycle.cycle_id, 0);
+  // 连续切主时，尚未补齐的槽位不能替换上一次就绪的副本快照。
+  auto& backup = slot_set_.backup_replicate_cycle;
+  if (cycle.ready || !backup || !backup->ready) {
+    if (!backup) {
+      backup = std::make_unique<order_slot_cycle>(cycle.cycle_id, 0);
+    }
+    *backup = std::move(cycle);
+    backup->order_slots.clear();
+    backup->heartbeat_order_slots.clear();
   }
-  *slot_set_.backup_replicate_cycle = std::move(cycle);
   cycle = std::move(next_cycle);
-
-  slot_set_.backup_replicate_cycle->order_slots.clear();
-  slot_set_.backup_replicate_cycle->heartbeat_order_slots.clear();
 }
 
 void product_distribution::update_next_heartbeat_timepoint() {

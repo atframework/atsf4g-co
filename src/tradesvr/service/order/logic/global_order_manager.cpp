@@ -48,6 +48,7 @@
 #include <utility/protobuf_mini_dumper.h>
 
 #include <trade/sharding.h>
+#include <trade_order_fetch_lock.h>
 
 #include <memory/object_allocator.h>
 
@@ -1122,13 +1123,14 @@ void global_order_manager::fetch_sales_order(rpc::context& ctx, const atfw::trad
 
   int32_t order_type = static_cast<int32_t>(atfw::trade::DTradeOrderTicketMeta::kSalesOrder);
   const auto* price_unit = &req.price_id_bound_info();
+  std::unordered_set<int32_t> visited_slots;
 
   for (const auto& slot_id : req.slot_ids()) {
     if (slot_id <= 0) {
       rsp.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_AREA_CODE);
       continue;
     }
-    if (slot_id > atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE) {
+    if (slot_id > atfw::trade::EN_TRADE_CONST_SETTING_SHARDING_SIZE || !visited_slots.insert(slot_id).second) {
       continue;
     }
 
@@ -1212,6 +1214,8 @@ void global_order_manager::fetch_purchase_order(rpc::context& ctx,
             });
 
   int32_t order_type = static_cast<int32_t>(atfw::trade::DTradeOrderTicketMeta::kPurchaseOrder);
+  const bool preorder =
+      req.check_fetch_lock().lock_type() == static_cast<uint32_t>(trade_matchmaking::lock_type::preorder_purchase);
   std::unordered_set<int32_t> visited_slots;
 
   for (const auto& slot_id : req.slot_ids()) {
@@ -1279,7 +1283,7 @@ void global_order_manager::fetch_purchase_order(rpc::context& ctx,
           // 按价格和订单 ID 倒序匹配，遇到已返回的边界就结束当前区间。
           ctx, *product_iter->second, *price_unit, req.check_fetch_lock(), true, nullptr,
           [&](const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
-            if (!order_ticket_ptr) {
+            if (!order_ticket_ptr || (preorder && order_ticket_ptr->get_meta().purchase_order().is_fixed())) {
               return true;
             }
 
@@ -1478,9 +1482,7 @@ int32_t global_order_manager::fetch_unlock(rpc::context& ctx, const atfw::trade:
         continue;
       }
 
-      if (iter_order_ticket->second->fetch_unlock(ctx, req.check_lock_data().lock_by_server_id(),
-                                                  req.check_lock_data().lock_by_server_name(),
-                                                  req.check_lock_data().lock_type())) {
+      if (iter_order_ticket->second->fetch_unlock(ctx, req.check_lock_data())) {
         result_product->add_trade_order_ticket_id(order_ticket_id);
 
         ++unlock_success_counter;

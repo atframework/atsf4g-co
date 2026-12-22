@@ -46,6 +46,7 @@
 #include <trade/sharding.h>
 #include <trade/trade_algorithm.h>
 #include <trade/trade_rpc.h>
+#include <trade_order_fetch_lock.h>
 
 #include <algorithm>
 #include <chrono>
@@ -2560,7 +2561,7 @@ void configure_standard_price_retention(atfw::testing::runtime& runtime) {
       [](atfw::atapp::app&, logic_config&, logic_config::server_instance_config_ptr& config) {
         auto settings = atfw::component::memory::stl::make_strong_rc<atfw::trade::config::tradesvr_order_cfg>();
         settings->set_max_slot_cache_product_sp_info_records(10);
-        if constexpr (ProductSyncBatchLimit > 0) {
+        if (ProductSyncBatchLimit > 0) {
           settings->set_max_product_distribution_order_unit_limit(ProductSyncBatchLimit);
         }
         config = atfw::util::memory::static_pointer_cast<google::protobuf::Message>(settings);
@@ -4389,6 +4390,22 @@ CASE_TEST(trade_order, sales_price_cursor_keeps_equal_price_orders_in_range) {
                        CASE_EXPECT_EQ(price, page.orders(0).sales_order().unit_price());
                      }
                    }
+                   request.add_slot_ids(kOrderSlot);
+                   range->mutable_bound_min()->set_trade_order_ticket_id(first);
+                   range->set_count(2);
+                   atfw::trade::SSTradeOrderFetchSalesOrderRsp repeated;
+                   const auto result =
+                       RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_sales_order(ctx, server, request, repeated));
+                   if (result < 0) {
+                     RPC_RETURN_CODE(result);
+                   }
+                   CASE_EXPECT_EQ(0, repeated.result_code());
+                   CASE_EXPECT_FALSE(repeated.has_more_data());
+                   CASE_EXPECT_EQ(2, repeated.orders_size());
+                   if (repeated.orders_size() == 2) {
+                     CASE_EXPECT_EQ(first, repeated.orders(0).trade_order_ticket_id());
+                     CASE_EXPECT_EQ(second, repeated.orders(1).trade_order_ticket_id());
+                   }
                    RPC_RETURN_CODE(0);
                  });
 }
@@ -4656,6 +4673,7 @@ CASE_TEST(trade_order, purchase_price_cursor_keeps_equal_price_orders_in_range) 
                      auto order = make_order_meta(ctx, area, id);
                      order.set_ticket_state(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_TRADING);
                      auto* purchase = order.mutable_purchase_order();
+                     purchase->set_is_fixed(id != lower_id);
                      purchase->set_origin_item_count(quantity);
                      purchase->set_left_item_count(quantity);
                      purchase->set_current_unit_price(price);
@@ -4748,6 +4766,25 @@ CASE_TEST(trade_order, purchase_price_cursor_keeps_equal_price_orders_in_range) 
                      CASE_EXPECT_EQ(higher_id, adjacent.orders(0).trade_order_ticket_id());
                      CASE_EXPECT_EQ(lower_id, adjacent.orders(1).trade_order_ticket_id());
                      CASE_EXPECT_EQ(excluded_id, adjacent.orders(2).trade_order_ticket_id());
+                   }
+
+                   // 普通拉取能看到全部三张单。预购时首尾的一口价单都不占页，也不产生下一页。
+                   fetch.mutable_check_fetch_lock()->set_lock_type(
+                       static_cast<uint32_t>(trade_matchmaking::lock_type::preorder_purchase));
+                   fetch.clear_price_id_bound_infos();
+                   auto* preorder_range = fetch.add_price_id_bound_infos();
+                   preorder_range->set_count(1);
+                   preorder_range->mutable_bound_min()->set_price(price);
+                   atfw::trade::SSTradeOrderFetchPurchaseOrderRsp preorder;
+                   result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_purchase_order(ctx, server, fetch, preorder));
+                   if (result < 0) {
+                     RPC_RETURN_CODE(result);
+                   }
+                   CASE_EXPECT_EQ(0, preorder.result_code());
+                   CASE_EXPECT_FALSE(preorder.has_more_data());
+                   CASE_EXPECT_EQ(1, preorder.orders_size());
+                   if (preorder.orders_size() == 1) {
+                     CASE_EXPECT_EQ(lower_id, preorder.orders(0).trade_order_ticket_id());
                    }
                    RPC_RETURN_CODE(0);
                  });
@@ -5152,8 +5189,25 @@ CASE_TEST(trade_order, renewed_fetch_lock_survives_original_deadline_and_ignores
       RPC_RETURN_CODE(0);
     };
     CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(check_acquire(first_owner, true)));
+    atfw::trade::SSTradeOrderFetchUnlockOrderReq unlock;
+    *unlock.mutable_check_lock_data() = first_owner;
+    auto* release = unlock.add_unlock();
+    *release->mutable_product_key() = sale.trade_product_key();
+    release->add_trade_order_ticket_id(order_id);
     *first_owner.mutable_lock_timeout() = protobuf_from_system_clock(renewed_deadline);
     CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(check_acquire(first_owner, true)));
+
+    // 同一节点续锁后，旧截止时间不能释放新锁。
+    atfw::trade::SSTradeOrderFetchUnlockOrderRsp stale;
+    result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_unlock(ctx, server, unlock, stale));
+    if (result < 0) {
+      RPC_RETURN_CODE(result);
+    }
+    CASE_EXPECT_EQ(1, stale.unlocked_size());
+    if (stale.unlocked_size() == 1) {
+      CASE_EXPECT_TRUE(stale.unlocked(0).trade_order_ticket_id().empty());
+    }
+    CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(check_acquire(next_owner, false)));
 
     using clock = atfw::util::time::time_utility;
     const auto offset = clock::get_global_now_offset();
@@ -5167,11 +5221,7 @@ CASE_TEST(trade_order, renewed_fetch_lock_survives_original_deadline_and_ignores
     advance_past(renewed_deadline);
     CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(check_acquire(next_owner, true)));
 
-    atfw::trade::SSTradeOrderFetchUnlockOrderReq unlock;
     *unlock.mutable_check_lock_data() = first_owner;
-    auto* release = unlock.add_unlock();
-    *release->mutable_product_key() = sale.trade_product_key();
-    release->add_trade_order_ticket_id(order_id);
     atfw::trade::SSTradeOrderFetchUnlockOrderRsp released;
     result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_unlock(ctx, server, unlock, released));
     if (result < 0) {
@@ -5442,6 +5492,7 @@ void run_persisted_fetch_lock_release(bool rebind) {
       relock.mutable_fetch_lock_data()->set_lock_by_server_id(0x14003);
       *relock.mutable_fetch_lock_data()->mutable_lock_timeout() =
           protobuf_from_system_clock(ctx.logical_now() + std::chrono::minutes{2});
+      relock.mutable_fetch_lock_data()->mutable_lock_timeout()->set_nanos(1);
       auto* target = relock.add_try_lock();
       *target->mutable_product_key() = sale.trade_product_key();
       target->set_order_type(sales);
@@ -5490,6 +5541,7 @@ void run_persisted_fetch_lock_release(bool rebind) {
 
       // Only the old ID is stale. The logical worker name still identifies the new owner.
       unlock.mutable_check_lock_data()->clear_lock_by_server_name();
+      *unlock.mutable_check_lock_data()->mutable_lock_timeout() = saved.lock_timeout();
       atfw::trade::SSTradeOrderFetchUnlockOrderRsp stale;
       result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_unlock(ctx, server, unlock, stale));
       if (result < 0) RPC_RETURN_CODE(result);
@@ -5497,6 +5549,19 @@ void run_persisted_fetch_lock_release(bool rebind) {
       if (stale.unlocked_size() == 1) CASE_EXPECT_TRUE(stale.unlocked(0).trade_order_ticket_id().empty());
 
       unlock.mutable_check_lock_data()->set_lock_by_server_id(relock.fetch_lock_data().lock_by_server_id());
+      auto* deadline = unlock.mutable_check_lock_data()->mutable_lock_timeout();
+      deadline->set_nanos(0);
+      stale.Clear();
+      result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_unlock(ctx, server, unlock, stale));
+      if (result < 0) {
+        RPC_RETURN_CODE(result);
+      }
+      CASE_EXPECT_EQ(1, stale.unlocked_size());
+      if (stale.unlocked_size() == 1) {
+        CASE_EXPECT_TRUE(stale.unlocked(0).trade_order_ticket_id().empty());
+      }
+      CASE_EXPECT_FALSE(ticket->is_db_dirty());
+      *deadline = saved.lock_timeout();
     }
     atfw::trade::SSTradeOrderFetchUnlockOrderRsp released;
     result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_unlock(ctx, server, unlock, released));

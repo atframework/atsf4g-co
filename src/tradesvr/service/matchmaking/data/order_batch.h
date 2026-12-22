@@ -12,6 +12,8 @@
 #include <config/compiler/protobuf_suffix.h>
 // clang-format on
 
+#include <trade_order_fetch_lock.h>
+
 #include <unordered_map>
 #include <utility>
 
@@ -19,7 +21,6 @@
 
 namespace trade_matchmaking {
 using price_bound = std::pair<int64_t, int64_t>;
-enum class lock_type : uint32_t { quick_sales = 1, preorder_sales = 2, preorder_purchase = 3 };
 
 struct order_page {
   orders tickets;

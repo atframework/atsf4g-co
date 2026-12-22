@@ -60,11 +60,11 @@
 #include "data/order_ticket.h"
 #include "logic/order_onsale_price_statistics.h"
 
-namespace PROJECT_NAMESPACE_ID {
+PROJECT_NAMESPACE_BEGIN
 namespace config {
 class ExcelTradeCommodity;
-};
-};  // namespace PROJECT_NAMESPACE_ID
+}  // namespace config
+PROJECT_NAMESPACE_END
 
 namespace rpc {
 class context;
