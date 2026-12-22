@@ -7,14 +7,11 @@
 #include <rpc/rpc_context.h>
 #include <rpc/rpc_shared_message.h>
 
-#include <limits>
-
 namespace trade_matchmaking {
 namespace {
 constexpr int32_t kClose = 0;
 constexpr int32_t kOpen = 1;
 constexpr int64_t kHistorySeconds = 15 * 24 * 60 * 60;
-constexpr int64_t kLastTimestamp = std::numeric_limits<uint32_t>::max();
 namespace recycle_db = rpc::db::table_trade_matchmaking_recycle;
 }  // namespace
 
@@ -45,6 +42,7 @@ rpc::result_code_type gm_recycle_product::db_load(rpc::context& ctx) {
       ++iter;
     }
   }
+  invalidated_before_ = 0;
   version_ = result == 0 ? version : 0;
   save_error_ = 0;
   loaded_ = true;
@@ -85,21 +83,24 @@ int32_t gm_recycle_product::process_gm_cmd(const request_type& request, int64_t 
   if (save_error_ < 0) {
     return save_error_;
   }
-  const auto date = request.recycle_date() == 0 ? now : request.recycle_date();
+  const int64_t timestamp = request.recycle_date() == 0 ? now : request.recycle_date();
   const auto type = request.on_off_switch();
-  if (date <= 0 || date > kLastTimestamp || (type != kClose && type != kOpen) ||
+  if (timestamp <= 0 || (type != kClose && type != kOpen) ||
       (type == kOpen && (request.count() <= 0 || request.min_price() < 0 || request.max_price() < 0 ||
                          (request.max_price() > 0 && request.min_price() > request.max_price())))) {
     return PROJECT_NAMESPACE_ID::err::EN_SYS_PARAM;
   }
 
-  auto timestamp = static_cast<uint32_t>(date);
-  auto previous = schedule_.find(timestamp);
-  if (previous != schedule_.end() && previous->second.type() != type) {
+  auto previous = schedule_.lower_bound(timestamp);
+  const bool exists = previous != schedule_.end() && previous->first == timestamp;
+  if (exists && previous->second.type() != type) {
     // 相同时间的反向指令撤销原有指令。
     schedule_.erase(previous);
   } else {
-    auto& info = schedule_[timestamp];
+    if (!exists) {
+      previous = schedule_.emplace_hint(previous, timestamp, time_info{});
+    }
+    auto& info = previous->second;
     info.set_valid(true);
     info.set_type(type);
     info.set_recycle_date(timestamp);
@@ -107,6 +108,9 @@ int32_t gm_recycle_product::process_gm_cmd(const request_type& request, int64_t 
     info.set_min_price(type == kOpen ? request.min_price() : 0);
     info.set_max_price(type == kOpen ? request.max_price() : 0);
     info.set_left_count(type == kOpen ? request.count() : 0);
+    if (timestamp < invalidated_before_) {
+      invalidated_before_ = timestamp;
+    }
   }
   get_running(now);
   while (!schedule_.empty() && !schedule_.begin()->second.valid() && now - schedule_.begin()->first > kHistorySeconds) {
@@ -116,26 +120,30 @@ int32_t gm_recycle_product::process_gm_cmd(const request_type& request, int64_t 
 }
 
 gm_recycle_product::time_info* gm_recycle_product::get_running(int64_t now) {
-  if (save_error_ < 0 || now <= 0 || now > kLastTimestamp) {
+  if (save_error_ < 0 || now <= 0) {
     return nullptr;
   }
-  auto active = schedule_.upper_bound(static_cast<uint32_t>(now));
+  auto active = schedule_.upper_bound(now);
   if (active == schedule_.begin()) {
     return nullptr;
   }
   --active;
-  for (auto iter = schedule_.begin(); iter != active; ++iter) {
-    iter->second.set_valid(false);
+  // 每笔回收都会查询生效指令，只处理自上次查询以来新失效的区间。
+  if (active->first > invalidated_before_) {
+    for (auto iter = schedule_.lower_bound(invalidated_before_); iter != active; ++iter) {
+      iter->second.set_valid(false);
+    }
+    invalidated_before_ = active->first;
   }
   auto& info = active->second;
   return info.valid() && info.type() == kOpen && info.left_count() > 0 ? &info : nullptr;
 }
 
 int64_t gm_recycle_product::next_running_time(int64_t now) const {
-  if (save_error_ < 0 || now < 0 || now > kLastTimestamp) {
+  if (save_error_ < 0 || now < 0) {
     return 0;
   }
-  auto next = schedule_.upper_bound(static_cast<uint32_t>(now));
+  auto next = schedule_.upper_bound(now);
   return next == schedule_.end() ? 0 : next->first;
 }
 }  // namespace trade_matchmaking

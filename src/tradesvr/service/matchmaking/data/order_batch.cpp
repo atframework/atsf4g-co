@@ -101,6 +101,10 @@ rpc::result_code_type fetch_orders_meta(rpc::context& ctx, const product_key& ke
     auto collect = [&](const auto& response) {
       const auto now = atfw::util::time::time_utility::now();
       page.has_more = page.has_more || response.has_more_data();
+      // 按首批实际回包预留，避免按请求上限乘以分片数分配空间。
+      if (page.tickets.empty()) {
+        page.tickets.reserve(response.orders().size());
+      }
       for (const auto& order : response.orders()) {
         if (!equal_product(order.trade_product_key(), key) || destination.second.count(order.slot_id()) == 0 ||
             order.has_purchase_order() != purchase || (purchase && order.purchase_order().is_fixed()) ||
@@ -185,6 +189,7 @@ rpc::result_code_type order_batch::try_lock(rpc::context& ctx, const orders& can
 
   int32_t result = RPC_AWAIT_CODE_RESULT(atfw::trade::batch_try_fetch_lock(ctx, requests, responses));
   const auto now = atfw::util::time::time_utility::now();
+  locked_.reserve(requested.size());
   for (const auto& response : responses) {
     if (response.second == nullptr) {
       continue;

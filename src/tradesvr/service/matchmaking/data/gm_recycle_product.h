@@ -32,7 +32,8 @@ class gm_recycle_product {
 
  private:
   product_key key_;
-  std::map<uint32_t, time_info> schedule_;
+  std::map<int64_t, time_info> schedule_;
+  int64_t invalidated_before_ = 0;
   uint64_t version_ = 0;
   int32_t save_error_ = 0;
   bool loaded_ = false;

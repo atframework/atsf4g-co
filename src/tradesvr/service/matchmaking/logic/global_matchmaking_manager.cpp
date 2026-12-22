@@ -35,7 +35,6 @@
 #include <chrono>
 #include <limits>
 #include <memory>
-#include <utility>
 
 #if defined(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS) && PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS
 #  include <testing/unit_test_case_cleanup.h>
@@ -98,13 +97,20 @@ static uint64_t get_product_next_replicated_node_id(uint64_t main) {
   }
   const auto local = logic_config::me()->get_local_server_id();
   const auto* ready = logic_hpa_discovery_select(kDiscoveryType, logic_hpa_discovery_select_mode::kReady);
-  for (const auto& node : nodes->get_sorted_nodes(ready)) {
-    const auto id = node->get_discovery_info().id();
-    if (id > local && id != main) {
-      return id;
-    }
+  const auto& sorted = nodes->get_sorted_nodes(ready);
+  if (sorted.size() < 2) {
+    return 0;
   }
-  return 0;
+  auto next = nodes->lower_bound_sorted_nodes(local, {}, ready);
+  if (next == sorted.end() || (*next)->get_discovery_info().id() != local) {
+    return 0;
+  }
+  // 按节点 ID 升序转发，在末尾回绕，遇到主节点时停止。
+  if (++next == sorted.end()) {
+    next = sorted.begin();
+  }
+  const auto id = (*next)->get_discovery_info().id();
+  return id == main || id == local ? 0 : id;
 }
 
 static bool busy() {
@@ -225,6 +231,7 @@ void global_matchmaking_manager::stop() {
   }
   timers_ = product_timers{};
   products_.clear();
+  transaction_client_.reset();
 }
 
 bool global_matchmaking_manager::is_stopped() const { return stopping_ && running_tasks_ == 0; }
@@ -310,7 +317,7 @@ rpc::result_code_type global_matchmaking_manager::matchmaking_orders_transaction
 rpc::result_code_type global_matchmaking_manager::submit_order_transaction(
     rpc::context& ctx, const trade_matchmaking::matched_order& match, const order_details& details, int32_t currency,
     time_point fetch_deadline, bool& decision_unknown) {
-  auto* client = transaction_client_.get();
+  auto client = transaction_client_;
   if (client == nullptr) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE);
   }
@@ -341,11 +348,20 @@ static rpc::result_code_type cancel_fixed_purchase(rpc::context& ctx, const orde
   RPC_RETURN_CODE(result < 0 ? result : response->result_code());
 }
 
+static size_t count_order_pairs(const matches& selected) {
+  size_t count = 0;
+  for (const auto& match : selected) {
+    count += match.pairs.size();
+  }
+  return count;
+}
+
 static rpc::result_code_type quick_purchase_try_lock_ordersvr_prematch_orders(rpc::context& ctx, const orders& sales,
                                                                               const orders& purchases,
                                                                               order_batch& locked_sales) {
   const auto selected = matchmaking_orders(sales, purchases, true, settings().max_matched_order_count());
   orders candidates;
+  candidates.reserve(count_order_pairs(selected));
   for (const auto& match : selected) {
     for (const auto& pair : match.pairs) {
       candidates.push_back(pair.sales);
@@ -356,6 +372,16 @@ static rpc::result_code_type quick_purchase_try_lock_ordersvr_prematch_orders(rp
                             protobuf_to_system_clock(settings().sales_order_timeout_pre()))));
 }
 }  // namespace
+
+void global_matchmaking_manager::product_matchmaking_data::clear_expired_no_sales(time_point now) {
+  for (auto iter = no_sales_until.begin(); iter != no_sales_until.end();) {
+    if (iter->second <= now) {
+      iter = no_sales_until.erase(iter);
+    } else {
+      ++iter;
+    }
+  }
+}
 
 rpc::result_code_type global_matchmaking_manager::quick_purchase_start_matchmaking_task(
     rpc::context& ctx, product_matchmaking_data& product, const std::shared_ptr<quick_purchase>& item) {
@@ -398,6 +424,7 @@ rpc::result_code_type global_matchmaking_manager::quick_purchase_matchmaking_int
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_MAINTENANCE);
   }
   orders purchases;
+  purchases.reserve(product.running.size());
   int64_t budget = 0;
   int64_t count = 0;
   const auto now = time_utility::now();
@@ -425,13 +452,7 @@ rpc::result_code_type global_matchmaking_manager::quick_purchase_matchmaking_int
     RPC_RETURN_CODE(result);
   }
   if (page.tickets.empty()) {
-    for (auto iter = product.no_sales_until.begin(); iter != product.no_sales_until.end();) {
-      if (iter->second <= now) {
-        iter = product.no_sales_until.erase(iter);
-      } else {
-        ++iter;
-      }
-    }
+    product.clear_expired_no_sales(now);
     for (const auto* order : purchases) {
       product.no_sales_until[order->purchase_order().left_price()] =
           now + protobuf_to_system_clock(settings().quick_purchase_no_sales_wait());
@@ -616,7 +637,7 @@ void global_matchmaking_manager::preorder_tick_for_timer(time_point now) {
     if (job.is_error()) {
       --running_preorders_;
       --running_tasks_;
-      preorder_insert_product_timer(product, now + next_delay(false));
+      preorder_process_product_timer_for_main_node(product, false);
       FWLOGERROR("Cannot start preorder task for product {}, result {}", product->key.trade_product_id(),
                  *job.get_error());
     }
@@ -630,10 +651,10 @@ void global_matchmaking_manager::preorder_process_product_timer_for_main_node(co
   }
   const auto now = time_utility::now();
   auto next = now + next_delay(traded);
-  // 回收表按 Unix 秒保存开关时间，下一次指令生效时提前唤醒。
+  // 先比较 Unix 秒，避免将远期指令直接转成系统时钟时溢出。
   const auto change = product->recycle->next_running_time(time_utility::get_now());
-  if (change > 0) {
-    next = std::min(next, time_point{seconds{change}});
+  if (change > 0 && change <= std::chrono::duration_cast<seconds>(next.time_since_epoch()).count()) {
+    next = time_point{seconds{change}};
   }
   if (product->recycle_ready_time > now) {
     next = std::min(next, product->recycle_ready_time);
@@ -694,6 +715,7 @@ void global_matchmaking_manager::preorder_check_product_timer_lost(time_point no
         now + std::max<duration>(seconds{1}, protobuf_to_system_clock(settings().preorder_check_timer_lost_time()));
     for (const auto& entry : products_) {
       const auto& product = entry.second;
+      product->clear_expired_no_sales(now);
       if (product->recycle && (recover || !preorder_has_product_timer(*product)) && product->owner_task_id == 0 &&
           is_current_main(*product)) {
         preorder_insert_product_timer(product, now);
@@ -808,6 +830,8 @@ static rpc::result_code_type preorder_try_lock_ordersvr_prematch_orders(rpc::con
   }
   orders sales_candidates;
   orders purchase_candidates;
+  sales_candidates.reserve(selected.size());
+  purchase_candidates.reserve(count_order_pairs(selected));
   for (const auto& match : selected) {
     sales_candidates.push_back(match.main);
     for (const auto& pair : match.pairs) {
@@ -854,20 +878,30 @@ static matches preorder_check_recycle_sales_orders(const gm_recycle_product::tim
                                                    orders* unmatched) {
   matches selected;
   int64_t remaining = active.left_count();
-  for (const auto* sale : sales) {
+  // 拉取和加锁后的卖单都按价格升序排列。回收价格区间包含两端，最高价为 0 表示不限。
+  const auto first =
+      std::lower_bound(sales.begin(), sales.end(), std::max<int64_t>(1, active.min_price()),
+                       [](const order_meta* sale, int64_t price) { return sale->sales_order().unit_price() < price; });
+  const auto last = active.max_price() > 0 ? std::upper_bound(first, sales.end(), active.max_price(),
+                                                              [](int64_t price, const order_meta* sale) {
+                                                                return price < sale->sales_order().unit_price();
+                                                              })
+                                           : sales.end();
+  selected.reserve(static_cast<size_t>(std::min<int64_t>(last - first, remaining)));
+  auto iter = first;
+  for (; iter != last && remaining > 0; ++iter) {
+    const auto* sale = *iter;
     const auto price = sale->sales_order().unit_price();
-    if (remaining <= 0 || price <= 0 || price < active.min_price() ||
-        (active.max_price() > 0 && price > active.max_price())) {
-      if (unmatched != nullptr) {
-        unmatched->push_back(sale);
-      }
-      continue;
-    }
     // 单笔付款不能溢出，未回收的部分留给下一轮。
     const auto count =
         std::min({remaining, sale->sales_order().left_item_count(), std::numeric_limits<int64_t>::max() / price});
     selected.push_back({sale, {{sale, nullptr, count}}});
     remaining -= count;
+  }
+  if (unmatched != nullptr && !selected.empty()) {
+    unmatched->reserve(sales.size() - selected.size());
+    unmatched->insert(unmatched->end(), sales.begin(), first);
+    unmatched->insert(unmatched->end(), iter, sales.end());
   }
   return selected;
 }
@@ -895,6 +929,7 @@ rpc::result_code_type global_matchmaking_manager::preorder_matchmaking_for_recyc
   }
   sales.swap(unmatched);
   orders candidates;
+  candidates.reserve(selected.size());
   for (const auto& match : selected) {
     candidates.push_back(match.main);
   }

@@ -345,12 +345,12 @@ message table_trade_matchmaking_product_recycle_time_info {
   int64 min_price = 2;
   int64 max_price = 3;
   int64 left_count = 4;
-  uint32 recycle_date = 5;
+  int64 recycle_date = 5;  // 指令生效时间，Unix 秒
   bool src_zero = 6;
   int32 type = 7;
 }
 
 message table_trade_matchmaking_product_recycle_blob_data {
-  // 时间递增排序
-  map<uint32, table_trade_matchmaking_product_recycle_time_info> recycle_time_info = 1;
+  // 以指令生效时间（Unix 秒）为键
+  map<int64, table_trade_matchmaking_product_recycle_time_info> recycle_time_info = 1;
 }

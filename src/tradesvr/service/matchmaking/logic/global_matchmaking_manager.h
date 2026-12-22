@@ -56,6 +56,8 @@ class global_matchmaking_manager : public atfw::util::design_pattern::singleton<
   struct product_matchmaking_data {
     product_matchmaking_data(product_key product, product_queue& ready_products)
         : key(std::move(product)), ready_position(ready_products.end()) {}
+    void clear_expired_no_sales(time_point now);
+
     product_key key;
     uint64_t main_node_id = 0;
     uint64_t owner_task_id = 0;

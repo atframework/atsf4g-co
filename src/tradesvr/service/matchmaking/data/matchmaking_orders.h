@@ -39,5 +39,6 @@ using matches = std::vector<matched_order>;
 
 bool is_trading(const order_meta& order, time_point now, duration sales_timeout = duration::zero());
 void sort_orders_by_price_time(orders& input);
+// sales 必须按卖价升序排列，同价按时间和订单 ID 排序。
 matches matchmaking_orders(const orders& sales, const orders& purchases, bool quick, size_t max_matched_orders);
 }  // namespace trade_matchmaking

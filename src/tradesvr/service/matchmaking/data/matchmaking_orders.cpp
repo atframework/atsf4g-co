@@ -19,9 +19,15 @@
 
 namespace trade_matchmaking {
 namespace {
-struct purchase_balance {
+struct ATFW_UTIL_SYMBOL_LOCAL purchase_balance {
+  const order_meta* order;
   int64_t count;
   int64_t price;
+
+  explicit purchase_balance(const order_meta* purchase)
+      : order(purchase),
+        count(purchase->purchase_order().left_item_count()),
+        price(purchase->purchase_order().left_price()) {}
 
   void consume(const order_pair& pair) {
     count -= pair.count;
@@ -35,49 +41,57 @@ static auto price_time(const order_meta& order) {
       protobuf_to_system_clock(order.valid_begin_timestamp()), order.trade_order_ticket_id());
 }
 
-static bool quick_purchase_check_can_packed_matched_sales_orders(const orders& sales, std::vector<int64_t>& remaining,
+struct ATFW_UTIL_SYMBOL_LOCAL sales_cursor {
+  size_t index = 0;
+  int64_t consumed = 0;
+};
+
+static bool quick_purchase_check_can_packed_matched_sales_orders(const orders& sales, sales_cursor& cursor,
                                                                  matched_order& match, size_t limit,
                                                                  bool use_unit_price) {
-  const auto& buyer = match.main->purchase_order();
-  purchase_balance balance{buyer.left_item_count(), buyer.left_price()};
-  std::vector<size_t> selected;
-  selected.reserve(std::min(sales.size(), limit));
+  purchase_balance balance{match.main};
+  // 整包试算失败时不推进游标，按均价重试仍从同一张卖单的剩余数量开始。
+  auto trial = cursor;
   match.pairs.clear();
-  for (size_t index = 0;
-       index < sales.size() && index < remaining.size() && balance.count > 0 && selected.size() < limit; ++index) {
-    if (remaining[index] <= 0) {
-      continue;
+  while (trial.index < sales.size() && balance.count > 0 && match.pairs.size() < limit) {
+    const auto* sale = sales[trial.index];
+    const auto remaining = sale->sales_order().left_item_count() - trial.consumed;
+    if (remaining > 0) {
+      const int64_t count = std::min(balance.count, remaining);
+      if (sale->sales_order().unit_price() > balance.price / (use_unit_price ? balance.count : count)) {
+        break;
+      }
+      match.pairs.push_back({sale, match.main, count});
+      balance.consume(match.pairs.back());
+      if (count < remaining) {
+        trial.consumed += count;
+        break;
+      }
     }
-    const int64_t count = std::min(balance.count, remaining[index]);
-    const int64_t price = sales[index]->sales_order().unit_price();
-    if (price > balance.price / (use_unit_price && count > 0 ? balance.count : count)) {
-      break;
-    }
-    selected.push_back(index);
-    match.pairs.push_back({sales[index], match.main, count});
-    balance.consume(match.pairs.back());
+    ++trial.index;
+    trial.consumed = 0;
   }
   if (!use_unit_price && balance.count > 0) {
     return false;
   }
-  for (size_t index = 0; index < selected.size(); ++index) {
-    remaining[selected[index]] -= match.pairs[index].count;
-  }
+  cursor = trial;
   return !match.pairs.empty();
 }
 
 // 优先用总预算整包购买。无法买齐时，逐笔按剩余均价撮合，给未成交数量保留预算。
 static matches quick_purchase_matchmaking(const orders& sales, const orders& purchases, size_t limit) {
   matches result;
-  std::vector<int64_t> remaining;
-  remaining.reserve(sales.size());
-  for (const auto* sale : sales) {
-    remaining.push_back(sale->sales_order().left_item_count());
-  }
+  result.reserve(purchases.size());
+  sales_cursor cursor;
   for (const auto* purchase : purchases) {
+    if (cursor.index == sales.size()) {
+      break;
+    }
     matched_order match{purchase, {}};
-    if (!quick_purchase_check_can_packed_matched_sales_orders(sales, remaining, match, limit, false)) {
-      quick_purchase_check_can_packed_matched_sales_orders(sales, remaining, match, limit, true);
+    match.pairs.reserve(std::min(
+        {sales.size() - cursor.index, limit, static_cast<size_t>(purchase->purchase_order().left_item_count())}));
+    if (!quick_purchase_check_can_packed_matched_sales_orders(sales, cursor, match, limit, false)) {
+      quick_purchase_check_can_packed_matched_sales_orders(sales, cursor, match, limit, true);
     }
     if (!match.pairs.empty()) {
       result.push_back(std::move(match));
@@ -88,35 +102,41 @@ static matches quick_purchase_matchmaking(const orders& sales, const orders& pur
 
 static matches preorder_matchmaking(const orders& sales, const orders& purchases, size_t limit) {
   matches result;
-  std::vector<purchase_balance> remaining;
+  result.reserve(sales.size());
+  std::vector<purchase_balance> candidates;
+  candidates.reserve(purchases.size());
   for (const auto* purchase : purchases) {
-    remaining.push_back({purchase->purchase_order().left_item_count(), purchase->purchase_order().left_price()});
+    if (!purchase->purchase_order().is_fixed()) {
+      candidates.emplace_back(purchase);
+    }
   }
-  std::vector<size_t> candidates;
   for (const auto* sale : sales) {
+    if (candidates.empty()) {
+      break;
+    }
     const int64_t price = sale->sales_order().unit_price();
     int64_t count = sale->sales_order().left_item_count();
-    candidates.clear();
-    candidates.reserve(purchases.size());
-    for (size_t index = 0; index < purchases.size() && index < remaining.size(); ++index) {
-      const auto& balance = remaining[index];
-      const auto& buyer = purchases[index]->purchase_order();
-      // 订单服每次部分成交后都按剩余预算和剩余件数重算均价。
-      const bool first_fill = balance.count == buyer.left_item_count();
-      if (!buyer.is_fixed() && balance.count > 0 && (!first_fill || buyer.current_unit_price() >= price) &&
-          balance.price / balance.count >= price) {
-        candidates.push_back(index);
-      }
-    }
     matched_order match{sale, {}};
+    match.pairs.reserve(std::min({candidates.size(), limit, static_cast<size_t>(count)}));
     while (count > 0 && !candidates.empty() && match.pairs.size() < limit) {
       const size_t offset = atfw::component::random_engine::random_between<size_t>(0, candidates.size());
-      const auto index = candidates[offset];
+      auto& balance = candidates[offset];
+      const auto& buyer = balance.order->purchase_order();
+      // 首次成交检查挂牌价，部分成交后按剩余预算重算均价。
+      const bool first_fill = balance.count == buyer.left_item_count();
+      if (balance.count > 0 && (!first_fill || buyer.current_unit_price() >= price) &&
+          balance.price / balance.count >= price) {
+        match.pairs.push_back({sale, balance.order, std::min(count, balance.count)});
+        balance.consume(match.pairs.back());
+        count -= match.pairs.back().count;
+        if (balance.count > 0) {
+          // 本张卖单已售罄，保留买单参与下一轮。
+          break;
+        }
+      }
+      // 卖价单调不降，买满或已无法出价的买单无需再次参与抽取。
       candidates[offset] = candidates.back();
       candidates.pop_back();
-      match.pairs.push_back({sale, purchases[index], std::min(count, remaining[index].count)});
-      remaining[index].consume(match.pairs.back());
-      count -= match.pairs.back().count;
     }
     if (!match.pairs.empty()) {
       result.push_back(std::move(match));
@@ -147,6 +167,9 @@ void sort_orders_by_price_time(orders& input) {
 }
 
 matches matchmaking_orders(const orders& sales, const orders& purchases, bool quick, size_t max_matched_orders) {
+  if (sales.empty() || purchases.empty() || max_matched_orders == 0) {
+    return {};
+  }
   return quick ? quick_purchase_matchmaking(sales, purchases, max_matched_orders)
                : preorder_matchmaking(sales, purchases, max_matched_orders);
 }
