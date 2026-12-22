@@ -519,6 +519,10 @@ CASE_TEST(trade_matchmaking, no_sales_cancels_only_fixed_and_throttles_same_budg
     CASE_EXPECT_EQ(0, response.matchmaking_info().confirmation_count());
     auto ordinary = publish(test, ticket(kPurchase + 1, 100, 3, true));
     CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED, ordinary.result_code());
+    // 单价更高但总预算更低，仍由上次查询覆盖。
+    auto cheaper = publish(test, ticket(kPurchase + 2, 125, 2, true));
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED, cheaper.result_code());
+    CASE_EXPECT_EQ(250, cheaper.matchmaking_info().origin_price());
     CASE_EXPECT_EQ(1, fetched);
     CASE_EXPECT_EQ(1, cancelled);
     using access = global_matchmaking_manager_test_accessor;
@@ -528,6 +532,116 @@ CASE_TEST(trade_matchmaking, no_sales_cancels_only_fixed_and_throttles_same_budg
       access::check_timers(cache.at(300));
       CASE_EXPECT_TRUE(cache.empty());
     }
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, no_sales_does_not_cover_higher_budgets_or_incomplete_pages) {
+  with_market([](atfw::testing::runtime& test) {
+    int fetched = 0;
+    auto fetch = rpc::trade_order::mock::fetch_sales_order(
+        [&](rpc::context&, const atfw::trade::SSTradeOrderFetchSalesOrderReq& request,
+            atfw::trade::SSTradeOrderFetchSalesOrderRsp& response) -> rpc::result_code_type {
+          ++fetched;
+          const auto& bounds = request.price_id_bound_info();
+          CASE_EXPECT_EQ(1, bounds.count());
+          CASE_EXPECT_EQ(fetched == 1 ? 100 : 200, bounds.bound_max().price());
+          if (fetched == 2) {
+            // 本页唯一的卖单落在临期保护窗口内，后续页仍可能有可成交的卖单。
+            auto* sale = response.add_orders();
+            *sale = ticket(kSale, 150, 1, false);
+            protobuf_from_system_clock(*sale->mutable_valid_end_timestamp(), time_utility::now() + seconds{1});
+            response.set_has_more_data(true);
+          }
+          RPC_RETURN_CODE(0);
+        });
+    const auto& cache = global_matchmaking_manager_test_accessor::products().at(make_key())->no_sales_until;
+    const auto first = publish(test, ticket(kPurchase, 100, 1, true));
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED, first.result_code());
+    CASE_EXPECT_EQ(1U, cache.count(100));
+    const auto incomplete = publish(test, ticket(kPurchase + 1, 200, 1, true));
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED, incomplete.result_code());
+    CASE_EXPECT_EQ(2, fetched);
+    CASE_EXPECT_EQ(0U, cache.count(200));
+    const auto complete = publish(test, ticket(kPurchase + 2, 200, 1, true));
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED, complete.result_code());
+    CASE_EXPECT_EQ(3, fetched);
+    CASE_EXPECT_EQ(1U, cache.size());
+    CASE_EXPECT_EQ(1U, cache.count(200));
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, no_sales_keeps_only_distinct_budget_and_expiry_ranges) {
+  with_market([](atfw::testing::runtime&) {
+    auto& product = *global_matchmaking_manager_test_accessor::products().at(make_key());
+    const auto& cache = product.no_sales_until;
+    const auto now = time_utility::now();
+    product.record_no_sales(300, now, now + seconds{2});
+    product.record_no_sales(100, now, now + seconds{5});
+    product.record_no_sales(200, now, now + seconds{4});
+    product.record_no_sales(150, now, now + seconds{3});
+    CASE_EXPECT_EQ(3U, cache.size());
+    CASE_EXPECT_EQ(0U, cache.count(150));
+    CASE_EXPECT_TRUE(product.is_no_sales_cached(150, now + seconds{3}));
+    CASE_EXPECT_FALSE(product.is_no_sales_cached(150, now + seconds{4}));
+    CASE_EXPECT_TRUE(product.is_no_sales_cached(100, now + seconds{4}));
+
+    // 新记录覆盖 100 和 200，仍需保留预算上限更高的 300。
+    product.record_no_sales(250, now, now + seconds{5});
+    CASE_EXPECT_EQ(2U, cache.size());
+    CASE_EXPECT_EQ(1U, cache.count(250));
+    CASE_EXPECT_EQ(1U, cache.count(300));
+    product.record_no_sales(250, now, now + seconds{6});
+    product.record_no_sales(250, now, now + seconds{3});
+    CASE_EXPECT_TRUE(product.is_no_sales_cached(250, now + seconds{5}));
+    CASE_EXPECT_FALSE(product.is_no_sales_cached(251, now + seconds{2}));
+    product.clear_expired_no_sales(now + seconds{2});
+    CASE_EXPECT_EQ(1U, cache.size());
+    CASE_EXPECT_EQ(1U, cache.count(250));
+    product.record_no_sales(400, now + seconds{6}, now + seconds{6});
+    CASE_EXPECT_TRUE(cache.empty());
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, no_sales_caches_largest_budget_of_pending_batch) {
+  with_market([](atfw::testing::runtime& test) {
+    int fetched = 0;
+    auto fetch = rpc::trade_order::mock::fetch_sales_order(
+        [&](rpc::context&, const atfw::trade::SSTradeOrderFetchSalesOrderReq& request,
+            atfw::trade::SSTradeOrderFetchSalesOrderRsp&) -> rpc::result_code_type {
+          ++fetched;
+          const auto& bounds = request.price_id_bound_info();
+          CASE_EXPECT_EQ(fetched == 1 ? 100 : 300, bounds.bound_max().price());
+          CASE_EXPECT_EQ(fetched == 1 ? 1 : 3, bounds.count());
+          RPC_RETURN_CODE(0);
+        });
+    auto start = [&test](int64_t id, int64_t price, int64_t count) {
+      return test.run_task("purchase", seconds{5}, [id, price, count](rpc::context& ctx) -> rpc::result_code_type {
+        global_matchmaking_manager::publish_request request;
+        *request.mutable_order() = ticket(id, price, count, true);
+        global_matchmaking_manager::publish_response response;
+        const auto result = RPC_AWAIT_CODE_RESULT(
+            global_matchmaking_manager::me()->matchmaking_for_publish_purchase_order(ctx, request, response));
+        CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED, result);
+        CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED, response.result_code());
+        RPC_RETURN_CODE(0);
+      });
+    };
+    // 首个请求等待订单服回包时，后两个请求进入同一批次。
+    const auto first = start(kPurchase, 100, 1);
+    const auto second = start(kPurchase + 1, 200, 1);
+    const auto third = start(kPurchase + 2, 150, 2);
+    for (const auto* task : {&first, &second, &third}) {
+      const auto result = test.wait(*task, seconds{8});
+      CASE_EXPECT_TRUE(result.task_exited);
+      CASE_EXPECT_EQ(0, result.result_code);
+    }
+    CASE_EXPECT_EQ(2, fetched);
+    const auto& cache = global_matchmaking_manager_test_accessor::products().at(make_key())->no_sales_until;
+    CASE_EXPECT_EQ(1U, cache.size());
+    CASE_EXPECT_EQ(1U, cache.count(300));
   });
 }
 

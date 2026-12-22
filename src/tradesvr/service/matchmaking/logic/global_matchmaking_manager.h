@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <absl/container/btree_map.h>
 #include <design_pattern/singleton.h>
 #include <time/jiffies_timer.h>
 
@@ -56,6 +57,8 @@ class global_matchmaking_manager : public atfw::util::design_pattern::singleton<
   struct product_matchmaking_data {
     product_matchmaking_data(product_key product, product_queue& ready_products)
         : key(std::move(product)), ready_position(ready_products.end()) {}
+    bool is_no_sales_cached(int64_t budget, time_point now) const;
+    void record_no_sales(int64_t budget, time_point now, time_point until);
     void clear_expired_no_sales(time_point now);
 
     product_key key;
@@ -68,7 +71,8 @@ class global_matchmaking_manager : public atfw::util::design_pattern::singleton<
     std::shared_ptr<trade_matchmaking::gm_recycle_product> recycle;
     quick_batch pending;
     quick_batch running;
-    std::unordered_map<int64_t, time_point> no_sales_until;
+    // 高预算查空也覆盖低预算。按总预算升序排列时，过期时间严格递减。
+    absl::btree_map<int64_t, time_point> no_sales_until;
     bool seen_in_config = false;
   };
   using product_map = std::unordered_map<product_key, product_pointer, atfw::trade_api::product_key_hash_type,

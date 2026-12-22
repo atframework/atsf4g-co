@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <limits>
 #include <memory>
 
@@ -373,13 +374,36 @@ static rpc::result_code_type quick_purchase_try_lock_ordersvr_prematch_orders(rp
 }
 }  // namespace
 
+bool global_matchmaking_manager::product_matchmaking_data::is_no_sales_cached(int64_t budget, time_point now) const {
+  const auto iter = no_sales_until.lower_bound(budget);
+  return iter != no_sales_until.end() && iter->second > now;
+}
+
+void global_matchmaking_manager::product_matchmaking_data::record_no_sales(int64_t budget, time_point now,
+                                                                           time_point until) {
+  clear_expired_no_sales(now);
+  if (until <= now) {
+    return;
+  }
+  auto next = no_sales_until.lower_bound(budget);
+  if (next != no_sales_until.end() && next->second >= until) {
+    return;
+  }
+
+  // 只删除预算更低且不晚于新记录过期的连续区间。
+  auto first = next;
+  while (first != no_sales_until.begin() && std::prev(first)->second <= until) {
+    --first;
+  }
+  if (first != next) {
+    next = no_sales_until.erase(first, next);
+  }
+  no_sales_until.insert_or_assign(next, budget, until);
+}
+
 void global_matchmaking_manager::product_matchmaking_data::clear_expired_no_sales(time_point now) {
-  for (auto iter = no_sales_until.begin(); iter != no_sales_until.end();) {
-    if (iter->second <= now) {
-      iter = no_sales_until.erase(iter);
-    } else {
-      ++iter;
-    }
+  while (!no_sales_until.empty() && no_sales_until.rbegin()->second <= now) {
+    no_sales_until.erase(std::prev(no_sales_until.end()));
   }
 }
 
@@ -452,10 +476,10 @@ rpc::result_code_type global_matchmaking_manager::quick_purchase_matchmaking_int
     RPC_RETURN_CODE(result);
   }
   if (page.tickets.empty()) {
-    product.clear_expired_no_sales(now);
-    for (const auto* order : purchases) {
-      product.no_sales_until[order->purchase_order().left_price()] =
-          now + protobuf_to_system_clock(settings().quick_purchase_no_sales_wait());
+    // 本页卖单可能全部被临期等条件过滤，只有查完所有分片才能缓存整批的预算上限。
+    if (!page.has_more) {
+      const auto until = now + protobuf_to_system_clock(settings().quick_purchase_no_sales_wait());
+      product.record_no_sales(budget, time_utility::now(), until);
     }
     RPC_RETURN_CODE(kNoMatch);
   }
@@ -503,8 +527,7 @@ rpc::result_code_type global_matchmaking_manager::matchmaking_for_publish_purcha
   info.set_origin_price(meta.purchase_order().left_price());
   info.set_origin_count(meta.purchase_order().left_item_count());
   item->result.set_result_code(kNoMatch);
-  const auto previous = product->no_sales_until.find(info.origin_price());
-  if (!busy() && (previous == product->no_sales_until.end() || previous->second <= time_utility::now())) {
+  if (!busy() && !product->is_no_sales_cached(info.origin_price(), time_utility::now())) {
     const auto result = RPC_AWAIT_CODE_RESULT(quick_purchase_start_matchmaking_task(ctx, *product, item));
     if (result < 0) {
       RPC_RETURN_CODE(result);
