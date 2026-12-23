@@ -1523,7 +1523,7 @@ CASE_TEST(trade_matchmaking, quick_purchase_rechecks_sales_cutoff_after_id_alloc
       time_utility::set_global_now_offset(offset);
       rpc::db::uuid::reset_global_unique_id_pools_for_test();
     });
-    int allocations = 0;
+    uint64_t allocations = 0;
     auto allocator = rpc::db::uuid_allocator::mock::inc_field_auto_inc_id(
         [&](rpc::context&, const PROJECT_NAMESPACE_ID::table_uuid_allocator& request, uint64_t& value,
             rpc::unit_test::db_mock_meta&) -> rpc::result_code_type {
