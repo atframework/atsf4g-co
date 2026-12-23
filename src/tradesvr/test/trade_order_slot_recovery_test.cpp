@@ -67,7 +67,9 @@
 #include "logic/action/task_action_trade_gm_set.h"
 #include "logic/global_order_manager.h"
 
-class trade_order_slot_recovery_test {
+// Local (hidden) like global_order_manager and the other types its coroutine frames hold: GCC reports lambdas and
+// coroutine frames of a default-visibility class that have hidden-visibility fields (-Wattributes).
+class ATFW_UTIL_SYMBOL_LOCAL trade_order_slot_recovery_test {
  public:
   static void reload_onsale_price_rules() { global_order_manager::me()->reload_onsale_price_rules(); }
 
@@ -2908,94 +2910,93 @@ CASE_TEST(trade_order, replayed_publish_keeps_cancelled_sale_after_slot_reload) 
 
 CASE_TEST(trade_order, detail_read_timeout_keeps_batch_usable_and_allows_reload) {
   constexpr int32_t area = 32;
-  run_order_case(area, atfw::trade::DTradeOrderTicketMeta::kSalesOrder,
-                 [](rpc::context& ctx, atfw::testing::runtime& runtime) -> rpc::result_code_type {
-                   constexpr int64_t unavailable_id = 3101;
-                   constexpr int64_t available_id = 3102;
-                   const auto server = logic_config::me()->get_local_server_id();
-                   auto unavailable = make_sale(ctx, area, unavailable_id, 80);
-                   auto available = make_sale(ctx, area, available_id, 96);
-                   unavailable.set_ticket_state(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_TRADING);
-                   auto result = RPC_AWAIT_CODE_RESULT(seed_order(ctx, unavailable, kOrderProduct, 5));
-                   if (result < 0) RPC_RETURN_CODE(result);
-                   result = RPC_AWAIT_CODE_RESULT(publish_sale(ctx, available));
-                   if (result < 0) RPC_RETURN_CODE(result);
+  run_order_case(
+      area, atfw::trade::DTradeOrderTicketMeta::kSalesOrder,
+      [](rpc::context& ctx, atfw::testing::runtime& runtime) -> rpc::result_code_type {
+        constexpr int64_t unavailable_id = 3101;
+        constexpr int64_t available_id = 3102;
+        const auto server = logic_config::me()->get_local_server_id();
+        auto unavailable = make_sale(ctx, area, unavailable_id, 80);
+        auto available = make_sale(ctx, area, available_id, 96);
+        unavailable.set_ticket_state(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_TRADING);
+        auto result = RPC_AWAIT_CODE_RESULT(seed_order(ctx, unavailable, kOrderProduct, 5));
+        if (result < 0) RPC_RETURN_CODE(result);
+        result = RPC_AWAIT_CODE_RESULT(publish_sale(ctx, available));
+        if (result < 0) RPC_RETURN_CODE(result);
 
-                   auto missing = order_key(unavailable);
-                   missing.set_trade_order_ticket_id(3103);
-                   atfw::trade::SSTradeOrderGetOrderReq get_missing;
-                   *get_missing.add_ticket_key() = missing;
-                   atfw::trade::SSTradeOrderGetOrderRsp missing_response;
-                   constexpr int32_t not_found = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_NOT_FOUND;
-                   result =
-                       RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, get_missing, missing_response));
-                   CASE_EXPECT_EQ(not_found, result);
+        auto missing = order_key(unavailable);
+        missing.set_trade_order_ticket_id(3103);
+        atfw::trade::SSTradeOrderGetOrderReq get_missing;
+        *get_missing.add_ticket_key() = missing;
+        atfw::trade::SSTradeOrderGetOrderRsp missing_response;
+        constexpr int32_t not_found = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_TICKET_NOT_FOUND;
+        result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, get_missing, missing_response));
+        CASE_EXPECT_EQ(not_found, result);
 
-                   auto timeout = runtime.db().mock_table("table_trade_order_ticket_detail");
-                   timeout.on(atfw::testing::mock_db::op_type::kv_get_all, [](atfw::testing::db_table_context& call) {
-                     call.return_code = PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT;
-                     return true;
-                   });
-                   atfw::trade::SSTradeOrderGetOrderReq get;
-                   *get.add_ticket_key() = order_key(unavailable);
-                   *get.add_ticket_key() = order_key(available);
-                   atfw::trade::SSTradeOrderGetOrderRsp details;
-                   result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, get, details));
-                   CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT, result);
-                   CASE_EXPECT_EQ(result, details.result_code());
-                   CASE_EXPECT_TRUE(details.not_found_ticket_key().empty());
-                   CASE_EXPECT_EQ(1, details.order_detail_size());
-                   if (details.order_detail_size() == 1) {
-                     CASE_EXPECT_EQ(available_id, details.order_detail(0).meta().trade_order_ticket_id());
-                   }
+        auto timeout = runtime.db().mock_table("table_trade_order_ticket_detail");
+        timeout.on(atfw::testing::mock_db::op_type::kv_get_all, [](atfw::testing::db_table_context& call) {
+          call.return_code = PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT;
+          return true;
+        });
+        atfw::trade::SSTradeOrderGetOrderReq get;
+        *get.add_ticket_key() = order_key(unavailable);
+        *get.add_ticket_key() = order_key(available);
+        atfw::trade::SSTradeOrderGetOrderRsp details;
+        result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, get, details));
+        CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT, result);
+        CASE_EXPECT_EQ(result, details.result_code());
+        CASE_EXPECT_TRUE(details.not_found_ticket_key().empty());
+        CASE_EXPECT_EQ(1, details.order_detail_size());
+        if (details.order_detail_size() == 1) {
+          CASE_EXPECT_EQ(available_id, details.order_detail(0).meta().trade_order_ticket_id());
+        }
 
-                   auto mixed = get;
-                   *mixed.add_ticket_key() = missing;
-                   for (int32_t expected : {not_found, int32_t{PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT}}) {
-                     atfw::trade::SSTradeOrderGetOrderRsp response;
-                     result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, mixed, response));
-                     CASE_EXPECT_EQ(expected, result);
-                     CASE_EXPECT_EQ(expected, response.result_code());
-                     CASE_EXPECT_EQ(1, response.order_detail_size());
-                     if (response.order_detail_size() == 1) {
-                       CASE_EXPECT_EQ(available_id, response.order_detail(0).meta().trade_order_ticket_id());
-                     }
-                     CASE_EXPECT_EQ(1, response.not_found_ticket_key_size());
-                     if (response.not_found_ticket_key_size() == 1) {
-                       CASE_EXPECT_EQ(missing.trade_order_ticket_id(),
-                                      response.not_found_ticket_key(0).trade_order_ticket_id());
-                     }
-                     mixed.mutable_ticket_key()->SwapElements(0, 2);
-                   }
-                   timeout.reset();
+        auto mixed = get;
+        *mixed.add_ticket_key() = missing;
+        for (int32_t expected : {not_found, int32_t{PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT}}) {
+          atfw::trade::SSTradeOrderGetOrderRsp response;
+          result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, mixed, response));
+          CASE_EXPECT_EQ(expected, result);
+          CASE_EXPECT_EQ(expected, response.result_code());
+          CASE_EXPECT_EQ(1, response.order_detail_size());
+          if (response.order_detail_size() == 1) {
+            CASE_EXPECT_EQ(available_id, response.order_detail(0).meta().trade_order_ticket_id());
+          }
+          CASE_EXPECT_EQ(1, response.not_found_ticket_key_size());
+          if (response.not_found_ticket_key_size() == 1) {
+            CASE_EXPECT_EQ(missing.trade_order_ticket_id(), response.not_found_ticket_key(0).trade_order_ticket_id());
+          }
+          mixed.mutable_ticket_key()->SwapElements(0, 2);
+        }
+        timeout.reset();
 
-                   details.Clear();
-                   result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, get, details));
-                   if (result < 0) RPC_RETURN_CODE(result);
-                   CASE_EXPECT_TRUE(details.not_found_ticket_key().empty());
-                   CASE_EXPECT_EQ(2, details.order_detail_size());
-                   if (details.order_detail_size() == 2) {
-                     CASE_EXPECT_EQ(unavailable_id, details.order_detail(0).meta().trade_order_ticket_id());
-                     CASE_EXPECT_EQ(80, details.order_detail(0).meta().sales_order().unit_price());
-                     CASE_EXPECT_EQ(available_id, details.order_detail(1).meta().trade_order_ticket_id());
-                   }
+        details.Clear();
+        result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, get, details));
+        if (result < 0) RPC_RETURN_CODE(result);
+        CASE_EXPECT_TRUE(details.not_found_ticket_key().empty());
+        CASE_EXPECT_EQ(2, details.order_detail_size());
+        if (details.order_detail_size() == 2) {
+          CASE_EXPECT_EQ(unavailable_id, details.order_detail(0).meta().trade_order_ticket_id());
+          CASE_EXPECT_EQ(80, details.order_detail(0).meta().sales_order().unit_price());
+          CASE_EXPECT_EQ(available_id, details.order_detail(1).meta().trade_order_ticket_id());
+        }
 
-                   atfw::trade::SSTradeOrderFetchSalesOrderReq fetch;
-                   *fetch.mutable_product_key() = unavailable.trade_product_key();
-                   fetch.add_slot_ids(kOrderSlot);
-                   fetch.mutable_price_id_bound_info()->set_count(3);
-                   atfw::trade::SSTradeOrderFetchSalesOrderRsp page;
-                   result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_sales_order(ctx, server, fetch, page));
-                   if (result < 0) RPC_RETURN_CODE(result);
-                   CASE_EXPECT_EQ(0, page.result_code());
-                   CASE_EXPECT_FALSE(page.has_more_data());
-                   CASE_EXPECT_EQ(2, page.orders_size());
-                   if (page.orders_size() == 2) {
-                     CASE_EXPECT_EQ(unavailable_id, page.orders(0).trade_order_ticket_id());
-                     CASE_EXPECT_EQ(available_id, page.orders(1).trade_order_ticket_id());
-                   }
-                   RPC_RETURN_CODE(0);
-                 });
+        atfw::trade::SSTradeOrderFetchSalesOrderReq fetch;
+        *fetch.mutable_product_key() = unavailable.trade_product_key();
+        fetch.add_slot_ids(kOrderSlot);
+        fetch.mutable_price_id_bound_info()->set_count(3);
+        atfw::trade::SSTradeOrderFetchSalesOrderRsp page;
+        result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_sales_order(ctx, server, fetch, page));
+        if (result < 0) RPC_RETURN_CODE(result);
+        CASE_EXPECT_EQ(0, page.result_code());
+        CASE_EXPECT_FALSE(page.has_more_data());
+        CASE_EXPECT_EQ(2, page.orders_size());
+        if (page.orders_size() == 2) {
+          CASE_EXPECT_EQ(unavailable_id, page.orders(0).trade_order_ticket_id());
+          CASE_EXPECT_EQ(available_id, page.orders(1).trade_order_ticket_id());
+        }
+        RPC_RETURN_CODE(0);
+      });
 }
 
 CASE_TEST(trade_order, owner_heartbeat_keeps_batch_usable_after_detail_timeout) {
@@ -4395,78 +4396,76 @@ CASE_TEST(trade_order, oversized_order_detail_stops_retrying_after_save_budget) 
 
 CASE_TEST(trade_order, sales_price_cursor_keeps_equal_price_orders_in_range) {
   constexpr int32_t area = 27;
-  run_order_case(area, atfw::trade::DTradeOrderTicketMeta::kSalesOrder,
-                 [](rpc::context& ctx, atfw::testing::runtime&) -> rpc::result_code_type {
-                   constexpr int64_t first = 2502;
-                   constexpr int64_t second = 2503;
-                   constexpr int64_t stop = 2504;
-                   constexpr int64_t price = 100;
-                   const auto server = logic_config::me()->get_local_server_id();
-                   for (const auto id : {2505, 2501, 2504, 2502, 2503}) {
-                     const auto unit_price = id < first ? price - 1 : id > stop ? price + 1 : price;
-                     const auto sale = make_sale(ctx, area, id, unit_price);
-                     const auto result = RPC_AWAIT_CODE_RESULT(publish_sale(ctx, sale));
-                     if (result < 0) RPC_RETURN_CODE(result);
-                   }
+  run_order_case(
+      area, atfw::trade::DTradeOrderTicketMeta::kSalesOrder,
+      [](rpc::context& ctx, atfw::testing::runtime&) -> rpc::result_code_type {
+        constexpr int64_t first = 2502;
+        constexpr int64_t second = 2503;
+        constexpr int64_t stop = 2504;
+        constexpr int64_t price = 100;
+        const auto server = logic_config::me()->get_local_server_id();
+        for (const auto id : {2505, 2501, 2504, 2502, 2503}) {
+          const auto unit_price = id < first ? price - 1 : id > stop ? price + 1 : price;
+          const auto sale = make_sale(ctx, area, id, unit_price);
+          const auto result = RPC_AWAIT_CODE_RESULT(publish_sale(ctx, sale));
+          if (result < 0) RPC_RETURN_CODE(result);
+        }
 
-                   atfw::trade::SSTradeOrderFetchSalesOrderReq request;
-                   auto* product = request.mutable_product_key();
-                   product->set_area_code(area);
-                   product->set_trade_market_id(kOrderMarket);
-                   product->set_trade_product_id(kOrderProduct);
-                   request.add_slot_ids(kOrderSlot);
-                   auto* range = request.mutable_price_id_bound_info();
-                   range->set_count(1);
-                   range->mutable_bound_min()->set_price(price);
-                   range->mutable_bound_max()->set_price(price);
-                   range->mutable_bound_max()->set_trade_order_ticket_id(stop);
+        atfw::trade::SSTradeOrderFetchSalesOrderReq request;
+        auto* product = request.mutable_product_key();
+        product->set_area_code(area);
+        product->set_trade_market_id(kOrderMarket);
+        product->set_trade_product_id(kOrderProduct);
+        request.add_slot_ids(kOrderSlot);
+        auto* range = request.mutable_price_id_bound_info();
+        range->set_count(1);
+        range->mutable_bound_min()->set_price(price);
+        range->mutable_bound_max()->set_price(price);
+        range->mutable_bound_max()->set_trade_order_ticket_id(stop);
 
-                   for (const auto id : {first, second, stop}) {
-                     range->mutable_bound_min()->set_trade_order_ticket_id(id);
-                     atfw::trade::SSTradeOrderFetchSalesOrderRsp page;
-                     const auto result =
-                         RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_sales_order(ctx, server, request, page));
-                     if (result < 0) RPC_RETURN_CODE(result);
-                     CASE_EXPECT_EQ(0, page.result_code());
-                     CASE_EXPECT_EQ(id == stop ? 0 : 1, page.orders_size());
-                     CASE_EXPECT_EQ(id == first, page.has_more_data());
-                     if (page.orders_size() == 1) {
-                       CASE_EXPECT_EQ(id, page.orders(0).trade_order_ticket_id());
-                       CASE_EXPECT_EQ(price, page.orders(0).sales_order().unit_price());
-                     }
-                   }
-                   request.add_slot_ids(kOrderSlot);
-                   range->mutable_bound_min()->set_trade_order_ticket_id(first);
-                   range->set_count(2);
-                   atfw::trade::SSTradeOrderFetchSalesOrderRsp repeated;
-                   const auto result =
-                       RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_sales_order(ctx, server, request, repeated));
-                   if (result < 0) {
-                     RPC_RETURN_CODE(result);
-                   }
-                   CASE_EXPECT_EQ(0, repeated.result_code());
-                   CASE_EXPECT_FALSE(repeated.has_more_data());
-                   CASE_EXPECT_EQ(2, repeated.orders_size());
-                   if (repeated.orders_size() == 2) {
-                     CASE_EXPECT_EQ(first, repeated.orders(0).trade_order_ticket_id());
-                     CASE_EXPECT_EQ(second, repeated.orders(1).trade_order_ticket_id());
-                   }
-                   // 未加载的分片先返回，后面的就绪分片仍应提供可用卖单。
-                   request.clear_slot_ids();
-                   request.add_slot_ids(kOrderSlot + 1);
-                   request.add_slot_ids(kOrderSlot);
-                   atfw::trade::SSTradeOrderFetchSalesOrderRsp partial;
-                   CASE_EXPECT_EQ(
-                       0, RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_sales_order(ctx, server, request, partial)));
-                   CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY, partial.result_code());
-                   CASE_EXPECT_FALSE(partial.has_more_data());
-                   CASE_EXPECT_EQ(2, partial.orders_size());
-                   if (partial.orders_size() == 2) {
-                     CASE_EXPECT_EQ(first, partial.orders(0).trade_order_ticket_id());
-                     CASE_EXPECT_EQ(second, partial.orders(1).trade_order_ticket_id());
-                   }
-                   RPC_RETURN_CODE(0);
-                 });
+        for (const auto id : {first, second, stop}) {
+          range->mutable_bound_min()->set_trade_order_ticket_id(id);
+          atfw::trade::SSTradeOrderFetchSalesOrderRsp page;
+          const auto result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_sales_order(ctx, server, request, page));
+          if (result < 0) RPC_RETURN_CODE(result);
+          CASE_EXPECT_EQ(0, page.result_code());
+          CASE_EXPECT_EQ(id == stop ? 0 : 1, page.orders_size());
+          CASE_EXPECT_EQ(id == first, page.has_more_data());
+          if (page.orders_size() == 1) {
+            CASE_EXPECT_EQ(id, page.orders(0).trade_order_ticket_id());
+            CASE_EXPECT_EQ(price, page.orders(0).sales_order().unit_price());
+          }
+        }
+        request.add_slot_ids(kOrderSlot);
+        range->mutable_bound_min()->set_trade_order_ticket_id(first);
+        range->set_count(2);
+        atfw::trade::SSTradeOrderFetchSalesOrderRsp repeated;
+        const auto result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_sales_order(ctx, server, request, repeated));
+        if (result < 0) {
+          RPC_RETURN_CODE(result);
+        }
+        CASE_EXPECT_EQ(0, repeated.result_code());
+        CASE_EXPECT_FALSE(repeated.has_more_data());
+        CASE_EXPECT_EQ(2, repeated.orders_size());
+        if (repeated.orders_size() == 2) {
+          CASE_EXPECT_EQ(first, repeated.orders(0).trade_order_ticket_id());
+          CASE_EXPECT_EQ(second, repeated.orders(1).trade_order_ticket_id());
+        }
+        // 未加载的分片先返回，后面的就绪分片仍应提供可用卖单。
+        request.clear_slot_ids();
+        request.add_slot_ids(kOrderSlot + 1);
+        request.add_slot_ids(kOrderSlot);
+        atfw::trade::SSTradeOrderFetchSalesOrderRsp partial;
+        CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_sales_order(ctx, server, request, partial)));
+        CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY, partial.result_code());
+        CASE_EXPECT_FALSE(partial.has_more_data());
+        CASE_EXPECT_EQ(2, partial.orders_size());
+        if (partial.orders_size() == 2) {
+          CASE_EXPECT_EQ(first, partial.orders(0).trade_order_ticket_id());
+          CASE_EXPECT_EQ(second, partial.orders(1).trade_order_ticket_id());
+        }
+        RPC_RETURN_CODE(0);
+      });
 }
 
 CASE_TEST(trade_order, recovered_sales_respect_effective_and_expiration_times) {
@@ -6863,12 +6862,12 @@ CASE_TEST(trade_order, prepared_sale_decisions_survive_slot_reload) {
 
         atfw::trade::SSTradeOrderGetOrderReq get;
         *get.add_ticket_key() = key;
-        atfw::trade::SSTradeOrderGetOrderRsp result;
+        atfw::trade::SSTradeOrderGetOrderRsp get_order_response;
         CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::err::EN_SYS_UNPACK,
-                       RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, get, result)));
-        CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::err::EN_SYS_UNPACK, result.result_code());
-        CASE_EXPECT_TRUE(result.order_detail().empty());
-        CASE_EXPECT_TRUE(result.not_found_ticket_key().empty());
+                       RPC_AWAIT_CODE_RESULT(rpc::trade_order::get_order(ctx, server, get, get_order_response)));
+        CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::err::EN_SYS_UNPACK, get_order_response.result_code());
+        CASE_EXPECT_TRUE(get_order_response.order_detail().empty());
+        CASE_EXPECT_TRUE(get_order_response.not_found_ticket_key().empty());
 
         storage->set_value(transaction_bytes);
         status = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_order_ticket_detail::partly_save_mutable_data(
@@ -8635,8 +8634,8 @@ void check_recovered_purchase_guid_split(int32_t area, purchase_retry_action act
               ++key_attempts;
               if (!allow_confirmation_key) RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT);
               if (pause_allocation) {
-                const auto result = RPC_AWAIT_CODE_RESULT(pending_allocation.hold(allocation_ctx));
-                if (result < 0) RPC_RETURN_CODE(result);
+                const auto hold_result = RPC_AWAIT_CODE_RESULT(pending_allocation.hold(allocation_ctx));
+                if (hold_result < 0) RPC_RETURN_CODE(hold_result);
               }
               value = 1;
               RPC_RETURN_CODE(0);
@@ -9496,8 +9495,9 @@ CASE_TEST(trade_order, auction_saves_new_bid_after_previous_bid_write_loses_repl
     lose_reply.reset();
     const auto first_event_id = ticket->get_last_event_id();
     const auto& subscribers_at_timeout = committed.order_detail_unstable().subscriber();
-    CASE_EXPECT_EQ(1, std::count_if(subscribers_at_timeout.begin(), subscribers_at_timeout.end(),
-                                    [](const auto& sub) { return sub.user_key().user_id() == first_bidder; }));
+    CASE_EXPECT_EQ(1,
+                   std::count_if(subscribers_at_timeout.begin(), subscribers_at_timeout.end(),
+                                 [first_bidder](const auto& sub) { return sub.user_key().user_id() == first_bidder; }));
 
     const auto reads = runtime.db().calls(table, operation::kv_get_all);
     atfw::trade::SSTradeOrderPublishBidOrderRsp next_response;
@@ -9519,10 +9519,12 @@ CASE_TEST(trade_order, auction_saves_new_bid_after_previous_bid_write_loses_repl
     const auto& detail = saved.order_ticket_data_mutable();
     CASE_EXPECT_TRUE(detail.confirmation().empty());
     CASE_EXPECT_EQ(next_bid_id, detail.meta().auction_order().bid_order_meta().bid_trade_order_ticket_id());
-    CASE_EXPECT_EQ(0, std::count_if(saved.subscriber().begin(), saved.subscriber().end(),
-                                    [](const auto& sub) { return sub.user_key().user_id() == first_bidder; }));
-    CASE_EXPECT_EQ(1, std::count_if(saved.subscriber().begin(), saved.subscriber().end(),
-                                    [](const auto& sub) { return sub.user_key().user_id() == next_bidder; }));
+    CASE_EXPECT_EQ(0,
+                   std::count_if(saved.subscriber().begin(), saved.subscriber().end(),
+                                 [first_bidder](const auto& sub) { return sub.user_key().user_id() == first_bidder; }));
+    CASE_EXPECT_EQ(1,
+                   std::count_if(saved.subscriber().begin(), saved.subscriber().end(),
+                                 [next_bidder](const auto& sub) { return sub.user_key().user_id() == next_bidder; }));
     std::vector<std::pair<int64_t, int64_t>> bids;
     for (const auto& event : saved.event_logs()) {
       if (event.has_auction())
@@ -10735,9 +10737,9 @@ void run_auction_bidder_replacement(auction_bidder_replacement_outcome outcome) 
             CASE_EXPECT_FALSE(push.data().has_snapshot());
             for (const auto& event : push.data().event_data()) {
               if (event.has_auction() && event.auction().bid_meta().bid_trade_order_ticket_id() == buyout_bid_id) {
-                outbid_events +=
-                    static_cast<int>(std::count_if(push.user_keys().begin(), push.user_keys().end(),
-                                                   [](const auto& user) { return user.user_id() == current_bidder; }));
+                outbid_events += static_cast<int>(
+                    std::count_if(push.user_keys().begin(), push.user_keys().end(),
+                                  [current_bidder](const auto& user) { return user.user_id() == current_bidder; }));
               }
               const bool terminal =
                   event.has_state() && event.state().state() == atfw::trade::EN_TRADE_ORDER_TICKET_STATE_CONFIRMATION;

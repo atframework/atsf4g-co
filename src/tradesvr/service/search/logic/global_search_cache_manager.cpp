@@ -3549,10 +3549,10 @@ mutable_query_standard_price_cache_from_view_set(
 
           owner->erase(iter_k);
 
-          const auto& with_view = key.filter;
+          const auto& inner_with_view = key.filter;
           FWLOGDEBUG("group {} query standard price remove view cache {}:{}:{} @{}", inner_group_id,
-                     with_view.get_area_code(), static_cast<int32_t>(with_view.get_order_type()),
-                     with_view.get_label_view().get_search_rule().trade_market_id(),
+                     inner_with_view.get_area_code(), static_cast<int32_t>(inner_with_view.get_order_type()),
+                     inner_with_view.get_label_view().get_search_rule().trade_market_id(),
                      reinterpret_cast<const void*>(ptr.get()));
           return true;
         },
