@@ -444,6 +444,38 @@ CASE_TEST(trade_matchmaking, failed_preorder_start_during_stop_does_not_retain_p
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, tick_releases_preorder_timer_after_discovery_rebuild) {
+  with_market([](atfw::testing::runtime& test) {
+    using access = global_matchmaking_manager_test_accessor;
+    const auto product = access::products().at(make_key());
+    const auto local = logic_config::me()->get_local_server_id();
+    CASE_EXPECT_EQ(local, product->main_node_id);
+    CASE_EXPECT_TRUE(product->recycle != nullptr);
+    CASE_EXPECT_EQ(1U, access::ready_products().size());
+
+    test.discovery().remove_node(local);
+    constexpr uint64_t replacement = 0x11000903;
+    atfw::testing::mock_node node;
+    node.set_id(replacement)
+        .set_name("replacement")
+        .set_type_id(config_types::logic_discovery_selector_cfg::kTradesvrMatchmakingFieldNumber)
+        .set_type_name("tradesvr-matchmaking")
+        .set_zone_id(1)
+        .add_label("hpa_scaling_ready", "1");
+    CASE_EXPECT_TRUE(test.discovery().add_node(node) != nullptr);
+    reload_market_discovery();
+    const auto offset = time_utility::get_global_now_offset();
+    auto restore = gsl::finally([offset] { time_utility::set_global_now_offset(offset); });
+    time_utility::set_global_now_offset(offset + seconds{2});
+    global_matchmaking_manager::me()->tick();
+    CASE_EXPECT_EQ(replacement, product->main_node_id);
+    CASE_EXPECT_TRUE(product->recycle == nullptr);
+    CASE_EXPECT_TRUE(access::ready_products().empty());
+    CASE_EXPECT_EQ(0U, access::timers().size());
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_matchmaking, reload_detaches_timer_when_main_node_is_lost) {
   with_market([](atfw::testing::runtime& test) {
     using access = global_matchmaking_manager_test_accessor;
@@ -571,6 +603,41 @@ CASE_TEST(trade_matchmaking, no_sales_does_not_cover_higher_budgets_or_incomplet
     CASE_EXPECT_EQ(3, fetched);
     CASE_EXPECT_EQ(1U, cache.size());
     CASE_EXPECT_EQ(1U, cache.count(200));
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, incomplete_empty_sales_query_visits_other_nodes_and_retries_immediately) {
+  with_market([](atfw::testing::runtime& test) {
+    atfw::testing::mock_node extra;
+    extra.set_id(0x11000904)
+        .set_name("other-orders")
+        .set_type_id(config_types::logic_discovery_selector_cfg::kTradesvrOrderFieldNumber)
+        .set_type_name("tradesvr-order")
+        .set_zone_id(1)
+        .add_label("hpa_scaling_ready", "1");
+    CASE_EXPECT_TRUE(test.discovery().add_node(extra) != nullptr);
+    reload_market_discovery();
+    logic_config::me()->mutable_logic_cfg()->mutable_trade()->set_sales_order_slot_count(32);
+    int fetched = 0;
+    auto fetch = rpc::trade_order::mock::fetch_sales_order(
+        [&](rpc::context&, const atfw::trade::SSTradeOrderFetchSalesOrderReq& request,
+            atfw::trade::SSTradeOrderFetchSalesOrderRsp& response) -> rpc::result_code_type {
+          CASE_EXPECT_GT(request.slot_ids_size(), 0);
+          if (++fetched == 1) {
+            response.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY);
+          }
+          RPC_RETURN_CODE(0);
+        });
+    const auto& cache = global_matchmaking_manager_test_accessor::products().at(make_key())->no_sales_until;
+    const auto partial = publish(test, ticket(kPurchase, 100, 1, true));
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY, partial.result_code());
+    CASE_EXPECT_EQ(2, fetched);
+    CASE_EXPECT_TRUE(cache.empty());
+    const auto complete = publish(test, ticket(kPurchase + 1, 100, 1, true));
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED, complete.result_code());
+    CASE_EXPECT_EQ(4, fetched);
+    CASE_EXPECT_EQ(1U, cache.count(100));
   });
 }
 
@@ -1057,7 +1124,18 @@ static void check_quick_purchase(const atfw::trade::SSMatchMakingPublishFixedPur
   }
 }
 
-static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario scenario) {
+template <class Response>
+static void check_fetch_slots(int slot_count, bool incomplete, Response& response) {
+  CASE_EXPECT_EQ(incomplete ? 2 : 1, slot_count);
+  if (incomplete) {
+    response.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY);
+  }
+}
+
+enum class unavailable_slot { none, sales, purchase };
+
+static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario scenario,
+                                unavailable_slot unavailable = unavailable_slot::none) {
   const bool purchase_lock_failed = scenario == trade_scenario::purchase_lock_failed;
   const bool replica = scenario == trade_scenario::replica || purchase_lock_failed;
   const bool main_preorder = scenario == trade_scenario::main_preorder;
@@ -1112,7 +1190,7 @@ static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario sce
       [&](rpc::context&, const atfw::trade::SSTradeOrderFetchSalesOrderReq& request,
           atfw::trade::SSTradeOrderFetchSalesOrderRsp& response) -> rpc::result_code_type {
         ++sales_fetches;
-        CASE_EXPECT_EQ(1, request.slot_ids_size());
+        check_fetch_slots(request.slot_ids_size(), unavailable == unavailable_slot::sales, response);
         CASE_EXPECT_EQ(kProduct, request.product_key().trade_product_id());
         CASE_EXPECT_EQ(logic_config::me()->get_local_server_id(), request.check_fetch_lock().lock_by_server_id());
         if (replica) {
@@ -1143,6 +1221,7 @@ static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario sce
       [&](rpc::context&, const atfw::trade::SSTradeOrderFetchPurchaseOrderReq& request,
           atfw::trade::SSTradeOrderFetchPurchaseOrderRsp& response) -> rpc::result_code_type {
         ++purchase_fetches;
+        check_fetch_slots(request.slot_ids_size(), unavailable == unavailable_slot::purchase, response);
         CASE_EXPECT_EQ(static_cast<uint32_t>(trade_matchmaking::lock_type::preorder_purchase),
                        request.check_fetch_lock().lock_type());
         if (price_range) {
@@ -1404,6 +1483,14 @@ static void run_trade(trade_scenario scenario) {
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, quick_purchase_commits_ready_sales_from_incomplete_page) {
+  with_market([](atfw::testing::runtime& test) {
+    logic_config::me()->mutable_logic_cfg()->mutable_trade()->set_sales_order_slot_count(2);
+    run_trade_in_market(test, trade_scenario::quick, unavailable_slot::sales);
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_matchmaking, quick_purchase_commits_both_tickets) { run_trade(trade_scenario::quick); }
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_matchmaking, stop_drains_transaction_and_releases_locks) {
@@ -1494,8 +1581,8 @@ CASE_TEST(trade_matchmaking, replica_serializes_same_product_batches_and_release
       false);
 }
 
-static void check_forward_to_next_replica(bool wrap_around) {
-  with_market([wrap_around](atfw::testing::runtime& test) {
+static void check_forward_to_next_replica(bool wrap_around, bool incomplete = false) {
+  with_market([wrap_around, incomplete](atfw::testing::runtime& test) {
     const auto local = logic_config::me()->get_local_server_id();
     auto add_replica = [&](uint64_t id, gsl::string_view name, int32_t pod) {
       atfw::testing::mock_node replica;
@@ -1527,7 +1614,10 @@ static void check_forward_to_next_replica(bool wrap_around) {
       return;
     }
     const auto next = wrap_around ? local - 1 : local + 1;
-    test.ss().expect(methods::get_full_name_of_matchmaking_main_notify_replicated()).to_node(next).times(1);
+    test.ss()
+        .expect(methods::get_full_name_of_matchmaking_main_notify_replicated())
+        .to_node(next)
+        .times(incomplete ? 0 : 1);
     int notifications = 0;
     auto notify = rpc::trade_matchmaking::mock::matchmaking_main_notify_replicated(
         [&](rpc::context&, const atfw::trade::SSMatchMakingNotifyProductReplicatedProcessReq& request,
@@ -1541,10 +1631,19 @@ static void check_forward_to_next_replica(bool wrap_around) {
           CASE_EXPECT_EQ(kPurchase, request.purchase_order_bound().trade_order_ticket_id());
           RPC_RETURN_CODE(0);
         });
-    run_trade_in_market(test, trade_scenario::main_preorder);
-    CASE_EXPECT_EQ(1, notifications);
+    if (incomplete) {
+      logic_config::me()->mutable_logic_cfg()->mutable_trade()->set_purchase_order_slot_count(2);
+    }
+    run_trade_in_market(test, trade_scenario::main_preorder,
+                        incomplete ? unavailable_slot::purchase : unavailable_slot::none);
+    CASE_EXPECT_EQ(incomplete ? 0 : 1, notifications);
   });
 }
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, preorder_commits_ready_buyers_without_forwarding_an_incomplete_cursor) {
+  check_forward_to_next_replica(false, true);
+}
+
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_matchmaking, main_forwards_next_page_to_lower_id_replica) { check_forward_to_next_replica(true); }
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)

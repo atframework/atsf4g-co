@@ -1394,6 +1394,15 @@ CASE_TEST(trade_index, delayed_order_slot_cannot_roll_back_a_corrected_price) {
       summary.mutable_total_standard_price()->set_standard_price(value);
       primary.merge_order_slot(detail);
     };
+    // 首次结算前，其他分片可能仍在使用配置默认价。
+    apply(cycle, 0, 0, 80);
+    apply(cycle, 0, 1, 97);
+    apply(cycle, 1, 0, 80);
+    atfw::trade::trade_product_distribution_summary first;
+    primary.dump(first, true, true, cycle);
+    CASE_EXPECT_EQ(97, first.price_pool().standard_price());
+    CASE_EXPECT_EQ(2, first.summary_deal_stat().deal_count());
+
     apply(cycle, 0, 11, 97);
     apply(cycle, 0, 13, 103);
     // 同价也要记录新版本。另一分片的新成交仍需合并，但不能回退价格。
@@ -2215,6 +2224,13 @@ CASE_TEST(trade_index, replica_prefers_ready_cycles_and_compares_versions_within
     product.merge_order_slot(repeated);
     const auto* pool = product.get_price_pool_standard_price_info(kCurrent);
     CASE_EXPECT_TRUE(pool && pool->standard_price() == kStandardPrice);
+    auto stale = summary(now, 1, true);
+    stale.mutable_price_pool()->mutable_timestamp()->set_seconds(now);
+    stale.mutable_price_pool()->set_standard_price(kStandardPrice + 2);
+    product.merge_order_slot(stale);
+    product.dump(basic);
+    CASE_EXPECT_EQ(kStandardPrice, basic.standard_price());
+    CASE_EXPECT_EQ(2, basic.summary_version());
     repeated.set_summary_version(3);
     repeated.clear_summary_price_ranges();
     product.merge_order_slot(repeated);

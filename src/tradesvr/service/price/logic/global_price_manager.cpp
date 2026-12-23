@@ -551,6 +551,19 @@ rpc::result_code_type global_price_manager::settle(rpc::context& ctx, const pric
   if (last_cycle > current || !is_owner()) {
     RPC_RETURN_CODE(kUnavailable);
   }
+  // 按本次解析分片时的路由检查。收集成交和写库都会让出执行权，订单分片可能在下次 tick 前已切主。
+  auto* module = logic_server_last_common_module();
+  if (module == nullptr) {
+    RPC_RETURN_CODE(kUnavailable);
+  }
+  const auto nodes = module->get_discovery_index_by_type(selector::kTradesvrOrderFieldNumber);
+  const auto version = module->get_service_discovery_version(selector::kTradesvrOrderFieldNumber);
+  auto routes_current = [&] {
+    auto* discovery = logic_server_last_common_module();
+    return is_owner() && discovery != nullptr &&
+           nodes == discovery->get_discovery_index_by_type(selector::kTradesvrOrderFieldNumber) &&
+           version == discovery->get_service_discovery_version(selector::kTradesvrOrderFieldNumber);
+  };
   std::vector<order_slot> slots;
   if (!get_order_slots(key, slots)) {
     RPC_RETURN_CODE(kUnavailable);
@@ -571,7 +584,7 @@ rpc::result_code_type global_price_manager::settle(rpc::context& ctx, const pric
         RPC_RETURN_CODE(result);
       }
     }
-    if (!is_owner()) {
+    if (!routes_current()) {
       RPC_RETURN_CODE(kUnavailable);
     }
     const int64_t previous = latest == nullptr ? 0 : latest->total_standard_price().standard_price();
@@ -600,7 +613,7 @@ rpc::result_code_type global_price_manager::settle(rpc::context& ctx, const pric
       RPC_RETURN_CODE(result);
     }
   }
-  if (!is_owner()) {
+  if (!routes_current()) {
     RPC_RETURN_CODE(kUnavailable);
   }
   result = notify_orders(ctx, slots, *settled);

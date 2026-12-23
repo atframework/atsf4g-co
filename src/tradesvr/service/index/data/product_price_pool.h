@@ -42,7 +42,8 @@ class product_price_pool {
 
   inline bool has_data() const noexcept { return !data_.empty(); }
 
-  bool merge(const atfw::trade::trade_product_standard_price_info& input, int64_t version = 0);
+  // 订单服的版本 0 表示冷启动默认价。索引副本同步没有价格版本。
+  bool merge(const atfw::trade::trade_product_standard_price_info& input, int64_t version = -1);
 
   bool is_cycle_ready(int64_t cycle_id) const noexcept;
 

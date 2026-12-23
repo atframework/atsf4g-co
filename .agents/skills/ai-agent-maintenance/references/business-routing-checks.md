@@ -21,10 +21,11 @@ Official guidance checked on 2026-11-06; recheck the relevant
 
 Review descriptions first, then check the entrypoint's expected reference selection. These cases are an authored
 boundary check, not a measured invocation rate. Measure real selection separately only when a client exposes it.
-Review dated baseline sections only for relevant matchmaking reviews or fixes, and verify findings in current source.
+Review dated baseline sections only for relevant matchsvr player matching reviews or fixes, and verify findings in current source.
 
 | Should select business guidance | Module reference(s) |
 | --- | --- |
+| 排查交易行撮合切主后残留的预购定时器和跨分片结算 | Trade |
 | 验证后补 Unit 初始化失败会关闭等待室且不回退成功 Unit | Matching |
 | 审查匹配迁移时 WAL switch/remove/add 的通知顺序 | Matching |
 | 检查 Lobby 首次拉取组队数据前后的 dirty 推送 | Team |

@@ -839,6 +839,102 @@ CASE_TEST(trade_search, hot_sale_retries_failed_group_even_when_another_group_fi
   CASE_EXPECT_EQ(0, test.stop());
 }
 
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization, misc-use-anonymous-namespace)
+CASE_TEST(trade_search, hot_sale_expands_the_leading_group_regardless_of_group_order) {
+  using atfw::shared::config::logic_discovery_selector_cfg;
+  using atfw::trade::DTradeOrderTicketMeta;
+  atfw::testing::runtime test;
+  atfw::testing::runtime_options options;
+  options.features = {atfw::testing::feature::ss};
+  CASE_EXPECT_EQ(0, test.start(options));
+  if (!test.is_running()) {
+    return;
+  }
+  CASE_EXPECT_TRUE(
+      add_node(test, kIndexNode, "tradesvr-index", logic_discovery_selector_cfg::kTradesvrIndexFieldNumber));
+  configure_search_runtime(test);
+  auto& config = *logic_config::me()->mutable_logic_cfg()->mutable_trade();
+  const auto previous_count = config.index_group_count();
+  config.set_index_group_count(2);
+  auto restore = gsl::finally([&] {
+    config.set_index_group_count(previous_count);
+    logic_config::me()->set_server_instance_config_loader(nullptr);
+    CASE_EXPECT_EQ(0, test.stop());
+  });
+
+  const auto groups = atfw::trade_api::get_index_group_id_range();
+  auto index_rule = rpc::trade_index::mock::condition_index(
+      [&](rpc::context&, const atfw::trade::SSTradeConditionIndexReq& request,
+          atfw::trade::SSTradeConditionIndexRsp& response) -> rpc::result_code_type {
+        const auto group = atfw::trade_api::get_index_slot_group_id(request.slot_id());
+        const auto market = request.query().trade_market_id();
+        const bool leading = group == (market == kMarket ? groups.first : groups.second);
+        response.set_slot_id(request.slot_id());
+        auto& page = *response.mutable_search_result()->mutable_hot_sale_result();
+        for (int32_t i = 0; i < 2; ++i) {
+          if (i >= request.query().hot_sale_rule().count()) {
+            page.set_more_info(true);
+            break;
+          }
+          auto& info = *page.add_info();
+          auto& key = *info.mutable_basic_info()->mutable_trade_product_key();
+          key.set_area_code(kArea);
+          key.set_trade_market_id(market);
+          key.set_trade_product_id((group * 100) + i);
+          auto& rank = *info.mutable_extra_info();
+          rank.set_trade_product_id(key.trade_product_id());
+          rank.set_has_order(true);
+          rank.set_lowest_price(70);
+          rank.set_sale_count((leading ? 100 : 10) - i);
+        }
+        RPC_RETURN_CODE(0);
+      });
+  CASE_EXPECT_TRUE(static_cast<bool>(index_rule));
+  auto task =
+      test.run_task("expand hot sale", std::chrono::seconds{3}, [&](rpc::context& ctx) -> rpc::result_code_type {
+        // 两个市场的领先分组相反。另一组销量 10 的商品不能挤掉领先组尚未缓存的 99。
+        for (const auto market : {kMarket, kMarket + 1}) {
+          for (int count : {1, 2}) {
+            atfw::trade::SSTradeSearchQueryProductByGroupReq request;
+            request.set_slot_id(atfw::trade_api::get_search_random_slot(groups.first, kArea, market,
+                                                                        DTradeOrderTicketMeta::kSalesOrder,
+                                                                        atfw::trade_api::EnSearchSlotType::kMain));
+            for (auto id : {groups.first, groups.second}) {
+              auto& group = *request.add_group_query();
+              group.set_group_id(id);
+              auto& query = *group.mutable_query();
+              query.set_area_code(kArea);
+              query.set_trade_market_id(market);
+              query.set_order_type(DTradeOrderTicketMeta::kSalesOrder);
+              query.mutable_hot_sale_rule()->set_count(count);
+            }
+            atfw::trade::SSTradeSearchQueryProductByGroupRsp response;
+            const auto result =
+                RPC_AWAIT_CODE_RESULT(global_search_cache_manager::me()->query_product(ctx, request, response));
+            CASE_EXPECT_EQ(0, result);
+            CASE_EXPECT_EQ(2, response.group_result_size());
+            int leading_groups = 0;
+            for (const auto& group : response.group_result()) {
+              if (group.group_id() == (market == kMarket ? groups.first : groups.second)) {
+                ++leading_groups;
+                const auto& page = group.result().hot_sale_result();
+                CASE_EXPECT_EQ(count, page.info_size());
+                CASE_EXPECT_EQ(count == 1, page.more_info());
+                if (page.info_size() == count) {
+                  CASE_EXPECT_EQ(101 - count, page.info(count - 1).extra_info().sale_count());
+                }
+              }
+            }
+            CASE_EXPECT_EQ(1, leading_groups);
+          }
+        }
+        RPC_RETURN_CODE(0);
+      });
+  const auto completion = test.wait(task, std::chrono::seconds{6});
+  CASE_EXPECT_TRUE(completion.task_exited);
+  CASE_EXPECT_EQ(0, completion.result_code);
+}
+
 static void run_hot_sale_recommendation_cache_case(int32_t group_count, int32_t expected_count) {
   using atfw::shared::config::logic_discovery_selector_cfg;
   using atfw::trade::SSTradeSearchGetRecommendProductReq;

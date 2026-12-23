@@ -1203,8 +1203,9 @@ void product_distribution::merge_order_slot_price_deal_standard_price(
     }
   }
 
-  // Merge 价格池数据
-  if (slot_set_.price_pool && sync_data.has_price_pool()) {
+  // 仅同步价格时版本为 0，同版本补发也可以修正价格。迟到的旧汇总不能回滚价格。
+  if (slot_set_.price_pool && sync_data.has_price_pool() &&
+      (sync_data.summary_version() == 0 || sync_data.summary_version() >= target_cycle->summary_version)) {
     if (slot_set_.price_pool->merge(sync_data.price_pool())) {
       has_change_data = true;
     }

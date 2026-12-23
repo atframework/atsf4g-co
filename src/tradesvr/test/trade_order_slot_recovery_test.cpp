@@ -2604,6 +2604,7 @@ void configure_standard_price_retention(atfw::testing::runtime& runtime) {
   logic_config::me()->set_server_instance_config_loader(
       [](atfw::atapp::app&, logic_config&, logic_config::server_instance_config_ptr& config) {
         auto settings = atfw::component::memory::stl::make_strong_rc<atfw::trade::config::tradesvr_order_cfg>();
+        settings->set_global_standard_price_calculate_cycle_start_time_point(1692979200);
         settings->set_max_slot_cache_product_standard_price_info_records(10);
         if (ProductSyncBatchLimit > 0) {
           settings->set_max_product_distribution_order_unit_limit(ProductSyncBatchLimit);
@@ -4450,6 +4451,20 @@ CASE_TEST(trade_order, sales_price_cursor_keeps_equal_price_orders_in_range) {
                      CASE_EXPECT_EQ(first, repeated.orders(0).trade_order_ticket_id());
                      CASE_EXPECT_EQ(second, repeated.orders(1).trade_order_ticket_id());
                    }
+                   // 未加载的分片先返回，后面的就绪分片仍应提供可用卖单。
+                   request.clear_slot_ids();
+                   request.add_slot_ids(kOrderSlot + 1);
+                   request.add_slot_ids(kOrderSlot);
+                   atfw::trade::SSTradeOrderFetchSalesOrderRsp partial;
+                   CASE_EXPECT_EQ(
+                       0, RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_sales_order(ctx, server, request, partial)));
+                   CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY, partial.result_code());
+                   CASE_EXPECT_FALSE(partial.has_more_data());
+                   CASE_EXPECT_EQ(2, partial.orders_size());
+                   if (partial.orders_size() == 2) {
+                     CASE_EXPECT_EQ(first, partial.orders(0).trade_order_ticket_id());
+                     CASE_EXPECT_EQ(second, partial.orders(1).trade_order_ticket_id());
+                   }
                    RPC_RETURN_CODE(0);
                  });
 }
@@ -4907,6 +4922,16 @@ CASE_TEST(trade_order, purchase_fetch_applies_the_price_cursor_in_each_slot) {
           CASE_EXPECT_EQ(first_slot, page.orders(0).slot_id());
           CASE_EXPECT_EQ(second_slot_id, page.orders(1).trade_order_ticket_id());
           CASE_EXPECT_EQ(second_slot, page.orders(1).slot_id());
+        }
+        // 第二个分片进入切主保护期时，不应把其仍在内存中的买单返回给撮合服。
+        trade_order_slot_recovery_test::protect_slot_order_type(ctx, get.ticket_key(2));
+        atfw::trade::SSTradeOrderFetchPurchaseOrderRsp partial;
+        CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_purchase_order(ctx, server, fetch, partial)));
+        CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY, partial.result_code());
+        CASE_EXPECT_TRUE(partial.has_more_data());
+        CASE_EXPECT_EQ(1, partial.orders_size());
+        if (partial.orders_size() == 1) {
+          CASE_EXPECT_EQ(first_slot_id, partial.orders(0).trade_order_ticket_id());
         }
         RPC_RETURN_CODE(0);
       },
@@ -12204,7 +12229,8 @@ void run_price_settlement_replay(bool revisit_cycles, bool change_interval = fal
           const auto reloaded = excel::get_ExcelTradeStandardPrice_by_id(kPricePool);
           CASE_EXPECT_TRUE(reloaded && reloaded->update_interval().seconds() == 2 * interval);
         }
-        for (const int64_t invalid_cycle : {cycle, cycle + 1, cycle + interval, cycle + (2 * interval)}) {
+        for (const int64_t invalid_cycle :
+             {start - (2 * interval), cycle, cycle + 1, cycle + interval, cycle + (2 * interval)}) {
           auto invalid = request;
           invalid.set_calculate_cycle_idx(invalid_cycle);
           invalid.set_need_clear_cache(invalid_cycle == cycle || invalid_cycle == cycle + interval);
@@ -13130,6 +13156,8 @@ CASE_TEST(trade_order, product_load_supplies_cycle_and_price_before_first_order)
         CASE_EXPECT_TRUE(snapshot.has_price_pool());
         CASE_EXPECT_EQ(snapshot.cycle_id(), snapshot.price_pool().total_standard_price().timestamp().seconds());
         CASE_EXPECT_EQ(standard_price, snapshot.price_pool().total_standard_price().standard_price());
+        // 价格服首次落库的版本是 1，尚未结算的默认价必须排在它之前。
+        CASE_EXPECT_EQ(0, snapshot.price_pool().version());
 
         atfw::trade::SSTradeOrderProductLoadRsp repeated;
         result = RPC_AWAIT_CODE_RESULT(rpc::trade_order::load_product_from_order(ctx, server, pull, repeated));

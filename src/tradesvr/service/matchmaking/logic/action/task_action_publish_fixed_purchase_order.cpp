@@ -32,6 +32,7 @@ task_action_publish_fixed_purchase_order::result_type task_action_publish_fixed_
   if (result == PROJECT_NAMESPACE_ID::err::EN_SYS_SERVER_SHUTDOWN) {
     response.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_MAINTENANCE);
   } else if (result < 0 && result != PROJECT_NAMESPACE_ID::EN_ERR_MAINTENANCE &&
+             result != PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY &&
              result != PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED) {
     FCTXLOGWARNING(get_shared_context(), "Quick purchase {} failed with {}",
                    get_request_body().order().trade_order_ticket_id(), result);

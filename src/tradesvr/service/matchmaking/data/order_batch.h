@@ -25,6 +25,7 @@ using price_bound = std::pair<int64_t, int64_t>;
 struct order_page {
   orders tickets;
   bool has_more = false;
+  bool incomplete = false;  // 部分分片尚未就绪，与已就绪分片是否还有下一页无关。
   price_bound next;
 };
 

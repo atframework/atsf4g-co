@@ -85,7 +85,7 @@ bool product_price_pool::merge(const atfw::trade::trade_product_standard_price_i
   const bool same_timestamp = iter != data_.end() && timestamp_of(iter->info) == timestamp;
   if (same_timestamp) {
     // 订单分片共享价格池版本，主从同步只带价格内容。同价更新也要记录版本，避免迟到的旧价回滚。
-    if (version > 0) {
+    if (version >= 0) {
       if (version < iter->version) {
         return false;
       }

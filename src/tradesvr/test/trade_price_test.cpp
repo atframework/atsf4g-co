@@ -60,6 +60,7 @@ constexpr int32_t kAuction = 22;
 constexpr int32_t kExcluded = 23;
 constexpr int64_t kStart = 1692979200;
 constexpr int64_t kInterval = 3600;
+constexpr uint64_t kOrders = 0x11000902;
 constexpr uint64_t kRemote = 0x11000906;
 constexpr uint64_t kSender = 0x11000907;
 
@@ -118,7 +119,7 @@ static void with_market(Run run, cfg::EnTradePriceMethod method = cfg::EN_TRADE_
   };
   using selector = cfg::logic_discovery_selector_cfg;
   add_node(kSender, "price-sender", options.type_id, "sender");
-  add_node(0x11000902, "orders", selector::kTradesvrOrderFieldNumber, "tradesvr-order");
+  add_node(kOrders, "orders", selector::kTradesvrOrderFieldNumber, "tradesvr-order");
   if (local) {
     add_node(logic_config::me()->get_local_server_id(), logic_config::me()->get_local_server_name(),
              selector::kTradesvrPriceFieldNumber, "tradesvr-price");
@@ -672,6 +673,105 @@ CASE_TEST(trade_price, locked_prices_ignore_market_movement) {
         },
         method);
   }
+}
+
+static void replace_order_node(atfw::testing::runtime& test) {
+  // 旧节点已退出就绪列表，仍能发回切主前的请求结果。
+  atfw::testing::mock_node draining;
+  draining.set_id(kOrders)
+      .set_name("orders")
+      .set_type_id(cfg::logic_discovery_selector_cfg::kTradesvrOrderFieldNumber)
+      .set_type_name("tradesvr-order")
+      .set_zone_id(1)
+      .add_label("hpa_scaling_ready", "0");
+  CASE_EXPECT_TRUE(test.discovery().add_node(draining) != nullptr);
+  atfw::testing::mock_node replacement;
+  replacement.set_id(kRemote)
+      .set_name("replacement-orders")
+      .set_type_id(cfg::logic_discovery_selector_cfg::kTradesvrOrderFieldNumber)
+      .set_type_name("tradesvr-order")
+      .set_zone_id(1)
+      .add_label("hpa_scaling_ready", "1");
+  CASE_EXPECT_TRUE(test.discovery().add_node(replacement) != nullptr);
+  configure_routing();
+  auto owner =
+      atfw::trade_api::get_server_node_of_sales_slot(kArea, atfw::trade_api::get_sales_slot_id(product(kSales), 0));
+  CASE_EXPECT_TRUE(owner && owner->get_discovery_info().id() == kRemote);
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_price, order_handoff_during_collection_retries_with_the_new_owner) {
+  with_market([](atfw::testing::runtime& test, global_price_manager&) {
+    int writes = 0;
+    auto storage = test.db().mock_table("table_trade_product_price_pool");
+    storage.on(atfw::testing::mock_db::op_type::kl_add_index, [&](atfw::testing::db_table_context&) {
+      ++writes;
+      return false;
+    });
+    int reads = 0;
+    rpc::unit_test::ss_mock_rule_options route;
+    route.match_node_id = kOrders;
+    auto query = rpc::trade_order::mock::get_product_stat_info(
+        [&](rpc::context&, const statistics_request& request, statistics_response& response) -> rpc::result_code_type {
+          fill_deals(request, response, 2, 81);
+          if (++reads == 1) {
+            replace_order_node(test);
+          }
+          RPC_RETURN_CODE(0);
+        },
+        route);
+    route.match_node_id = kRemote;
+    auto retry = rpc::trade_order::mock::get_product_stat_info(
+        [&](rpc::context&, const statistics_request& request, statistics_response& response) -> rpc::result_code_type {
+          ++reads;
+          fill_deals(request, response, 2, 121);
+          RPC_RETURN_CODE(0);
+        },
+        route);
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE, update(test));
+    CASE_EXPECT_EQ(0, writes);
+    // 价格服尚未 tick，重试已经能解析到当前订单分片。
+    CASE_EXPECT_EQ(0, update(test));
+    CASE_EXPECT_EQ(6, reads);
+    CASE_EXPECT_EQ(1, writes);
+    const auto records = history(test);
+    CASE_EXPECT_EQ(1U, records.size());
+    if (records.size() == 1) {
+      const auto& info =
+          records.front().product_metric_blob_data().product_standard_price_summary().total_standard_price();
+      CASE_EXPECT_EQ(111, info.standard_price());
+      CASE_EXPECT_EQ(726, info.total_price());
+    }
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_price, order_handoff_during_write_replays_only_to_the_new_owner) {
+  with_market([](atfw::testing::runtime& test, global_price_manager& manager) {
+    auto query = rpc::trade_order::mock::get_product_stat_info(
+        [](rpc::context&, const statistics_request& request, statistics_response& response) -> rpc::result_code_type {
+          fill_deals(request, response, 2, 121);
+          RPC_RETURN_CODE(0);
+        });
+    int writes = 0;
+    auto storage = test.db().mock_table("table_trade_product_price_pool");
+    storage.on(atfw::testing::mock_db::op_type::kl_add_index, [&](atfw::testing::db_table_context&) {
+      if (++writes == 1) {
+        replace_order_node(test);
+      }
+      return false;
+    });
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE, update(test));
+    CASE_EXPECT_EQ(1U, history(test).size());
+    // 旧节点只收到三次统计查询。重试向新节点补发一次，不重复查询或写库。
+    CASE_EXPECT_EQ(3U, test.transport().outbound_count_to(kOrders));
+    CASE_EXPECT_EQ(0U, test.transport().outbound_count_to(kRemote));
+    manager.reload();
+    CASE_EXPECT_EQ(0, update(test));
+    CASE_EXPECT_EQ(1, writes);
+    CASE_EXPECT_EQ(3U, test.transport().outbound_count_to(kOrders));
+    CASE_EXPECT_EQ(1U, test.transport().outbound_count_to(kRemote));
+  });
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)

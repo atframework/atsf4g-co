@@ -1143,11 +1143,10 @@ void global_order_manager::fetch_sales_order(rpc::context& ctx, const atfw::trad
     atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
     slot_data_set_type* slot_data = nullptr;
     mutable_slot_data(ctx, req.product_key().area_code(), slot_id, true, slot_group, slot_data);
-    if (!slot_group || (slot_data == nullptr)) {
-      continue;
-    }
-
-    if (!is_slot_local_sales_slot_running(*slot_data)) {
+    if (!slot_group || slot_data == nullptr || !is_slot_local_sales_slot_running(*slot_data)) {
+      if (rsp.result_code() == 0) {
+        rsp.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY);
+      }
       FWLOGINFO("Try to fetch product_key {}:{}:{} at slot {}, but not running", req.product_key().area_code(),
                 req.product_key().trade_market_id(), req.product_key().trade_product_id(), slot_id);
       continue;
@@ -1236,11 +1235,10 @@ void global_order_manager::fetch_purchase_order(rpc::context& ctx,
     atfw::util::memory::strong_rc_ptr<slot_data_group_type> slot_group;
     slot_data_set_type* slot_data = nullptr;
     mutable_slot_data(ctx, req.product_key().area_code(), slot_id, true, slot_group, slot_data);
-    if (!slot_group || (slot_data == nullptr)) {
-      continue;
-    }
-
-    if (!is_slot_local_purchase_slot_running(*slot_data)) {
+    if (!slot_group || slot_data == nullptr || !is_slot_local_purchase_slot_running(*slot_data)) {
+      if (rsp.result_code() == 0) {
+        rsp.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY);
+      }
       FWLOGINFO("Try to fetch product_key {}:{}:{} at slot {}, but not running", req.product_key().area_code(),
                 req.product_key().trade_market_id(), req.product_key().trade_product_id(), slot_id);
       continue;
@@ -8234,7 +8232,8 @@ bool global_order_manager::init_trade_product_standard_price_info_summary(
   auto* mute_total_standard_price_info = out_standard_price_summary.mutable_total_standard_price();
   mute_total_standard_price_info->set_standard_price(standard_price);
   mute_total_standard_price_info->mutable_timestamp()->set_seconds(cycle_idx);
-  out_standard_price_summary.set_version(1);
+  // 默认价只用于冷启动，不能覆盖价格服首次落库的版本 1。
+  out_standard_price_summary.set_version(0);
 
   return true;
 }
@@ -8721,8 +8720,10 @@ int32_t global_order_manager::get_product_stat_info(rpc::context& ctx,
         }
       }
       // 仅在没有统计时用当前配置判断该起点能否作为空周期返回。
+      const int64_t start = tradesvr_order_get_service_cfg().global_standard_price_calculate_cycle_start_time_point();
       if (!out_stat.has_local_deal_summary() &&
-          (current - cycle) % get_product_standard_price_calculate_duration_ts_by_calculate_pool_id(pool) != 0) {
+          (cycle < start ||
+           (current - cycle) % get_product_standard_price_calculate_duration_ts_by_calculate_pool_id(pool) != 0)) {
         ret = PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
         break;
       }

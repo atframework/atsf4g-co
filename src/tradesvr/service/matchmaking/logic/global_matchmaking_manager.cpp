@@ -183,8 +183,10 @@ void global_matchmaking_manager::tick() {
     // 启动时本机可能尚未进入 Ready 列表，发现节点后再建立主节点的定时器。
     const bool missing_main = !products_.empty() && products_.begin()->second->main_node_id == 0 &&
                               get_product_main_node_id(products_.begin()->first) != 0;
+    // 全量重建会替换节点集合，版本号可能保持不变。
     if (recover || missing_main ||
-        (module != nullptr && discovery_version_ != module->get_service_discovery_version(kDiscoveryType))) {
+        (module != nullptr && (matchmaking_nodes_ != module->get_discovery_index_by_type(kDiscoveryType) ||
+                               discovery_version_ != module->get_service_discovery_version(kDiscoveryType)))) {
       reload();
     }
   }
@@ -214,6 +216,7 @@ void global_matchmaking_manager::reload() {
     return;
   }
   auto* module = logic_server_last_common_module();
+  matchmaking_nodes_ = module == nullptr ? nullptr : module->get_discovery_index_by_type(kDiscoveryType);
   discovery_version_ = module == nullptr ? 0 : module->get_service_discovery_version(kDiscoveryType);
   last_preorder_time_ = time_utility::now();
   next_timer_check_ = last_preorder_time_ + protobuf_to_system_clock(settings().preorder_check_timer_lost_time());
@@ -232,6 +235,7 @@ void global_matchmaking_manager::stop() {
   }
   timers_ = product_timers{};
   products_.clear();
+  matchmaking_nodes_.reset();
   transaction_client_.reset();
 }
 
@@ -491,6 +495,10 @@ rpc::result_code_type global_matchmaking_manager::quick_purchase_matchmaking_int
     result = RPC_AWAIT_CODE_RESULT(matchmaking_orders_transaction(ctx, product, matched, 0, sales.deadline(), traded));
   }
   RPC_AWAIT_IGNORE_RESULT(sales.unlock(ctx));
+  // 批次结果只交给未完成的买单。已有事务结果的买单保留各自的成交状态。
+  if (page.incomplete && (result == 0 || result == kNoMatch)) {
+    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY);
+  }
   RPC_RETURN_CODE(result);
 }
 
@@ -817,6 +825,10 @@ namespace {
 static rpc::result_code_type preorder_notify_next_replicated_node(
     rpc::context& ctx, const global_matchmaking_manager::preorder_request& request, const order_page& sales_page,
     const order_page& purchase_page) {
+  // 不完整的页尾不能作为全局游标，下一轮从头查询恢复就绪的分片。
+  if (sales_page.incomplete || purchase_page.incomplete) {
+    RPC_RETURN_CODE(0);
+  }
   // 卖单从下一条开始，买单倒序使用本页最小键作为开区间上界。
   if (!sales_page.has_more || !purchase_page.has_more || sales_page.next.first <= 0 ||
       request.ttl() + 1 >= settings().preorder_max_ttl()) {

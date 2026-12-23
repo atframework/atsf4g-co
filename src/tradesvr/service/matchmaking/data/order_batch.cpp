@@ -99,6 +99,12 @@ rpc::result_code_type fetch_orders_meta(rpc::context& ctx, const product_key& ke
       }
     };
     auto collect = [&](const auto& response) {
+      // 同一节点可同时托管已就绪和未就绪的槽。仅未就绪允许使用回包中的其余订单。
+      if (response.result_code() == PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY) {
+        page.incomplete = true;
+      } else if (response.result_code() < 0) {
+        return false;
+      }
       const auto now = atfw::util::time::time_utility::now();
       page.has_more = page.has_more || response.has_more_data();
       // 按首批实际回包预留，避免按请求上限乘以分片数分配空间。
@@ -114,6 +120,7 @@ rpc::result_code_type fetch_orders_meta(rpc::context& ctx, const product_key& ke
         }
         page.tickets.push_back(&order);
       }
+      return true;
     };
     if (purchase) {
       auto request = rpc::make_shared_message<atfw::trade::SSTradeOrderFetchPurchaseOrderReq>(ctx);
@@ -122,10 +129,9 @@ rpc::result_code_type fetch_orders_meta(rpc::context& ctx, const product_key& ke
       set_bounds(*request->add_price_id_bound_infos(), lower, upper, count);
       const auto result =
           RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_purchase_order(ctx, destination.first, *request, *response));
-      if (result < 0 || response->result_code() < 0) {
+      if (result < 0 || !collect(*response)) {
         RPC_RETURN_CODE(result < 0 ? result : response->result_code());
       }
-      collect(*response);
     } else {
       auto request = rpc::make_shared_message<atfw::trade::SSTradeOrderFetchSalesOrderReq>(ctx);
       auto* response = ctx.create<atfw::trade::SSTradeOrderFetchSalesOrderRsp>();
@@ -133,11 +139,14 @@ rpc::result_code_type fetch_orders_meta(rpc::context& ctx, const product_key& ke
       set_bounds(*request->mutable_price_id_bound_info(), lower, upper, count);
       const auto result =
           RPC_AWAIT_CODE_RESULT(rpc::trade_order::fetch_sales_order(ctx, destination.first, *request, *response));
-      if (result < 0 || response->result_code() < 0) {
+      if (result < 0 || !collect(*response)) {
         RPC_RETURN_CODE(result < 0 ? result : response->result_code());
       }
-      collect(*response);
     }
+  }
+  // 缺少分片的空页不能当作无可成交订单，也不能写入无卖单缓存。
+  if (page.incomplete && page.tickets.empty()) {
+    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY);
   }
   // 订单服按槽分页。归并后截取全局的一页，不能跳过其他槽中还没处理的单。
   std::sort(page.tickets.begin(), page.tickets.end(), [purchase](const order_meta* left, const order_meta* right) {

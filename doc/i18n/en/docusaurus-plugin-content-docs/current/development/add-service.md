@@ -77,6 +77,7 @@ The price server rejects settlement unless the start second is positive and the 
 The price server uses the previous cycle's trades to set the current price. Only markets with `is_calculate_standard_price`
 enabled contribute sales or auction trades. For automatic pricing, `ExcelTradeCommodity.trade_amount_coefficient`
 selects a group. The highest threshold at or below the total quantity sold determines the percentage.
+The total quantity across shards fits in an `int64` for each cycle.
 The price server sums the amounts and quantities reported by all shards before dividing
 to obtain the integer average. The `INT64_MAX` cap on the stored amount does not affect this average.
 The server applies the percentage to the difference between the integer average and the previous price.
@@ -86,15 +87,37 @@ leave the price unchanged. The two lock modes keep the previous price or use `pr
 
 Order servers group trades by execution time. Set `get_product_stat_info.calculate_cycle_idx` to a nonzero
 start second to read the current or a past cycle. Leave `need_clear_cache` off. After an interval change,
-the original start second still retrieves retained trades. If no statistics remain, a start time aligned
-with the current settings returns empty statistics. Other start times and future cycles return a parameter error.
+the original start second still retrieves retained trades. When an order server receives a later standard price,
+it clears statistics from before that price's cycle start. The price server queries the current interval without
+regrouping previous trades. If no statistics remain, the requested start must
+align with the current interval and fall between the configured start and the current cycle start, inclusive.
+Valid requests return empty statistics. Other start times return a parameter error.
 Current totals can change. The price server waits for `cycle_finished = true` from every contributing shard
-before settling the cycle. After writing
-`table_trade_product_price_pool`, the price server sends `product_standard_price_sync` to each market's order shards.
+before settling the cycle.
+
+After writing `table_trade_product_price_pool`, the price server sends `product_standard_price_sync` to each
+market's order shards. If the order node set or its version changes during collection, the price server discards
+the results and queries the shards again on retry. If it detects a routing change after the write, it skips delivery
+to the old nodes. On retry or restart, it only resends the stored current price to the current nodes.
+
 Order servers refresh their cache, release settled statistics, and send snapshots to the primary index.
-Index replicas keep their previous price history if a pull fails. A successful empty snapshot clears the history.
-Search pages retain their existing cache lifetime. On restart the price server resumes from the stored cycle.
-If the current cycle is already present, it only resends notifications.
+The initial configured price has version 0. The first stored price has version 1. Within a cycle, the primary
+index ignores older price versions from order shards. Replicas ignore prices in older summaries but still accept
+same-version corrections and price-only updates. Replicas keep their previous price history if a pull fails.
+A successful empty snapshot clears the history.
+
+When merging cached bestseller pages, the search server uses the highest-ranked last item among groups with more
+pages as the boundary. Requests beyond it may need more items from that group to preserve the sales ranking.
+Cache lifetimes stay the same. After a full service discovery rebuild, the matching server checks ownership again
+and releases preorder timers for products that moved to other nodes.
+
+When some shards are still loading, `fetch_sales_order` and `fetch_purchase_order` return
+`EN_ERR_TRADE_ORDER_SERVICE_NOT_READY` in `result_code` along with orders from ready shards.
+`has_more_data` still indicates whether the queried shards have another page. The matching server marks the result
+as incomplete, queries the remaining nodes, and matches available orders. It never caches an incomplete empty page
+as evidence that no sales are available. Quick purchases keep completed transaction results and report the readiness
+error for unmatched requests. Preorder matching skips forwarding incomplete cursors to replicas and starts from
+the beginning on the next round.
 
 Clients list auctions through `LobbysvrClientService` using `trade_auction_order_publish` and bid or buy out an
 auction using `trade_bid_order_publish`. Sellers can use `trade_order_cancel` before anyone bids.

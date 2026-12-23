@@ -1063,7 +1063,9 @@ static void combine_existed_caches_hot_sale(rpc::context& ctx, const atfw::trade
     if (cache && (!cache->loaded || cache->expired_timepoint <= now)) {
       cache.reset();
     } else if (cache && cache->more_data && cache->response && !cache->response->index_data.empty()) {
-      existed_cache.limit_max_bound_hot_sale = cache->response->index_data.rbegin()->first;
+      // 取所有未完结分组中排名最靠前的页尾，越过它就可能漏掉该组下一页的商品。
+      existed_cache.limit_max_bound_hot_sale =
+          std::min(existed_cache.limit_max_bound_hot_sale, cache->response->index_data.rbegin()->first);
     }
   }
 

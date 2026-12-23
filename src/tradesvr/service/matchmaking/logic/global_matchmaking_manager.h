@@ -3,6 +3,7 @@
 #pragma once
 
 #include <absl/container/btree_map.h>
+#include <atframe/etcdcli/etcd_discovery.h>
 #include <design_pattern/singleton.h>
 #include <time/jiffies_timer.h>
 
@@ -120,6 +121,7 @@ class global_matchmaking_manager : public atfw::util::design_pattern::singleton<
   product_map products_;
   product_timers timers_;
   product_queue ready_products_;
+  atfw::atapp::etcd_discovery_set::ptr_t matchmaking_nodes_;
   int64_t discovery_version_ = 0;
   time_point ready_time_;
   time_point next_distribution_check_;
