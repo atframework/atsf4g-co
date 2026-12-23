@@ -2455,16 +2455,6 @@ void order_ticket::make_confirmation_checked_for_sales(rpc::context& ctx,
 
       has_changed = true;
 
-      // update deal info to local sale slot
-      int64_t unit_price = confirmation.sales_item_data().item_basic().count() > 0
-                               ? static_cast<int64_t>(confirmation.purchase_item_data().item_basic().count() /
-                                                      confirmation.sales_item_data().item_basic().count())
-                               : static_cast<int64_t>(confirmation.purchase_item_data().item_basic().count());
-      global_order_manager::me()->update_product_deal_info(ctx, get_area_code(), get_slot_id(), shared_from_this(),
-                                                           confirmation.purchase_item_data().item_basic().count(),
-                                                           confirmation.sales_item_data().item_basic().count(),
-                                                           unit_price);
-
       // TODO(any): OSSLOG
     }
 
@@ -2475,6 +2465,9 @@ void order_ticket::make_confirmation_checked_for_sales(rpc::context& ctx,
   }
 
   if (has_changed) {
+    // 拆分物品 GUID 只增加确认记录，成交量和金额按原始交易统计一次。
+    global_order_manager::me()->update_product_deal_info(ctx, get_area_code(), get_slot_id(), shared_from_this(),
+                                                         origin_total_price, origin_trade_count, origin_unit_price);
     make_db_new_dirty(ctx);
     global_order_manager::me()->update_product_onsale_info(ctx, shared_from_this(), EnProductOnSaleUpdateType::kUpdate);
   }
@@ -2632,15 +2625,6 @@ void order_ticket::make_confirmation_checked_for_auction(rpc::context& ctx,
       checked_confirmation_[confirmation_wal->confirmation_key()] = *confirmation_wal;
       has_changed = true;
 
-      int64_t unit_price = confirmation.sales_item_data().item_basic().count() > 0
-                               ? static_cast<int64_t>(confirmation.purchase_item_data().item_basic().count() /
-                                                      confirmation.sales_item_data().item_basic().count())
-                               : static_cast<int64_t>(confirmation.purchase_item_data().item_basic().count());
-      global_order_manager::me()->on_stat_product_auction_order_deal(
-          ctx, get_area_code(), get_slot_id(), shared_from_this(), get_auction_meta(),
-          confirmation.purchase_item_data().item_basic().count(), confirmation.sales_item_data().item_basic().count(),
-          unit_price);
-
       // TODO(any): OSSLOG
     }
 
@@ -2654,6 +2638,11 @@ void order_ticket::make_confirmation_checked_for_auction(rpc::context& ctx,
   }
 
   if (has_changed) {
+    // 同一拍品可能有多条物品确认记录，按整笔拍卖统计成交。
+    const auto unit_price = origin_trade_count > 0 ? origin_total_price / origin_trade_count : origin_total_price;
+    global_order_manager::me()->on_stat_product_auction_order_deal(ctx, get_area_code(), get_slot_id(),
+                                                                   shared_from_this(), get_auction_meta(),
+                                                                   origin_total_price, origin_trade_count, unit_price);
     make_db_new_dirty(ctx);
     global_order_manager::me()->update_product_onsale_info(ctx, shared_from_this(), EnProductOnSaleUpdateType::kUpdate);
   }

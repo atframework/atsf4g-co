@@ -8,10 +8,17 @@ option cc_enable_arenas = true;
 
 option go_package = "github.com/atframework/atsf4g-co/tradesvr/protocol/common/protocol/config";
 
+import "atframe/atapp_conf.proto";
 import "protocol/config/trade_common.config.proto";
 
 package atframework.trade.config;
 
 message tradesvr_price_cfg {
   tradesvr_common_cfg shared_setting = 1;
+
+  // 和订单服使用同一周期起点（UTC 秒）。
+  int64 global_standard_price_calculate_cycle_start_time_point = 2
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "1692979200" min_value: "1692979200" }];
+  uint32 max_concurrent_products = 3
+      [(atframework.atapp.protocol.CONFIGURE) = { default_value: "100" min_value: "1" }];
 }

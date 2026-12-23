@@ -61,7 +61,7 @@ class global_trade_cache_manager : public util::design_pattern::singleton<global
   void tick();
 
  public:
-  // 拉取SP 缓存机制
+  // 拉取基准价的缓存机制
   EXPLICIT_NODISCARD_ATTR rpc::result_code_type fetch_standard_price(
       rpc::context& ctx, int32_t order_type, const atframework::trade::DTradeMarketProductKey& product,
       int32_t& standard_price);
@@ -79,11 +79,11 @@ class global_trade_cache_manager : public util::design_pattern::singleton<global
       rpc::context& ctx, const atframework::trade::DTradeMarketProductKey& product,
       atframework::trade::DTradeMarketProductPermilleInfo& info);
 
-  // 拉取投保使用的SP
+  // 拉取投保使用的基准价
   EXPLICIT_NODISCARD_ATTR rpc::result_code_type fetch_gear_standard_price(rpc::context& ctx, int32_t trade_market_id,
                                                                           PROJECT_NAMESPACE_ID::EnItemRarity rarity,
                                                                           int32_t& standard_price);
-  // 拉取简单物品SP
+  // 拉取简单物品基准价
   EXPLICIT_NODISCARD_ATTR rpc::result_code_type fetch_item_standard_price(rpc::context& ctx, int32_t item_id,
                                                                           int32_t& standard_price);
   // 同质化（现货）市场 ID，全局唯一

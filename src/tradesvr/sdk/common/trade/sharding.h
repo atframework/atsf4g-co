@@ -88,7 +88,7 @@ TRADE_SDK_COMMON_API atfw::util::memory::strong_rc_ptr<atapp::etcd_discovery_nod
  *
  * @param area_code 区域码
  * @param slot_id slot id
- * @return 委托单服务节点，失败或服务不可用返回 nullptr
+ * @return 价格结算服务节点，失败或服务不可用返回 nullptr
  */
 TRADE_SDK_COMMON_API atfw::util::memory::strong_rc_ptr<atapp::etcd_discovery_node>
 get_server_node_of_standard_price_controller_slot(int32_t area_code, int32_t slot_id);

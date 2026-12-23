@@ -366,7 +366,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   using order_ticket_effect_time_map_type =
       absl::btree_map<std::pair<time_t, int64_t>, atfw::util::memory::strong_rc_ptr<order_ticket>>;
 
-  // 商品时间段sp
+  // 商品分时基准价
   using product_standard_price_cycle_type = time_t;
   template <class T>
   using product_key_map_type =
@@ -388,13 +388,13 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   using product_history_price_time_map_type =
       std::map<product_standard_price_cycle_type,
                atfw::util::memory::strong_rc_ptr<atfw::trade::trade_product_standard_price_summary>>;
-  // 商品 历史sp
+  // 商品历史基准价
   using product_standard_price_history_map_type = product_key_map_type<product_history_price_time_map_type>;
 
   // 拍卖单溢价排序
   using product_auction_order_stat_map_type = product_key_map_type<atfw::trade::trade_product_deal_statistics_data>;
 
-  // 全局商品当前sp信息缓存
+  // 全局商品当前基准价信息缓存
   using global_calculate_pool_standard_price_map_type =
       atfw::memory::stl::unordered_map<atfw::trade::DTradeStandardPriceKey, product_history_price_time_map_type,
                                        atfw::trade_api::standard_price_key_hash_type,
@@ -482,7 +482,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     atfw::memory::stl::unordered_map<int32_t, order_ticket_product_price_map_type> slot_order_type_ticket_price_index;
     atfw::memory::stl::unordered_map<int32_t, order_ticket_product_price_map_type> slot_price_mode_price_index;
 
-    // 商铺SP -（商品key）-> (timestamp, lowest_price, standard_price) 索引
+    // 商铺基准价 -（商品key）-> (timestamp, lowest_price, standard_price) 索引
     // 只记录当前周期的当前slot的数据 <包含同质化交易的统计，拍卖行的交易统计>
     product_standard_price_time_map_type local_slot_product_price_stat_index;
     // 每种商品的挂单价格分档和订单贡献
@@ -1053,7 +1053,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_void_type static load_all_product_standard_price_by_sales_slot(
       rpc::context& ctx, slot_data_set_type& slot_data);
 
-  // 设置指定商品（具体到交易行）的sp
+  // 设置指定商品（具体到交易行）的基准价
   int32_t set_product_standard_price(
       rpc::context& ctx, const atfw::trade::DTradeMarketProductKey& key, slot_data_set_type& slot_data,
       const atfw::trade::trade_product_standard_price_summary& standard_price_summary_info, int32_t order_type);
@@ -1121,7 +1121,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
                                           const atfw::trade::DTradeAuctionMeta& auction_ticket, int64_t total_price,
                                           int64_t total_count, int64_t unit_price);
 
-  // 更新全局结算池sp信息缓存
+  // 更新全局结算池基准价信息缓存
   void update_calculate_pool_price_info(const atfw::trade::DTradeStandardPriceKey& price_key,
                                         const atfw::trade::trade_product_standard_price_summary& standard_price_summary,
                                         bool opt_standard_price_cache = true);
@@ -1133,7 +1133,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   // 从数据库历史记录补齐缺少的基准价快照
   void construction_trade_pool_standard_price_info(const atfw::trade::DTradeStandardPriceKey& price_key);
 
-  // 检查并淘汰冗余sp信息
+  // 检查并淘汰冗余基准价信息
   void check_and_eliminate_trade_pool_standard_price_info(const atfw::trade::DTradeStandardPriceKey& price_key);
 
  public:
@@ -1151,6 +1151,10 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   void db_load_failed_product_calculate_pool();
 
  private:
+  bool try_update_calculate_pool_price_info(
+      const atfw::trade::DTradeStandardPriceKey& price_key,
+      const atfw::trade::trade_product_standard_price_summary& standard_price_summary, bool opt_standard_price_cache);
+
   // HPA product sales order count
   void update_hpa_product_sales_count_in_tick();
   void setup_hpa_policy();

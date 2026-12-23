@@ -65,6 +65,29 @@ generate_for_pb_add_ss_service(
 该模块负责注册服务端 handler，也是该进程的生命周期扩展点。
 业务 action 位于各自的 `service/<role>/logic/action/`。单向 RPC 不返回响应。
 
+`tradesvr-price` 按 `logic.trade.available_area_code`、结算池和商品 ID 分片。同一商品在同一池内的
+各市场共用基准价。价格服通过一致性哈希选择就绪节点，`TradePriceService.update_standard_price`
+也路由到这个节点。`tradesvr_price.max_concurrent_products` 限制定时任务并发数，默认 100。
+价格服和订单服的 `global_standard_price_calculate_cycle_start_time_point` 要设置为相同的 UTC 起始秒，
+默认 `1692979200`。周期长度取 `ExcelTradeStandardPrice.update_interval` 的整秒数。
+起始秒必须为正，周期长度须在 1 到 2147483647 秒之间，否则价格服拒绝结算。
+
+价格服用上一周期的成交更新本期基准价。仅 `is_calculate_standard_price` 为真的市场贡献同质化卖单或拍卖单成交。
+自动调价时，`ExcelTradeCommodity.trade_amount_coefficient` 指定系数组，价格服按总成交数量选取
+不超过该数量的最高档。价格服汇总各分片上报的成交额和成交量，再相除得到整数均价。
+成交量直接累加。写入价格池的成交额最多为 `INT64_MAX`，该上限不影响跨分片均价。
+整数均价与上期价格的差额乘以该档百分比，再向零取整并限制涨跌幅。
+首次计算使用 `price_def`。无成交或系数为零时沿用原价。两种锁价模式分别沿用原价或使用 `price_locked`。
+
+订单服按成交时间分周期保留统计。`get_product_stat_info.calculate_cycle_idx` 填非零的周期起始秒，
+可只读查询当前周期或历史周期，不能同时设置 `need_clear_cache`。周期长度变化后仍可按旧起点读取
+尚未回收的成交。没有对应统计时，符合当前配置的周期起点返回空统计，其他起点和未来周期返回参数错误。
+当前周期的统计会随成交变化。只有所有参与分片都返回 `cycle_finished = true`，价格服才会结算。
+价格服写入 `table_trade_product_price_pool`
+后向各市场订单分片发送 `product_standard_price_sync`。订单服更新缓存、回收已结算的统计，并向主索引同步快照。
+索引副本拉取历史价格失败时保留旧快照，成功收到空快照时清空历史。
+搜索服按原有缓存期限更新分页结果。重启时价格服从已落库的周期继续，当前周期已写入时只补发通知。
+
 客户端通过 `LobbysvrClientService` 的 `trade_auction_order_publish` 挂单，通过
 `trade_bid_order_publish` 竞价或一口价购买。卖家可用 `trade_order_cancel` 撤销尚无人出价的订单。
 `trade_auction_fetch_order_info`、`trade_auction_index` 和 `trade_auction_recommend_order_ticket`

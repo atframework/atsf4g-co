@@ -2323,7 +2323,7 @@ rpc::result_code_type global_index_manager::batch_fetch_product_distribution(
   // price pool获取最新可用数据
   for (const auto& product : req.trade_product_key()) {
     // 获取product distribution
-    // 决定了客户端商品列表页面，当前最低价格和商品SP
+    // 决定了客户端商品列表页面，当前最低价格和商品基准价
     auto product_ptr = get_product_distribution(order_type, product);
     if (!product_ptr) {
       FWLOGWARNING("PRODUCT_DISTRIBUTION batch_fetch_product_distribution failed {}:{}:{} type={}", product.area_code(),

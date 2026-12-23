@@ -117,18 +117,18 @@ message tradesvr_order_cfg {
   int32 index_view_cache_max_order_count = 54
       [(atframework.atapp.protocol.CONFIGURE) = { default_value: "250" min_value: "16" }];
 
-  // 全局商品sp缓存更新时间
-  google.protobuf.Duration global_sp_cache_refresh_interval = 70
+  // 全局商品基准价缓存更新时间
+  google.protobuf.Duration global_standard_price_cache_refresh_interval = 70
       [(atframework.atapp.protocol.CONFIGURE) = { default_value: "3600s" min_value: "600s" }];
-  // 全局商品sp结算周期起始时间点(utc 时间戳)
-  uint32 global_sp_calculate_cycle_start_time_point = 71
+  // 全局商品基准价结算周期起始时间点(utc 时间戳)
+  uint32 global_standard_price_calculate_cycle_start_time_point = 71
       [(atframework.atapp.protocol.CONFIGURE) = { default_value: "1692979200" min_value: "1692979200" }];
   bool open_pressure_test = 72;
 
   uint32 metrics_order_ticket_time_histogram_bucket_count = 81
       [(atframework.atapp.protocol.CONFIGURE) = { default_value: "60" min_value: "10" }];
-  // 缓存商品sp信息条数
-  uint32 max_slot_cache_product_sp_info_records = 82
+  // 缓存商品基准价信息条数
+  uint32 max_slot_cache_product_standard_price_info_records = 82
       [(atframework.atapp.protocol.CONFIGURE) = { default_value: "10" min_value: "2" }];
 
   uint32 metrics_order_ticket_time_histogram_push_product_count = 83
@@ -142,7 +142,7 @@ message tradesvr_order_cfg {
   // order发送到index 同步包的打包单元上限
   int32 max_product_distribution_order_unit_limit = 86
       [(atframework.atapp.protocol.CONFIGURE) = { default_value: "10" min_value: "1" }];
-  // 每帧发起商品sp计算数量上限
+  // 每帧发起商品基准价计算数量上限
   uint32 calculate_product_limit_count_per_frame = 87
       [(atframework.atapp.protocol.CONFIGURE) = { default_value: "100" min_value: "50" }];
   // 存储及缓存结算池的结算周期数量上限

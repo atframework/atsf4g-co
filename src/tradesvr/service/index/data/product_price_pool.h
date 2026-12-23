@@ -42,7 +42,7 @@ class product_price_pool {
 
   inline bool has_data() const noexcept { return !data_.empty(); }
 
-  bool merge(const atfw::trade::trade_product_standard_price_info& input);
+  bool merge(const atfw::trade::trade_product_standard_price_info& input, int64_t version = 0);
 
   bool is_cycle_ready(int64_t cycle_id) const noexcept;
 
@@ -65,7 +65,11 @@ class product_price_pool {
   atfw::trade::DTradeStandardPriceKey price_pool_key_;
 
   // 价格池周期，保留3个周期即可
-  std::list<atfw::trade::trade_product_standard_price_info> data_;
+  struct price_snapshot {
+    atfw::trade::trade_product_standard_price_info info;
+    int64_t version;
+  };
+  std::list<price_snapshot> data_;
 
   // refered product_distribution
   std::unordered_map<const product_distribution*, atfw::util::memory::weak_rc_ptr<product_distribution> >

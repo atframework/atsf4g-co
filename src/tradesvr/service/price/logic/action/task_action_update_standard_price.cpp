@@ -2,15 +2,7 @@
 
 #include "logic/action/task_action_update_standard_price.h"
 
-// clang-format off
-#include <config/compiler/protobuf_prefix.h>
-// clang-format on
-
-#include <protocol/pbdesc/com.const.pb.h>
-
-// clang-format off
-#include <config/compiler/protobuf_suffix.h>
-// clang-format on
+#include "logic/global_price_manager.h"
 
 namespace handle {
 namespace trade_price {
@@ -20,7 +12,13 @@ task_action_update_standard_price::result_type task_action_update_standard_price
   if (is_stream_rpc()) {
     disable_response_message();
   }
-  TASK_ACTION_RETURN_CODE(atframework::shared::EN_ERR_NOT_IMPLEMENTED);
+  const auto& request = get_request_body();
+  auto& response = get_response_body();
+  const auto result = RPC_AWAIT_CODE_RESULT(global_price_manager::me()->update_standard_price(
+      get_shared_context(), request.trade_product_key(), request.ttl()));
+  response.set_result_code(result);
+  response.set_ttl(request.ttl());
+  TASK_ACTION_RETURN_CODE(0);
 }
 }  // namespace trade_price
 }  // namespace handle

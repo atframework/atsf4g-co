@@ -65,6 +65,37 @@ Each process defines its own `main_module` in `service/<role>/app/trade_<role>_m
 and process-specific lifecycle hooks. Add business logic in the role's `service/<role>/logic/action/` directory.
 One-way RPCs return no response.
 
+`tradesvr-price` shards by area from `logic.trade.available_area_code`, calculation pool, and product ID.
+Markets in the same pool share a standard price for each product. Consistent hashing selects a ready price node
+for both scheduled settlement and `TradePriceService.update_standard_price`. The default limit for concurrent
+scheduled tasks is 100 products (`tradesvr_price.max_concurrent_products`). Set
+`global_standard_price_calculate_cycle_start_time_point` to the same UTC epoch second on price and order servers.
+It defaults to `1692979200`. The cycle length is the whole seconds in `ExcelTradeStandardPrice.update_interval`.
+The price server rejects settlement unless the start second is positive and the interval is between 1 and
+2,147,483,647 seconds, inclusive.
+
+The price server uses the previous cycle's trades to set the current price. Only markets with `is_calculate_standard_price`
+enabled contribute sales or auction trades. For automatic pricing, `ExcelTradeCommodity.trade_amount_coefficient`
+selects a group. The highest threshold at or below the total quantity sold determines the percentage.
+The price server sums the amounts and quantities reported by all shards before dividing
+to obtain the integer average. The `INT64_MAX` cap on the stored amount does not affect this average.
+The server applies the percentage to the difference between the integer average and the previous price.
+The adjustment truncates toward zero
+before the increase and decrease limits apply. The initial price is `price_def`. No trades or a zero coefficient
+leave the price unchanged. The two lock modes keep the previous price or use `price_locked`.
+
+Order servers group trades by execution time. Set `get_product_stat_info.calculate_cycle_idx` to a nonzero
+start second to read the current or a past cycle. Leave `need_clear_cache` off. After an interval change,
+the original start second still retrieves retained trades. If no statistics remain, a start time aligned
+with the current settings returns empty statistics. Other start times and future cycles return a parameter error.
+Current totals can change. The price server waits for `cycle_finished = true` from every contributing shard
+before settling the cycle. After writing
+`table_trade_product_price_pool`, the price server sends `product_standard_price_sync` to each market's order shards.
+Order servers refresh their cache, release settled statistics, and send snapshots to the primary index.
+Index replicas keep their previous price history if a pull fails. A successful empty snapshot clears the history.
+Search pages retain their existing cache lifetime. On restart the price server resumes from the stored cycle.
+If the current cycle is already present, it only resends notifications.
+
 Clients list auctions through `LobbysvrClientService` using `trade_auction_order_publish` and bid or buy out an
 auction using `trade_bid_order_publish`. Sellers can use `trade_order_cancel` before anyone bids.
 Use `trade_auction_fetch_order_info` for details, `trade_auction_index` for category searches, and

@@ -544,7 +544,7 @@ message DTradeBatchQueryStandardPriceRule {
   int32 area_code = 1;
   int32 trade_market_id = 2;
 
-  // (批量)基准价格（SP）搜索
+  // (批量)基准价格搜索
   repeated DTradeIndexSearchStandardPriceRule batch_query_standard_price_rule = 3;
 }
 

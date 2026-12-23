@@ -268,7 +268,8 @@ message SSTradeOrderGetProductStatisticsReq {
   DTradeMarketProductKey product_key = 1;
   bool need_clear_cache = 2;
   int32 slot_id = 3;
-  int32 calculate_cycle_idx = 4;
+  // 非零时按周期起始秒（UTC）只读查询当前或历史成交，不允许同时清理缓存。
+  int64 calculate_cycle_idx = 4;
   int32 order_type = 5;
 }
 
@@ -276,6 +277,8 @@ message SSTradeOrderGetProductStatisticsRsp {
   SSTradeOrderGetProductStatisticsReq ss_req = 1;
   int32 error_code = 2;
   trade_product_statistics_detail_by_cycle statistics_info = 3;
+  // 指定周期已在订单服结束时为真。价格服只能使用已结束周期的统计。
+  bool cycle_finished = 4;
 }
 
 message SSTradeOrderGetRecommendOrderTicketReq {
@@ -313,22 +316,22 @@ message DTradeOrderGmGetProductStandardPrice {
 
 message SSTradeOrderGmReq {
   oneof cmd {
-    DTradeOrderGmSetProductStandardPirce set_standard_price = 1;  // 设置商品sp价格
-    DTradeOrderGmGetProductStandardPrice get_standard_price = 2;  // 查询商品sp价格
+    DTradeOrderGmSetProductStandardPirce set_standard_price = 1;  // 设置商品基准价
+    DTradeOrderGmGetProductStandardPrice get_standard_price = 2;  // 查询商品基准价
   }
 }
 
 message SSTradeOrderGmRsp {
   int32 error_code = 1;
   oneof cmd {
-    trade_product_standard_price_by_price_key standard_price = 2;  // 查询商品sp价格
+    trade_product_standard_price_by_price_key standard_price = 2;  // 查询商品基准价
   }
 }
 
 message SSTradeOrderProductStandardPriceSync {
   message OneProductStandardPrice {
     DTradeMarketProductKey product_key = 1;
-    trade_product_standard_price_summary sp_info = 2;
+    trade_product_standard_price_summary standard_price_info = 2;
     int32 slot_id = 3;
     int32 order_type = 4;
   }
@@ -488,7 +491,7 @@ service TradeOrderService {
     };
   };
 
-  rpc product_sp_sync(stream SSTradeOrderProductStandardPriceSync) returns (google.protobuf.Empty) {
+  rpc product_standard_price_sync(stream SSTradeOrderProductStandardPriceSync) returns (google.protobuf.Empty) {
     option (atframework.rpc_options) = {
       api_name: "商品基准价格同步"
     };

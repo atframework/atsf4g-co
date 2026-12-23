@@ -179,9 +179,9 @@ message trade_product_deal_statistics_data {
   int64 deal_count = 2;              // 成交单数
 }
 
-// 价格池sp汇总
+// 价格池基准价汇总
 message trade_product_standard_price_summary {
-  // 商品sp
+  // 商品基准价
   trade_product_standard_price_info total_standard_price = 1;
 
   // 版本号
@@ -209,6 +209,9 @@ message trade_product_statistics_detail_by_cycle {
 
   // 商品成交汇总
   trade_product_deal_statistics_summary local_deal_summary = 10;
+
+  // 订单分片跨周期后保留未确认的成交汇总，按周期起始秒索引，随分片一起存取。
+  map<int64, trade_product_deal_statistics_summary> pending_deal_cycles = 11;
 }
 
 /// -----索引服index------

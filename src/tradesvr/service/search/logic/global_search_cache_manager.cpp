@@ -2575,14 +2575,7 @@ rpc::result_code_type global_search_cache_manager::search_query(rpc::context& ct
     const trade_order_ticket_price_index_key minimum{price_mode, query.min_price(), 0};
     auto page_start_iter = excluded >= minimum ? index_cache->response->orders.upper_bound(excluded)
                                                : index_cache->response->orders.lower_bound(minimum);
-    if (page_start_iter == index_cache->response->orders.end()) {
-      if (page_zero) {
-        ++stats_page_zero_cache_miss_count_sum_;
-      }
-      break;
-    }
-
-    // 如果存量不足，不能复用缓存
+    // 游标到达缓存末尾时，完整快照可以直接返回空页。
     bool price_extend = false;
     {
       int64_t copy_count = 0;

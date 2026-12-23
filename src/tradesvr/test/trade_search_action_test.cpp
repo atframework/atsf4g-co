@@ -2573,6 +2573,24 @@ CASE_TEST(trade_search, price_page_refreshes_on_cache_timeout_not_ticket_expiry)
             CASE_EXPECT_EQ(page.second, response.orders(0).trade_order_ticket_id());
           }
           CASE_EXPECT_FALSE(response.query_has_more_data());
+
+          if (page.first == 15) {
+            // 游标已到整页快照末尾，后上架的同价订单要等快照过期后才能查到。
+            auto next = request;
+            auto& bound = *next.mutable_query()->mutable_bound_exclude();
+            bound.set_price(90);
+            bound.set_trade_order_ticket_id(page.second);
+            const auto invoke = make_invoke_options(rpc::trade_search::packer::get_full_name_of_query(), ++sequence);
+            CASE_EXPECT_EQ(
+                0, RPC_AWAIT_CODE_RESULT(
+                       atfw::testing::invoke_ss_action<handle::trade_search::task_action_query>(ctx, next, invoke)));
+            atfw::trade::SSTradeSearchQueryRsp tail;
+            CASE_EXPECT_TRUE(read_response(test, sequence, tail));
+            CASE_EXPECT_EQ(0, tail.result_code());
+            CASE_EXPECT_EQ(0, tail.orders_size());
+            CASE_EXPECT_FALSE(tail.query_has_more_data());
+            CASE_EXPECT_EQ(1U, test.transport().outbound_count_to(kOrderNode));
+          }
         }
         RPC_RETURN_CODE(0);
       });

@@ -73,6 +73,10 @@ using price_range = atfw::trade::DTradeMarketProductOnSaleDistribution;
 constexpr uint64_t kPercentBase = PROJECT_NAMESPACE_ID::config::EN_GCC_PERCENT_BASE;
 constexpr uint64_t kMaxCount = std::numeric_limits<uint64_t>::max();
 
+static int64_t next_summary_version(int64_t version) {
+  return version == std::numeric_limits<int64_t>::max() ? version : version + 1;
+}
+
 static int64_t calculate_permille(uint64_t value, uint64_t total) {
   if (total == 0) {
     return 0;
@@ -953,7 +957,7 @@ void product_distribution::merge_order_slot_price_deal_standard_price(
 
   // Merge 价格池数据
   if (slot_set_.price_pool && sync_data.has_price_pool() && sync_data.price_pool().has_total_standard_price()) {
-    if (slot_set_.price_pool->merge(sync_data.price_pool().total_standard_price())) {
+    if (slot_set_.price_pool->merge(sync_data.price_pool().total_standard_price(), sync_data.price_pool().version())) {
       has_change_data = true;
       global_index_manager::me()->schedule_product_distribution_sync(weak_from_this(), true);
       // 价格池新cycle，通知product_histogram标记可以db拉新
@@ -969,10 +973,9 @@ void product_distribution::merge_order_slot_price_deal_standard_price(
     if (has_change_data || is_new_cycle) {
       check_slot_cycle_ready(*target_cycle);
     }
-  } else if (!slot_set_.cycle.empty() && has_change_data) {
-    if (target_cycle == &(*slot_set_.cycle.rbegin())) {
-      need_update_index_ = true;
-    }
+  } else if (has_change_data && target_cycle == get_cycle_data(cycle_mode::kCurrent)) {
+    // 新周期就绪前，迟到的最低价和成交统计仍会影响当前查询。
+    need_update_index_ = true;
   }
 
   if ((has_change_data || is_new_cycle) && update_timer_when_need) {
@@ -2086,9 +2089,9 @@ void product_distribution::setup_slot_cycle(order_slot_cycle& cycle_data, const 
       }
     }
     if (nullptr != previous_cycle && cycle_data.summary_version <= previous_cycle->summary_version) {
-      cycle_data.summary_version = previous_cycle->summary_version + 1;
+      cycle_data.summary_version = next_summary_version(previous_cycle->summary_version);
     } else if (has_new_slots || need_check_cycle_ready || cycle_data.summary_version == 0) {
-      ++cycle_data.summary_version;
+      cycle_data.summary_version = next_summary_version(cycle_data.summary_version);
     }
   }
 
@@ -2399,7 +2402,7 @@ void product_distribution::increase_summary_version(order_slot_cycle& cycle_data
                                      atfw::util::time::time_utility::sys_now().time_since_epoch())
                                      .count();
   } else {
-    ++cycle_data.summary_version;
+    cycle_data.summary_version = next_summary_version(cycle_data.summary_version);
   }
 
   if (slot_set_.runtime_with_main_slot) {

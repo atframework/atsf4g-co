@@ -6,6 +6,10 @@ project_service_declare_instance(
   "${CMAKE_CURRENT_LIST_DIR}"
   INCLUDE_DIR
   "${TRADE_SERVICE_INCLUDE_DIR}"
+  HEADERS
+  "logic/global_price_manager.h"
+  SOURCES
+  "logic/global_price_manager.cpp"
   MAIN_SOURCES
   "${CMAKE_CURRENT_LIST_DIR}/app/trade_price_main.cpp"
   RESOURCE_DIRECTORIES

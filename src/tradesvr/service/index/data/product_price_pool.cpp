@@ -5,8 +5,6 @@
 
 #include <log/log_wrapper.h>
 
-#include <utility/protobuf_mini_dumper.h>
-
 #include <utility>
 #include <vector>
 
@@ -61,44 +59,44 @@ product_price_pool::~product_price_pool() {
   } else {
     FWLOGINFO("price pool({}:{}:{})@{} destroy(cycle id: {})", price_pool_key_.area_code(),
               price_pool_key_.price_pool_id(), price_pool_key_.trade_product_id(), reinterpret_cast<const void*>(this),
-              (*data_.rbegin()).timestamp().seconds());
+              data_.back().info.timestamp().seconds());
   }
 }
 
-bool product_price_pool::merge(const atfw::trade::trade_product_standard_price_info& input) {
+bool product_price_pool::merge(const atfw::trade::trade_product_standard_price_info& input, int64_t version) {
   if (input.timestamp().seconds() <= 0) {
     return false;
   }
 
-  if (data_.empty()) {
-    FWLOGINFO("price pool({}:{}:{})@{} update cycle id {}", price_pool_key_.area_code(),
-              price_pool_key_.price_pool_id(), price_pool_key_.trade_product_id(), reinterpret_cast<const void*>(this),
-              input.timestamp().seconds());
-    FWLOGDEBUG("price pool({}:{}:{})@{} update data:\n\t{}", price_pool_key_.area_code(),
-               price_pool_key_.price_pool_id(), price_pool_key_.trade_product_id(), reinterpret_cast<const void*>(this),
-               input.ShortDebugString());
-    data_.emplace_back(input);
-
-    // 通知商品变更推荐分和索引
-    notify_data_changes();
-    return true;
-  }
-
-  const auto timestamp = protobuf_to_system_clock(input.timestamp());
+  // 直接比较秒和纳秒，避免远期时间戳换算成系统时钟刻度时溢出。
+  const auto timestamp_of = [](const atfw::trade::trade_product_standard_price_info& info) {
+    return std::make_pair(info.timestamp().seconds(), info.timestamp().nanos());
+  };
+  const auto timestamp = timestamp_of(input);
   auto iter = data_.begin();
   // 历史已满时忽略早于最老周期的数据。
-  if (data_.size() >= kPricePoolKeepHistoryCount && protobuf_to_system_clock(iter->timestamp()) > timestamp) {
+  if (data_.size() >= kPricePoolKeepHistoryCount && timestamp_of(iter->info) > timestamp) {
     return false;
   }
-  while (iter != data_.end() && protobuf_to_system_clock(iter->timestamp()) < timestamp) {
+  while (iter != data_.end() && timestamp_of(iter->info) < timestamp) {
     ++iter;
   }
 
-  const bool same_timestamp = iter != data_.end() && protobuf_to_system_clock(iter->timestamp()) == timestamp;
-  if (same_timestamp && iter->max_price() == input.max_price() && iter->min_price() == input.min_price() &&
-      iter->standard_price() == input.standard_price() && iter->total_count() == input.total_count() &&
-      iter->total_price() == input.total_price() && iter->next_calculate_ts() == input.next_calculate_ts()) {
-    return false;
+  const bool same_timestamp = iter != data_.end() && timestamp_of(iter->info) == timestamp;
+  if (same_timestamp) {
+    // 订单分片共享价格池版本，主从同步只带价格内容。同价更新也要记录版本，避免迟到的旧价回滚。
+    if (version > 0) {
+      if (version < iter->version) {
+        return false;
+      }
+      iter->version = version;
+    }
+    const auto& current = iter->info;
+    if (current.max_price() == input.max_price() && current.min_price() == input.min_price() &&
+        current.standard_price() == input.standard_price() && current.total_count() == input.total_count() &&
+        current.total_price() == input.total_price() && current.next_calculate_ts() == input.next_calculate_ts()) {
+      return false;
+    }
   }
 
   FWLOGINFO("price pool({}:{}:{})@{} update cycle id {}", price_pool_key_.area_code(), price_pool_key_.price_pool_id(),
@@ -107,9 +105,9 @@ bool product_price_pool::merge(const atfw::trade::trade_product_standard_price_i
              price_pool_key_.trade_product_id(), reinterpret_cast<const void*>(this), input.ShortDebugString());
 
   if (same_timestamp) {
-    *iter = input;
+    iter->info = input;
   } else {
-    data_.insert(iter, input);
+    data_.insert(iter, price_snapshot{input, version});
   }
 
   while (data_.size() > kPricePoolKeepHistoryCount) {
@@ -123,7 +121,7 @@ bool product_price_pool::merge(const atfw::trade::trade_product_standard_price_i
 
 bool product_price_pool::is_cycle_ready(int64_t cycle_id) const noexcept {
   for (auto iter = data_.rbegin(); iter != data_.rend(); ++iter) {
-    if (iter->timestamp().seconds() == cycle_id) {
+    if (iter->info.timestamp().seconds() == cycle_id) {
       return true;
     }
   }
@@ -136,14 +134,14 @@ int64_t product_price_pool::get_latest_cycle_id() const noexcept {
     return 0;
   }
 
-  return (*data_.rbegin()).timestamp().seconds();
+  return data_.back().info.timestamp().seconds();
 }
 
 const atfw::trade::trade_product_standard_price_info* product_price_pool::get_standard_price_info(
     int64_t cycle_id) const noexcept {
   for (auto iter = data_.rbegin(); iter != data_.rend(); ++iter) {
-    if (0 == cycle_id || iter->timestamp().seconds() == cycle_id) {
-      return &(*iter);
+    if (0 == cycle_id || iter->info.timestamp().seconds() == cycle_id) {
+      return &iter->info;
     }
   }
 

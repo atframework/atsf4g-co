@@ -437,7 +437,7 @@ rpc::result_code_type user_trade_manager::trade_sales_order_publish(
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_USER_SALE_AMOUNT_LIMIT);
   }
 
-  // 拉取SP
+  // 拉取基准价
   int32_t standard_price = 0;
   ret = RPC_AWAIT_CODE_RESULT(global_trade_cache_manager::me()->fetch_standard_price(
       ctx, atframework::trade::DTradeOrderTicketMeta::kSalesOrder, trade_product_key, standard_price));
@@ -448,7 +448,7 @@ rpc::result_code_type user_trade_manager::trade_sales_order_publish(
   int64_t current_min_price = 0;
   int64_t current_max_price = 0;
 
-  // 检查订单价格是否符合SP
+  // 检查订单价格是否符合基准价
   if (excel::trade_market_index_sales_is_valid_price(market_id, product_id, standard_price, price, false,
                                                      current_min_price, current_max_price) == false) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_PRICE_INVAILD);
@@ -1038,7 +1038,7 @@ rpc::result_code_type user_trade_manager::trade_auction_order_publish(
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_USER_SALE_AMOUNT_LIMIT);
   }
 
-  // 拉取SP
+  // 拉取基准价
   int32_t standard_price = 0;
   ret = RPC_AWAIT_CODE_RESULT(global_trade_cache_manager::me()->fetch_standard_price(
       ctx, atframework::trade::DTradeOrderTicketMeta::kAuctionOrder, trade_product_key, standard_price));
@@ -1049,7 +1049,7 @@ rpc::result_code_type user_trade_manager::trade_auction_order_publish(
   int64_t current_min_price = 0;
   int64_t current_max_price = 0;
 
-  // 检查订单价格是否符合SP
+  // 检查订单价格是否符合基准价
   if (excel::trade_market_index_sales_is_valid_price(market_id, product_id, standard_price, price, true,
                                                      current_min_price, current_max_price) == false) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_PRICE_INVAILD);

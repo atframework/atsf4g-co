@@ -4,6 +4,26 @@
 if(PROJECT_SERVER_FRAME_ENABLE_UNIT_TEST_HOOKS)
   project_add_rpc_unit_test(
     TARGET
+    ${PROJECT_NAME}-trade-price-unit-test
+    COMPONENT
+    trade-price
+    CATEGORY
+    service
+    SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/trade_price_test.cpp"
+    LINK_LIBRARIES
+    service::tradesvr-price::private
+    FEATURES
+    DB
+    RESOURCE
+    SS
+    LABELS
+    fast
+    TIMEOUT
+    60)
+
+  project_add_rpc_unit_test(
+    TARGET
     ${PROJECT_NAME}-trade-index-action-unit-test
     COMPONENT
     trade-index

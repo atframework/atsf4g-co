@@ -21,7 +21,7 @@
 #  define ATFRAMEWORK_TRADE_TRADEORDERSERVICE_API ATFW_UTIL_SYMBOL_VISIBLE
 #endif
 
-class task_action_product_sp_sync
+class task_action_product_standard_price_sync
     : public task_action_ss_rpc_base<atframework::trade::SSTradeOrderProductStandardPriceSync,
                                      google::protobuf::Empty> {
  public:
@@ -36,8 +36,9 @@ class task_action_product_sp_sync
   using task_action_ss_req_base::operator();
 
  public:
-  ATFRAMEWORK_TRADE_TRADEORDERSERVICE_API explicit task_action_product_sp_sync(dispatcher_start_data_type&& param);
-  ATFRAMEWORK_TRADE_TRADEORDERSERVICE_API ~task_action_product_sp_sync() override;
+  ATFRAMEWORK_TRADE_TRADEORDERSERVICE_API explicit task_action_product_standard_price_sync(
+      dispatcher_start_data_type&& param);
+  ATFRAMEWORK_TRADE_TRADEORDERSERVICE_API ~task_action_product_standard_price_sync() override;
 
   ATFRAMEWORK_TRADE_TRADEORDERSERVICE_API const char* name() const override;
 

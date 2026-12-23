@@ -129,7 +129,7 @@ get_server_node_of_standard_price_controller_slot(int32_t area_code, int32_t slo
 
   return mod->get_discovery_consistent_hash_node_by_type(
       logic_hpa_discovery_select_mode::kReady,
-      atfw::shared::config::logic_discovery_selector_cfg::kTradesvrOrderFieldNumber, hash_target);
+      atfw::shared::config::logic_discovery_selector_cfg::kTradesvrPriceFieldNumber, hash_target);
 }
 
 TRADE_SDK_COMMON_API atfw::util::memory::strong_rc_ptr<atapp::etcd_discovery_node> get_main_server_node_of_matchmaking(

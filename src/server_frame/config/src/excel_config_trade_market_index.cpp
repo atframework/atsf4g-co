@@ -303,7 +303,7 @@ get_trade_product_cfg_by_calculate_pool_id_and_product_id(int32_t calculate_pool
 
   for (int32_t market_id : *sharing_market_ids) {
     auto product_cfg = excel::get_ExcelTradeCommodity_by_id_market_id(product_id, market_id);
-    if (product_cfg != nullptr && product_cfg->is_calculate_sp()) {
+    if (product_cfg != nullptr && product_cfg->is_calculate_standard_price()) {
       return product_cfg;
     }
   }

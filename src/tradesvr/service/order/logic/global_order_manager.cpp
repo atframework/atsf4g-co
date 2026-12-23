@@ -170,7 +170,7 @@ struct global_order_manager::slot_data_order_type_db_slice_set {
   order_ticket_id_map_type previous_orders;
 };
 
-#define DEBUG_SP_CACHE_INFO(price_key, info_map)                                                                     \
+#define DEBUG_STANDARD_PRICE_CACHE_INFO(price_key, info_map)                                                         \
   do {                                                                                                               \
     FWLOGDEBUG("DEBUG--price_key:{}:{}:{} info in cache---", (price_key).area_code(), (price_key).price_pool_id(),   \
                (price_key).trade_product_id());                                                                      \
@@ -352,7 +352,7 @@ int global_order_manager::tick() {
 
   if (!closing_ && !is_task_system_busy && sys_now >= next_product_histogram_refresh_) {
     auto interval = protobuf_to_chrono_duration<std::chrono::system_clock::duration>(
-        order_server_cfg.global_sp_cache_refresh_interval());
+        order_server_cfg.global_standard_price_cache_refresh_interval());
     next_product_histogram_refresh_ =
         sys_now + std::max<std::chrono::system_clock::duration>(interval, std::chrono::minutes{10});
     for (const auto& market : excel::get_ExcelTradeMarket_all_of_id()) {
@@ -486,7 +486,6 @@ void global_order_manager::reload_onsale_price_rules() {
 
 int global_order_manager::reload() {
   reload_onsale_price_rules();
-  int32_t area_code = 0;
   metrics_order_ticket_time_histogram_bucket_count_ =
       tradesvr_order_get_service_cfg().metrics_order_ticket_time_histogram_bucket_count();
   last_push_bucket_index_ = 0;
@@ -530,19 +529,23 @@ int global_order_manager::reload() {
     }
 
     for (const auto& sharing_product_pair : *sharing_market_product_map) {
-      int32_t product_id = sharing_product_pair.first;
-      atfw::trade::DTradeStandardPriceKey price_key;
-      price_key.set_area_code(area_code);
-      price_key.set_price_pool_id(calculate_pool_id);
-      price_key.set_trade_product_id(product_id);
-      current_pending_db_load_price_key.erase(price_key);
-      if (pending_db_load_price_key_.find(price_key) == pending_db_load_price_key_.end() &&
-          finished_db_load_price_key_.find(price_key) == finished_db_load_price_key_.end() &&
-          failed_db_load_price_key_.find(price_key) == failed_db_load_price_key_.end()) {
-        pending_db_load_price_key_.insert(price_key);
-        pending_timer_actions_.emplace_back([price_key](rpc::context& child_ctx) {
-          global_order_manager::me()->async_load_trade_market_calculate_pool_standard_price_db(child_ctx, price_key);
-        });
+      for (const auto area_code : logic_config::me()->get_logic_cfg().trade().available_area_code()) {
+        if (area_code < 0) {
+          continue;
+        }
+        atfw::trade::DTradeStandardPriceKey price_key;
+        price_key.set_area_code(area_code);
+        price_key.set_price_pool_id(calculate_pool_id);
+        price_key.set_trade_product_id(sharing_product_pair.first);
+        current_pending_db_load_price_key.erase(price_key);
+        if (pending_db_load_price_key_.find(price_key) == pending_db_load_price_key_.end() &&
+            finished_db_load_price_key_.find(price_key) == finished_db_load_price_key_.end() &&
+            failed_db_load_price_key_.find(price_key) == failed_db_load_price_key_.end()) {
+          pending_db_load_price_key_.insert(price_key);
+          pending_timer_actions_.emplace_back([price_key](rpc::context& child_ctx) {
+            global_order_manager::me()->async_load_trade_market_calculate_pool_standard_price_db(child_ctx, price_key);
+          });
+        }
       }
     }
   }
@@ -619,13 +622,16 @@ void global_order_manager::ready() {
     }
   });
 
-  int32_t area_code = 0;
   const auto& calculate_pool_map = excel::get_ExcelTradeMarket_all_of_calculate_pool_id();
   for (const auto& pool_pair : calculate_pool_map) {
     int32_t calculate_pool_id = std::get<0>(pool_pair.first);
 
     // 加载结算池商品表
-    load_trade_market_calculate_pool_standard_price_db_by_pool_id(area_code, calculate_pool_id);
+    for (const auto area_code : logic_config::me()->get_logic_cfg().trade().available_area_code()) {
+      if (area_code >= 0) {
+        load_trade_market_calculate_pool_standard_price_db_by_pool_id(area_code, calculate_pool_id);
+      }
+    }
   }
 }
 
@@ -3262,13 +3268,16 @@ rpc::result_code_type global_order_manager::load_trade_market_calculate_pool_sta
     }
   }
 
-  global_calculate_pool_standard_price_history_[price_key].clear();
+  // 读取期间可能已收到价格服推送，按周期和版本合并，避免较旧的数据库快照覆盖新价。
   for (const auto& record : out_table_list) {
     if (!record.message) {
       continue;
     }
     const auto& blob_data = (*record.message)->product_metric_blob_data();
-    update_calculate_pool_price_info(blob_data.price_key(), blob_data.product_standard_price_summary(), false);
+    if (!try_update_calculate_pool_price_info(blob_data.price_key(), blob_data.product_standard_price_summary(),
+                                              false)) {
+      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC);
+    }
     const auto& standard_price_info = blob_data.product_standard_price_summary().total_standard_price();
     FWLOGDEBUG("---load from db by price_key:{}:{}:{} cycle_idx:{} standard_price:{}", price_key.area_code(),
                price_key.price_pool_id(), price_key.trade_product_id(), standard_price_info.timestamp().seconds(),
@@ -4326,7 +4335,7 @@ void global_order_manager::process_slot_data_cleanup(slot_data_set_type& slot_da
   slot_data.slot_order_ticket_recycle_id_index.clear();
   slot_data.slot_order_ticket_recycle_timeout_index.clear();
   slot_data.slot_price_mode_price_index.clear();
-  // 清理sp统计缓存数据
+  // 清理基准价统计缓存数据
   slot_data.local_slot_product_price_stat_index.clear();
   slot_data.local_slot_product_onsale_ticket_index.clear();
 
@@ -7801,7 +7810,7 @@ void global_order_manager::setup_metrics() {
 
   // standard_price
   rpc::telemetry::opentelemetry_utility::add_global_metics_observable_int64(
-      rpc::telemetry::metrics_observable_type::kGauge, "trade_order", {"trade_order_product_sp", "", ""},
+      rpc::telemetry::metrics_observable_type::kGauge, "trade_order", {"trade_order_product_standard_price", "", ""},
       [](rpc::telemetry::opentelemetry_utility::metrics_observer& result) {
         if (global_order_manager::is_instance_destroyed()) {
           return;
@@ -8109,7 +8118,7 @@ global_order_manager::product_standard_price_cycle_type
 global_order_manager::get_current_product_standard_price_calculate_cycle_ts_by_calculate_pool_id(
     int32_t /*area_code*/, int32_t calculate_pool_id) const {
   auto start = static_cast<product_standard_price_cycle_type>(
-      tradesvr_order_get_service_cfg().global_sp_calculate_cycle_start_time_point());
+      tradesvr_order_get_service_cfg().global_standard_price_calculate_cycle_start_time_point());
   auto now = atfw::util::time::time_utility::get_now();
   auto interval = get_product_standard_price_calculate_duration_ts_by_calculate_pool_id(calculate_pool_id);
   return now > start ? start + (((now - start) / interval) * interval) : start;
@@ -8288,9 +8297,49 @@ int32_t global_order_manager::set_product_standard_price(
       key.trade_product_id(), key.trade_market_id(), slot_data.slot_id,
       standard_price_summary_info.Utf8DebugString().c_str(), order_type);
 
-  auto new_product_standard_price = standard_price_summary_info.total_standard_price().standard_price();
-  // 主动同步数据到index service
-  // product_standard_price_info_sync_to_index_service(ctx, key, slot_data, standard_price_info);
+  const auto& total = standard_price_summary_info.total_standard_price();
+  const auto cycle = total.timestamp().seconds();
+  const auto new_product_standard_price = total.standard_price();
+  atfw::trade::DTradeStandardPriceKey price_key;
+  price_key.set_area_code(key.area_code());
+  price_key.set_price_pool_id(get_calculate_pool_id_by_market_id(key.trade_market_id()));
+  price_key.set_trade_product_id(key.trade_product_id());
+  if (!atfw::trade_api::price_key_is_valid(price_key) || cycle <= 0 || new_product_standard_price <= 0) {
+    return PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
+  }
+  const auto& history = global_calculate_pool_standard_price_history_[price_key];
+  if (!history.empty() && (history.rbegin()->first > cycle ||
+                           (history.rbegin()->first == cycle && history.rbegin()->second &&
+                            history.rbegin()->second->version() > standard_price_summary_info.version()))) {
+    return 0;
+  }
+  if (!try_update_calculate_pool_price_info(price_key, standard_price_summary_info, true)) {
+    return PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC;
+  }
+
+  // 新价已经落库，才可以回收此前周期的成交。新周期先到的成交必须保留。
+  auto found = slot_data.local_slot_product_price_stat_index.find(key);
+  if (found != slot_data.local_slot_product_price_stat_index.end()) {
+    auto& stats = found->second;
+    auto* pending = stats.mutable_pending_deal_cycles();
+    const auto previous_size = pending->size();
+    for (auto iter = pending->begin(); iter != pending->end();) {
+      if (iter->first < cycle) {
+        iter = pending->erase(iter);
+      } else {
+        ++iter;
+      }
+    }
+    const bool clear_live = stats.has_local_deal_summary() && stats.timestamp().seconds() < cycle;
+    if (clear_live) {
+      stats.clear_local_deal_summary();
+      stats.clear_timestamp();
+      increase_local_slot_stat_version(slot_data, key);
+    }
+    if (clear_live || previous_size != pending->size()) {
+      mark_slot_order_type_dirty(slot_data, order_type);
+    }
+  }
   make_product_stat_sync_dirty(slot_data, {order_type, true, key});
   // TODO(any): OSSLOG
 
@@ -8322,8 +8371,9 @@ int32_t global_order_manager::set_product_standard_price(
       continue;
     }
 
-    auto ret = global_order_manager::me()->set_product_standard_price(
-        ctx, key, *slot_data, one_product_standard_price.sp_info(), one_product_standard_price.order_type());
+    auto ret = global_order_manager::me()->set_product_standard_price(ctx, key, *slot_data,
+                                                                      one_product_standard_price.standard_price_info(),
+                                                                      one_product_standard_price.order_type());
     if (ret != 0) {
       FWLOGERROR("global_order_manager::me()->set_product_standard_price failed by ret:{}", ret);
     }
@@ -8391,25 +8441,30 @@ void global_order_manager::save_product_stat_info(slot_data_set_type& slot_data,
   out_stat.set_order_slot_data_version(local_stat_data.version());
 
   int32_t calculate_pool_id = get_calculate_pool_id_by_market_id(key.trade_market_id());
-  // 指定周期ID，不指定则是拉取最新周期
-  if (cycle_id == 0) {
-    auto current_cycle_idx = get_current_product_standard_price_calculate_cycle_ts(key);
-    auto next_cycle_idx =
-        get_next_product_standard_price_calculate_cycle_ts_by_calculate_pool_id(key.area_code(), calculate_pool_id);
-    out_stat.set_cycle_id(current_cycle_idx);
-    out_stat.mutable_cycle_begin_time()->set_seconds(current_cycle_idx);
-    out_stat.mutable_cycle_end_time()->set_seconds(next_cycle_idx);
-  } else {
-    out_stat.set_cycle_id(cycle_id);
-    out_stat.mutable_cycle_begin_time()->set_seconds(cycle_id);
+  // 最新价可能滞后，按快照所属的周期计算结束时间。没有基准价时保留下一次计算时间。
+  const int64_t snapshot_cycle = cycle_id == 0 ? get_current_product_standard_price_calculate_cycle_ts(key) : cycle_id;
+  out_stat.set_cycle_id(snapshot_cycle);
+  out_stat.mutable_cycle_begin_time()->set_seconds(snapshot_cycle);
+  if (snapshot_cycle == 0) {
     out_stat.mutable_cycle_end_time()->set_seconds(
-        cycle_id + get_product_standard_price_calculate_duration_ts_by_calculate_pool_id(calculate_pool_id));
+        get_next_product_standard_price_calculate_cycle_ts_by_calculate_pool_id(key.area_code(), calculate_pool_id));
+  } else {
+    const auto interval = get_product_standard_price_calculate_duration_ts_by_calculate_pool_id(calculate_pool_id);
+    const auto limit = std::numeric_limits<int64_t>::max();
+    out_stat.mutable_cycle_end_time()->set_seconds(snapshot_cycle > limit - interval ? limit
+                                                                                     : snapshot_cycle + interval);
   }
 
   // 成交数据统计
-  if (local_stat_data.has_local_deal_summary()) {
+  if (local_stat_data.has_local_deal_summary() && local_stat_data.timestamp().seconds() == out_stat.cycle_id()) {
     protobuf_copy_message(*out_stat.mutable_order_deal_statistics(),
                           local_stat_data.local_deal_summary().deal_statistics());
+  } else {
+    const auto& pending = local_stat_data.pending_deal_cycles();
+    auto found = pending.find(out_stat.cycle_id());
+    if (found != pending.end()) {
+      protobuf_copy_message(*out_stat.mutable_order_deal_statistics(), found->second.deal_statistics());
+    }
   }
 
   // 档位数据
@@ -8424,7 +8479,7 @@ void global_order_manager::save_product_stat_info(slot_data_set_type& slot_data,
     }
   }
 
-  // 确定指定周期idx 指定的是sp info(优先级最高)
+  // 确定指定周期idx 指定的是基准价信息(优先级最高)
   if (cycle_id > 0) {
     atfw::trade::DTradeStandardPriceKey price_key;
     price_key.set_area_code(key.area_code());
@@ -8484,8 +8539,14 @@ void global_order_manager::update_product_deal_info(rpc::context& ctx, int32_t a
                                                     const order_ticket::ptr_type& order_ticket_ptr, int64_t total_price,
                                                     int64_t total_count, int64_t unit_price,
                                                     int32_t premium_rate /*= 0*/) {
+  if (!order_ticket_ptr) {
+    FCTXLOGERROR(ctx, "Missing order ticket for deal in area {} slot {}", area_id, slot_id);
+    return;
+  }
   const auto& key = order_ticket_ptr->get_product_key();
-  auto current_cycle_ts = get_current_product_standard_price_calculate_cycle_ts(key);
+  // 成交按实际成交时间归档，不能用尚未刷新到本服的基准价时间戳。
+  auto current_cycle_ts = get_current_product_standard_price_calculate_cycle_ts_by_calculate_pool_id(
+      key.area_code(), get_calculate_pool_id_by_market_id(key.trade_market_id()));
   if (current_cycle_ts < 0) {
     FWLOGERROR("get_current_product_standard_price_calculate_cycle_ts failed by product:{}:{}:{}", key.area_code(),
                key.trade_market_id(), key.trade_product_id());
@@ -8512,6 +8573,27 @@ void global_order_manager::update_product_deal_info(rpc::context& ctx, int32_t a
     return;
   }
   auto& product_stats_info = slot_data->local_slot_product_price_stat_index[key];
+  // 当前周期变化，数据转存到pending_deal_cycles
+  if (product_stats_info.has_timestamp() && product_stats_info.timestamp().seconds() != current_cycle_ts) {
+    if (product_stats_info.has_local_deal_summary()) {
+      auto& pending = *product_stats_info.mutable_pending_deal_cycles();
+      pending[product_stats_info.timestamp().seconds()] = product_stats_info.local_deal_summary();
+      product_stats_info.clear_local_deal_summary();
+    }
+    product_stats_info.clear_timestamp();
+  }
+  if (!product_stats_info.has_timestamp()) {
+    // 调时可能重新进入尚未结算的周期，先取回原来的成交，避免下次切换时覆盖。
+    auto& pending = *product_stats_info.mutable_pending_deal_cycles();
+    auto existing = pending.find(current_cycle_ts);
+    if (existing != pending.end()) {
+      product_stats_info.mutable_local_deal_summary()->Swap(&existing->second);
+      pending.erase(existing);
+    }
+    product_stats_info.mutable_timestamp()->set_seconds(current_cycle_ts);
+  }
+
+  // 准备增加统计数据
   auto& local_summary_info = *product_stats_info.mutable_local_deal_summary();
   auto* local_stat_info = local_summary_info.mutable_local_deal();
 
@@ -8523,10 +8605,6 @@ void global_order_manager::update_product_deal_info(rpc::context& ctx, int32_t a
 
   if (unit_price > 0 && (0 == local_stat_info->min_price() || unit_price < local_stat_info->min_price())) {
     local_stat_info->set_min_price(unit_price);
-  }
-
-  if (!product_stats_info.has_timestamp()) {
-    product_stats_info.mutable_timestamp()->set_seconds(current_cycle_ts);
   }
 
   increase_local_slot_stat_version(*slot_data, key);
@@ -8579,6 +8657,7 @@ int32_t global_order_manager::get_product_stat_info(rpc::context& ctx,
   int32_t slot_id = req.slot_id(), order_type = req.order_type();
   bool need_clear_cache = req.need_clear_cache();
 
+  rsp.Clear();
   protobuf_copy_message(*rsp.mutable_ss_req(), req);
   auto& out_stat = *rsp.mutable_statistics_info();
   int32_t ret = 0;
@@ -8611,6 +8690,46 @@ int32_t global_order_manager::get_product_stat_info(rpc::context& ctx,
       break;
     }
 
+    const auto cycle = req.calculate_cycle_idx();
+    if (cycle != 0) {
+      // 切主保护期内或分片数据尚未加载时，不能把缺失的成交当成零成交。
+      if ((order_type == atfw::trade::DTradeOrderTicketMeta::kSalesOrder &&
+           !is_slot_local_sales_slot_running(*slot_data)) ||
+          (order_type == atfw::trade::DTradeOrderTicketMeta::kAuctionOrder &&
+           !is_slot_local_auction_slot_running(*slot_data))) {
+        ret = PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY;
+        break;
+      }
+      const auto pool = get_calculate_pool_id_by_market_id(key.trade_market_id());
+      const auto current =
+          get_current_product_standard_price_calculate_cycle_ts_by_calculate_pool_id(key.area_code(), pool);
+      if (need_clear_cache || pool <= 0 || cycle < 0 || cycle > current) {
+        ret = PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
+        break;
+      }
+      // 调整周期后，仍按成交时的起点读取尚未回收的统计。
+      const auto found = slot_data->local_slot_product_price_stat_index.find(key);
+      if (found != slot_data->local_slot_product_price_stat_index.end()) {
+        const auto& stats = found->second;
+        if (stats.timestamp().seconds() == cycle && stats.has_local_deal_summary()) {
+          *out_stat.mutable_local_deal_summary() = stats.local_deal_summary();
+        } else {
+          auto pending = stats.pending_deal_cycles().find(cycle);
+          if (pending != stats.pending_deal_cycles().end()) {
+            *out_stat.mutable_local_deal_summary() = pending->second;
+          }
+        }
+      }
+      // 仅在没有统计时用当前配置判断该起点能否作为空周期返回。
+      if (!out_stat.has_local_deal_summary() &&
+          (current - cycle) % get_product_standard_price_calculate_duration_ts_by_calculate_pool_id(pool) != 0) {
+        ret = PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
+        break;
+      }
+      out_stat.mutable_timestamp()->set_seconds(cycle);
+      rsp.set_cycle_finished(cycle < current);
+      break;
+    }
     auto& local_stat_info = slot_data->local_slot_product_price_stat_index[key];
     if (local_stat_info.has_local_deal_summary()) {
       protobuf_copy_message(*out_stat.mutable_local_deal_summary(), local_stat_info.local_deal_summary());
@@ -8621,7 +8740,7 @@ int32_t global_order_manager::get_product_stat_info(rpc::context& ctx,
     // TODO(any): OSSLOG
 
     if (need_clear_cache) {
-      local_stat_info.set_version(local_stat_info.version() + 1);
+      increase_local_slot_stat_version(*slot_data, key);
       local_stat_info.clear_timestamp();
 
       local_stat_info.clear_local_deal_summary();
@@ -8644,30 +8763,37 @@ void global_order_manager::update_calculate_pool_price_info(
     const atfw::trade::DTradeStandardPriceKey& price_key,
     const atfw::trade::trade_product_standard_price_summary& standard_price_summary,
     bool opt_standard_price_cache /*= true*/) {
+  try_update_calculate_pool_price_info(price_key, standard_price_summary, opt_standard_price_cache);
+}
+
+bool global_order_manager::try_update_calculate_pool_price_info(
+    const atfw::trade::DTradeStandardPriceKey& price_key,
+    const atfw::trade::trade_product_standard_price_summary& standard_price_summary, bool opt_standard_price_cache) {
   FWLOGDEBUG("update_calculate_pool_price_info by price_key:{}:{}:{} standard_price_summary:{}", price_key.area_code(),
              price_key.price_pool_id(), price_key.trade_product_id(), standard_price_summary.Utf8DebugString().c_str());
 
-  const auto& standard_price_info = standard_price_summary.total_standard_price();
-  auto& standard_price_info_map = global_calculate_pool_standard_price_history_[price_key];
-  auto it_find = standard_price_info_map.find(standard_price_info.timestamp().seconds());
-  if (it_find == standard_price_info_map.end()) {
-    standard_price_info_map[standard_price_info.timestamp().seconds()] =
-        atfw::memory::object_allocator::make_strong_rc<atfw::trade::trade_product_standard_price_summary>();
+  const auto cycle = standard_price_summary.total_standard_price().timestamp().seconds();
+  auto& history = global_calculate_pool_standard_price_history_[price_key];
+  auto entry = history.find(cycle);
+  if (entry == history.end() || !entry->second) {
+    auto summary = atfw::memory::object_allocator::make_strong_rc<atfw::trade::trade_product_standard_price_summary>();
+    if (!summary) {
+      FWLOGERROR("Cannot allocate price summary for cycle {} price_key:{}:{}:{}", cycle, price_key.area_code(),
+                 price_key.price_pool_id(), price_key.trade_product_id());
+      return false;
+    }
+    protobuf_copy_message(*summary, standard_price_summary);
+    history[cycle] = std::move(summary);
+  } else if (entry->second->version() > standard_price_summary.version()) {
+    return true;
+  } else {
+    protobuf_copy_message(*entry->second, standard_price_summary);
   }
-
-  auto current_standard_price_info_ptr = standard_price_info_map[standard_price_info.timestamp().seconds()];
-  if (!current_standard_price_info_ptr) {
-    FWLOGERROR("current_standard_price_info_ptr is nullptr by calculate_cycle:{} price_key:{}:{}:{}",
-               standard_price_info.timestamp().seconds(), price_key.area_code(), price_key.price_pool_id(),
-               price_key.trade_product_id());
-    return;
-  }
-
-  protobuf_copy_message(*current_standard_price_info_ptr, standard_price_summary);
 
   if (opt_standard_price_cache) {
     check_and_eliminate_trade_pool_standard_price_info(price_key);
   }
+  return true;
 }
 
 void global_order_manager::check_and_eliminate_trade_pool_standard_price_info(
@@ -8678,11 +8804,11 @@ void global_order_manager::check_and_eliminate_trade_pool_standard_price_info(
   }
 
   auto& standard_price_info_map = it_find->second;
-  // 只最多缓存最近10条sp info记录 防止缓存信息膨胀
+  // 按配置限制每个商品缓存的基准价记录数
   const auto& order_server_cfg = tradesvr_order_get_service_cfg();
   while (true) {
     if (standard_price_info_map.size() <=
-        static_cast<size_t>(order_server_cfg.max_slot_cache_product_sp_info_records())) {
+        static_cast<size_t>(order_server_cfg.max_slot_cache_product_standard_price_info_records())) {
       break;
     }
 
@@ -8690,11 +8816,11 @@ void global_order_manager::check_and_eliminate_trade_pool_standard_price_info(
       break;
     }
 
-    const auto& standard_price_info = standard_price_info_map.begin()->second->total_standard_price();
+    auto oldest = standard_price_info_map.begin();
     FWLOGINFO("eliminate price_key:{}:{}:{} by cycle_idx:{} standard_price:{}", price_key.area_code(),
-              price_key.price_pool_id(), price_key.trade_product_id(),
-              static_cast<int32_t>(standard_price_info_map.begin()->first), standard_price_info.standard_price());
-    standard_price_info_map.erase(standard_price_info_map.begin());
+              price_key.price_pool_id(), price_key.trade_product_id(), oldest->first,
+              oldest->second ? oldest->second->total_standard_price().standard_price() : 0);
+    standard_price_info_map.erase(oldest);
   }
 }
 
@@ -8706,7 +8832,7 @@ void global_order_manager::construction_trade_pool_standard_price_info(
   }
 
   auto& history = it_find->second;
-  const size_t limit = tradesvr_order_get_service_cfg().max_slot_cache_product_sp_info_records();
+  const size_t limit = tradesvr_order_get_service_cfg().max_slot_cache_product_standard_price_info_records();
   // 沿用至少四条历史记录才补全的规则，从最新记录向前只计算能保留的周期。
   if (history.size() > 3 && limit > 1) {
     const auto interval =
@@ -8845,7 +8971,7 @@ bool global_order_manager::check_product_is_in_sale_main_slot(const atfw::trade:
 void global_order_manager::increase_local_slot_stat_version(slot_data_set_type& slot_data,
                                                             const atfw::trade::DTradeMarketProductKey& key) {
   auto& local_stat_data = slot_data.local_slot_product_price_stat_index[key];
-  local_stat_data.set_version(local_stat_data.version() + 1);
+  local_stat_data.set_version(add_deal_stat(local_stat_data.version(), 1));
 }
 
 int64_t global_order_manager::get_local_slot_stat_version(const slot_data_set_type& slot_data,
@@ -9095,6 +9221,10 @@ void global_order_manager::on_stat_product_auction_order_deal(rpc::context& ctx,
                                                               const atfw::trade::DTradeAuctionMeta& auction_ticket,
                                                               int64_t total_price, int64_t total_count,
                                                               int64_t unit_price) {
+  if (!order_ticket_ptr) {
+    FCTXLOGERROR(ctx, "Missing auction ticket for deal in area {} slot {}", area_id, slot_id);
+    return;
+  }
   const auto& key = order_ticket_ptr->get_product_key();
   FWLOGDEBUG(
       "on_stat_product_auction_order_deal by slot_id:{} total_price:{} total_count:{} product:{}:{}:{} "
@@ -9102,15 +9232,12 @@ void global_order_manager::on_stat_product_auction_order_deal(rpc::context& ctx,
       "unit_price:{}",
       slot_id, total_price, total_count, key.area_code(), key.trade_market_id(), key.trade_product_id(),
       order_ticket_ptr->get_order_ticket_id(), unit_price);
-  // 抬价率
-  const int64_t premium_rate =
-      auction_ticket.auction_order_meta().origin_price() != 0
-          ? (auction_ticket.bid_order_meta().price() - auction_ticket.auction_order_meta().origin_price()) /
-                auction_ticket.auction_order_meta().origin_price()
-          : 0;
-
-  const auto bounded_rate = std::max<int64_t>(std::numeric_limits<int32_t>::min(),
-                                              std::min<int64_t>(premium_rate, std::numeric_limits<int32_t>::max()));
+  // 只统计正溢价，先比较再相减，避免异常价格导致差值溢出或除以非正数。
+  const auto origin_price = auction_ticket.auction_order_meta().origin_price();
+  const auto bid_price = auction_ticket.bid_order_meta().price();
+  const auto premium_rate =
+      origin_price > 0 && bid_price > origin_price ? (bid_price - origin_price) / origin_price : 0;
+  const auto bounded_rate = std::min<int64_t>(premium_rate, std::numeric_limits<int32_t>::max());
   update_product_deal_info(ctx, area_id, slot_id, order_ticket_ptr, total_price, total_count, unit_price,
                            static_cast<int32_t>(bounded_rate));
 }

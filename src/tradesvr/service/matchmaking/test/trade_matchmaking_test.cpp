@@ -950,6 +950,7 @@ enum class trade_scenario {
   large,
   split,
   rejected,
+  create_timeout,
   changed,
   sales_cutoff,
   main_preorder,
@@ -959,6 +960,7 @@ enum class trade_scenario {
   recycle_price_range,
   recycle_payment_limit,
   recycle_rejected,
+  recycle_create_timeout,
   recovered_commit,
 };
 
@@ -980,6 +982,16 @@ static void run_replica_request(atfw::testing::runtime& test, const int& sales_f
   invoke<actions::task_action_matchmaking_main_notify_replicated>(
       test, methods::get_full_name_of_matchmaking_main_notify_replicated(), request, response);
   CASE_EXPECT_EQ(expected_result, response.result_code());
+}
+
+static void run_main_preorder(atfw::testing::runtime& test) {
+  global_matchmaking_manager::me()->tick();
+  const auto deadline = std::chrono::steady_clock::now() + seconds{5};
+  while (global_matchmaking_manager_test_accessor::timers().size() == 0 &&
+         std::chrono::steady_clock::now() < deadline) {
+    test.pump_once();
+  }
+  CASE_EXPECT_EQ(1U, global_matchmaking_manager_test_accessor::timers().size());
 }
 
 static void run_recycle_request(atfw::testing::runtime& test, int64_t quota, int64_t expected_left,
@@ -1052,8 +1064,10 @@ static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario sce
   const bool preorder = replica || main_preorder;
   const bool capped = scenario == trade_scenario::recycle_payment_limit;
   const bool price_range = scenario == trade_scenario::recycle_price_range;
-  const bool recycle =
-      scenario == trade_scenario::recycle || scenario == trade_scenario::recycle_rejected || capped || price_range;
+  const bool recycle = scenario == trade_scenario::recycle || scenario == trade_scenario::recycle_rejected ||
+                       scenario == trade_scenario::recycle_create_timeout || capped || price_range;
+  const bool create_timeout =
+      scenario == trade_scenario::create_timeout || scenario == trade_scenario::recycle_create_timeout;
   const bool reject_decision = scenario == trade_scenario::rejected || scenario == trade_scenario::recycle_rejected;
   const bool split = scenario == trade_scenario::split;
   const bool large = scenario == trade_scenario::large || recycle;
@@ -1247,6 +1261,9 @@ static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario sce
         CASE_EXPECT_FALSE(request.storage().configure().force_commit());
         CASE_EXPECT_FALSE(request.storage().metadata().memory_only());
         CASE_EXPECT_EQ(participant_count, request.storage().participators_size());
+        if (create_timeout) {
+          RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT);
+        }
         if (scenario == trade_scenario::stop_during_transaction) {
           global_matchmaking_manager::me()->stop();
           CASE_EXPECT_FALSE(global_matchmaking_manager::me()->is_stopped());
@@ -1338,15 +1355,9 @@ static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario sce
   if (replica) {
     run_replica_request(test, sales_fetches, purchase_lock_failed ? PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT : 0);
   } else if (main_preorder) {
-    global_matchmaking_manager::me()->tick();
-    const auto deadline = std::chrono::steady_clock::now() + seconds{5};
-    while (global_matchmaking_manager_test_accessor::timers().size() == 0 &&
-           std::chrono::steady_clock::now() < deadline) {
-      test.pump_once();
-    }
-    CASE_EXPECT_EQ(1U, global_matchmaking_manager_test_accessor::timers().size());
+    run_main_preorder(test);
   } else if (recycle) {
-    run_recycle_request(test, quota, reject_decision ? quota : quota - fill_count, released);
+    run_recycle_request(test, quota, reject_decision || create_timeout ? quota : quota - fill_count, released);
   } else {
     check_quick_purchase(publish(test, buyer), scenario, quantity, budget, payment);
   }
@@ -1367,8 +1378,9 @@ static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario sce
   const bool skipped = scenario == trade_scenario::changed || scenario == trade_scenario::sales_cutoff;
   CASE_EXPECT_EQ(skipped ? 0 : 1, transactions);
   CASE_EXPECT_EQ(scenario == trade_scenario::recovered_commit ? 1 : 0, queries);
-  CASE_EXPECT_EQ(scenario == trade_scenario::rejected || skipped ? 1 : 0, cancelled);
-  if (skipped) {
+  CASE_EXPECT_EQ(scenario == trade_scenario::rejected || scenario == trade_scenario::create_timeout || skipped ? 1 : 0,
+                 cancelled);
+  if (skipped || create_timeout) {
     CASE_EXPECT_TRUE(prepared.empty() && committed.empty() && rejected.empty());
   } else {
     CASE_EXPECT_EQ(1U, prepared.count(kSale));
@@ -1549,6 +1561,14 @@ CASE_TEST(trade_matchmaking, recycle_keeps_unpaid_quantity_when_total_exceeds_in
 }
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_matchmaking, rejected_recycle_restores_quota) { run_trade(trade_scenario::recycle_rejected); }
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, create_timeout_restores_recycle_quota_before_prepare) {
+  run_trade(trade_scenario::recycle_create_timeout);
+}
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, create_timeout_cancels_fixed_purchase_before_prepare) {
+  run_trade(trade_scenario::create_timeout);
+}
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_matchmaking, commit_timeout_resolves_before_cancellation) {
   run_trade(trade_scenario::recovered_commit);

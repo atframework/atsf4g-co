@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -94,9 +95,10 @@ void product_histogram::load_cfg_values() {
     if (!standard_price_cfg) {
       break;
     }
-    standard_price_update_interval_seconds_ = std::chrono::duration_cast<std::chrono::seconds>(
-                                                  protobuf_to_system_clock(standard_price_cfg->update_interval()))
-                                                  .count();
+    const auto interval = standard_price_cfg->update_interval().seconds();
+    if (interval > 0 && interval <= std::numeric_limits<int32_t>::max()) {
+      standard_price_update_interval_seconds_ = interval;
+    }
   } while (false);
 
   FWLOGWARNING(
@@ -223,7 +225,7 @@ rpc::result_code_type product_histogram::maybe_update(rpc::context& ctx, bool is
   // 判断是否需要重新拉取数据
   // 主节点收到order 服的基准价格结算时，表示一定有新的product_histogram落库，可以进行db拉取；标记后通知从节点
   // 从节点收到主节点对应更新通知后，后续可以进行数据拉取
-  // 同时最新cycle超过order服结算SP的时间间隔+容忍值，认为也需要到拉取最新数据
+  // 最新周期超过基准价结算间隔加容忍时间时，也要拉取最新数据
   if (history_standard_price_by_cycle_.empty()) {
     // 无历史数据，需要尝试拉取
     is_need_pull_data_ = true;
@@ -232,11 +234,11 @@ rpc::result_code_type product_histogram::maybe_update(rpc::context& ctx, bool is
   if (!is_need_pull_data_) {
     auto newest_cycle = history_standard_price_by_cycle_.rbegin()->first;
     auto now_cycle = std::chrono::system_clock::to_time_t(ctx.logical_now());
-    auto max_cycle = newest_cycle + standard_price_update_interval_seconds_ + wait_update_notify_seconds_;
-    if (max_cycle <= now_cycle) {
-      // 超过下次SP结算的时间+容忍值，也需要尝试拉取
-      FWLOGWARNING("PRODUCT_HISTOGRAM {} newest_cycle {} max_cycle {} behind now_cycle {}.need pull",
-                   log_product_key_info_, newest_cycle, max_cycle, now_cycle);
+    if (now_cycle >= newest_cycle &&
+        now_cycle - newest_cycle >= standard_price_update_interval_seconds_ + wait_update_notify_seconds_) {
+      // 超过下次基准价结算的时间+容忍值，也需要尝试拉取
+      FWLOGWARNING("PRODUCT_HISTOGRAM {} newest_cycle {} behind now_cycle {}.need pull", log_product_key_info_,
+                   newest_cycle, now_cycle);
       is_need_pull_data_ = true;
     }
   }
@@ -491,18 +493,18 @@ rpc::result_code_type product_histogram::main_load_from_db(rpc::context& ctx) {
 
   // 主节点db数据加载（不需要通知通知从节点，从节点会主动拉取）
   FWLOGDEBUG("PRODUCT_HISTOGRAM {} main_load_from_db data size {}", log_product_key_info_, db_data.size());
-  history_standard_price_by_cycle_.clear();
+  decltype(history_standard_price_by_cycle_) loaded;
   for (const auto& entry : db_data) {
     if (!entry.message) {
       continue;
     }
     const auto& record = **entry.message;
     auto cycle = record.timestamp();
-    if (cycle == 0) {
-      FWLOGDEBUG("PRODUCT_HISTOGRAM {} main_load_from_db cycle == 0. skip", log_product_key_info_);
+    if (cycle <= 0) {
+      FWLOGDEBUG("PRODUCT_HISTOGRAM {} main_load_from_db invalid cycle {}. skip", log_product_key_info_, cycle);
       continue;
     }
-    auto& data = history_standard_price_by_cycle_[cycle];
+    auto& data = loaded[cycle];
     if (!data) {
       data = atfw::util::memory::make_strong_rc<data_type>();
     }
@@ -518,6 +520,7 @@ rpc::result_code_type product_histogram::main_load_from_db(rpc::context& ctx) {
 
     // TODO(any): OSSLOG
   }
+  history_standard_price_by_cycle_.swap(loaded);
   pull_successed_timepoint_ = now;
 
   const auto remove_cycles = remove_expired_or_same_cycle_data();
@@ -593,26 +596,32 @@ rpc::result_code_type product_histogram::pull_from_main_internal(rpc::context& c
   if (res != PROJECT_NAMESPACE_ID::EN_SUCCESS) {
     FWLOGERROR("PRODUCT_HISTOGRAM {} pull_from_main_internal failed by dest_server_id:{}", log_product_key_info_,
                index_server_node->get_discovery_info().id());
+    RPC_RETURN_CODE(res);
   }
   if (rsp.result_code() != 0) {
     RPC_RETURN_CODE(rsp.result_code());
   }
   FWLOGDEBUG("PRODUCT_HISTOGRAM {} pull_from_main_internal result size {}", log_product_key_info_,
              rsp.product_standard_price_infos_size());
-  // 处理main节点返回的数据
-  history_standard_price_by_cycle_.clear();
+  // 完整接收快照后再替换。失败保留原缓存，成功的空快照仍清空历史。
+  decltype(history_standard_price_by_cycle_) loaded;
   for (const auto& product_data : rsp.product_standard_price_infos()) {
-    if (!product_data.has_total_standard_price() || 0 == product_data.total_standard_price().timestamp().seconds()) {
+    const auto cycle = product_data.total_standard_price().timestamp().seconds();
+    if (cycle <= 0) {
       continue;
     }
 
-    history_standard_price_by_cycle_[product_data.total_standard_price().timestamp().seconds()] =
-        atfw::util::memory::make_strong_rc<data_type>(product_data);
+    auto data = atfw::util::memory::make_strong_rc<data_type>(product_data);
+    if (!data) {
+      RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC);
+    }
+    loaded[cycle] = std::move(data);
     FWLOGDEBUG("PRODUCT_HISTOGRAM {} get {} data {}", log_product_key_info_,
                product_data.total_standard_price().timestamp().seconds(), product_data.DebugString());
 
     // TODO(any): OSSLOG
   }
+  history_standard_price_by_cycle_.swap(loaded);
   RPC_RETURN_CODE(res);
 }
 
