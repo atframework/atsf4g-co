@@ -422,6 +422,45 @@ CASE_TEST(trade_matchmaking, expired_products_survive_batch_limit_and_reload) {
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, busy_preorder_product_is_requeued_once_and_runs_after_release) {
+  with_market([](atfw::testing::runtime& test) {
+    using access = global_matchmaking_manager_test_accessor;
+    const auto key = make_key();
+    auto product = access::products().at(key);
+    access::remove_timer(key);
+    const auto due = std::chrono::time_point_cast<seconds>(time_utility::now()) + seconds{2};
+    access::advance_timer(key, due);
+    int fetches = 0;
+    auto fetch = rpc::trade_order::mock::fetch_sales_order(
+        [&](rpc::context&, const atfw::trade::SSTradeOrderFetchSalesOrderReq& request,
+            atfw::trade::SSTradeOrderFetchSalesOrderRsp&) -> rpc::result_code_type {
+          CASE_EXPECT_EQ(key.trade_product_id(), request.product_key().trade_product_id());
+          ++fetches;
+          RPC_RETURN_CODE(0);
+        });
+    product->owner_task_id = 123;
+    access::tick_for_timer(due);
+    const auto retry = product->timer_deadline;
+    CASE_EXPECT_TRUE(retry > due);
+    CASE_EXPECT_EQ(1U, access::timers().size());
+    CASE_EXPECT_TRUE(access::ready_products().empty());
+    CASE_EXPECT_EQ(123U, product->owner_task_id);
+    CASE_EXPECT_EQ(0, fetches);
+
+    product->owner_task_id = 0;
+    access::tick_for_timer(retry);
+    const auto deadline = std::chrono::steady_clock::now() + seconds{5};
+    while (access::timers().size() == 0 && std::chrono::steady_clock::now() < deadline) {
+      test.pump_once();
+    }
+    CASE_EXPECT_EQ(1, fetches);
+    CASE_EXPECT_EQ(0U, product->owner_task_id);
+    CASE_EXPECT_EQ(1U, access::timers().size());
+    CASE_EXPECT_TRUE(access::ready_products().empty());
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_matchmaking, failed_preorder_start_during_stop_does_not_retain_product) {
   with_market([](atfw::testing::runtime&) {
     using access = global_matchmaking_manager_test_accessor;

@@ -677,6 +677,48 @@ CASE_TEST(trade_price, invalid_intervals_never_query_orders_or_write_prices) {
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_price, exhausted_history_version_blocks_write_until_the_record_is_repaired) {
+  with_market([](atfw::testing::runtime& test, global_price_manager&) {
+    const auto now = time_utility::get_now();
+    const auto cycle = kStart + ((now - kStart) / kInterval * kInterval);
+    time_utility::set_global_now_offset(time_utility::get_global_now_offset() + seconds{cycle - now + 10});
+    auto query = rpc::trade_order::mock::get_product_stat_info(
+        [](rpc::context&, const statistics_request& request, statistics_response& response) -> rpc::result_code_type {
+          fill_deals(request, response, 1, 100);
+          RPC_RETURN_CODE(0);
+        });
+    {
+      int64_t version = std::numeric_limits<int64_t>::max();
+      auto history_read =
+          db::mock::get_all([&](rpc::context&, const table& key, std::vector<std::pair<uint64_t, table>>& rows,
+                                rpc::unit_test::db_mock_meta&) -> rpc::result_code_type {
+            rows.emplace_back(1, key);
+            auto& row = rows.back().second;
+            row.set_timestamp(cycle - kInterval);
+            auto* summary = row.mutable_product_metric_blob_data()->mutable_product_standard_price_summary();
+            summary->set_version(version);
+            auto* info = summary->mutable_total_standard_price();
+            info->mutable_timestamp()->set_seconds(row.timestamp());
+            info->set_standard_price(100);
+            RPC_RETURN_CODE(0);
+          });
+      CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_PRICE_INVAILD, update(test));
+      CASE_EXPECT_EQ(0U,
+                     test.db().calls("table_trade_product_price_pool", atfw::testing::mock_db::op_type::kl_add_index));
+      version = 7;
+      CASE_EXPECT_EQ(0, update(test));
+    }
+    const auto records = history(test);
+    CASE_EXPECT_EQ(1U, records.size());
+    if (records.size() == 1) {
+      const auto& summary = records.front().product_metric_blob_data().product_standard_price_summary();
+      CASE_EXPECT_EQ(8, summary.version());
+      CASE_EXPECT_EQ(cycle, summary.total_standard_price().timestamp().seconds());
+    }
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_price, invalid_deals_do_not_commit_or_block_a_corrected_reply) {
   with_market([](atfw::testing::runtime& test, global_price_manager&) {
     int64_t count = -1;

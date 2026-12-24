@@ -183,19 +183,7 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
     FCTXLOGDEBUG(ctx, "[OWenT Debug]: search from existed view {}", view_key->get_search_rule().ShortDebugString());
 
     // 从已有视图里搜索要考虑分页，从搜索规则最小价格开始
-    auto iter = index_view_cache->view_index.lower_bound(searched_key);
-    if (iter != index_view_cache->view_index.end()) {
-      // 兼容客户端使用当前价作为边界，而视图中存储的是一口价的情况。
-      const auto& candidate = iter->first;
-      const bool same_order = candidate.recommend_score == searched_key.recommend_score &&
-                              candidate.rarity == searched_key.rarity &&
-                              candidate.order_ticket_id == searched_key.order_ticket_id;
-      if (candidate == searched_key ||
-          (same_order && iter->second && searched_key.price == iter->second->get_current_price() &&
-           candidate.order_ticket_id == iter->second->get_order_ticket_id())) {
-        ++iter;
-      }
-    }
+    auto iter = index_view_cache->view_index.upper_bound(searched_key);
 
     // 如果索引集有后续数据（非全量cache），则需要检查索引内的数量是否够，如果不够则不能使用索引搜索
     for (; output.order_ticket_size() <= count; ++iter) {
@@ -303,14 +291,9 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
       break;
     }
 
-    trade_order_ticket_recommend_score_index_key view_bound =
-        trade_order_ticket_recommend_score_index_key::min(atfw::trade::EnTradePriceMode::EN_TRADE_PRICE_MODE_CURRENT);
     if (view_key->get_search_rule().has_bound_exclude()) {
-      view_bound = get_bound_exclude(view_key->get_search_rule().bound_exclude());
-      recommend_score_iter = recommend_score_index->lower_bound(view_bound);
-      if (recommend_score_iter != recommend_score_index->end() && recommend_score_iter->first == view_bound) {
-        ++recommend_score_iter;
-      }
+      const auto view_bound = get_bound_exclude(view_key->get_search_rule().bound_exclude());
+      recommend_score_iter = recommend_score_index->upper_bound(view_bound);
     }
 
     int32_t index_count = 0;
@@ -499,11 +482,8 @@ bool internal_algorithm_for_order_ticket_recommend_score::internal_recommend_by_
     return false;
   }
 
-  if (recommend_score_iter != recommend_score_index->end() && searched_key > recommend_score_iter->first) {
-    recommend_score_iter = recommend_score_index->lower_bound(searched_key);
-    if (recommend_score_iter != recommend_score_index->end() && searched_key == recommend_score_iter->first) {
-      ++recommend_score_iter;
-    }
+  if (recommend_score_iter != recommend_score_index->end() && searched_key >= recommend_score_iter->first) {
+    recommend_score_iter = recommend_score_index->upper_bound(searched_key);
   }
 
   for (; recommend_score_iter != recommend_score_index->end(); ++recommend_score_iter) {
@@ -1005,16 +985,7 @@ internal_algorithm_for_order_ticket_recommend_score::remove_order_ticket_global_
         continue;
       }
 
-      // Price check
-      if (index_view_cache.first.get_search_rule().min_price() >= 0 &&
-          previous_view_index_key.price < index_view_cache.first.get_search_rule().min_price()) {
-        continue;
-      }
-      if (index_view_cache.first.get_search_rule().max_price() >= 0 &&
-          previous_view_index_key.price > index_view_cache.first.get_search_rule().max_price()) {
-        continue;
-      }
-
+      // 视图可能按当前价筛选，不能根据推荐键中的一口价跳过删除。
       if (index_view_cache.first.match(order_ticket_ptr->get_label(), order_ticket_ptr->get_label_custom_indexes())) {
         if (index_view_cache.second) {
           FWLOGDEBUG(
@@ -1181,13 +1152,8 @@ internal_algorithm_for_order_ticket_recommend_score::add_order_ticket_global_rec
         continue;
       }
 
-      // Price check
-      if (index_view_cache.first.get_search_rule().min_price() >= 0 &&
-          current_view_index_key.price < index_view_cache.first.get_search_rule().min_price()) {
-        continue;
-      }
-      if (index_view_cache.first.get_search_rule().max_price() >= 0 &&
-          current_view_index_key.price > index_view_cache.first.get_search_rule().max_price()) {
+      const auto& filter = index_view_cache.first.get_search_rule();
+      if (!order_ticket_ptr->check_price(filter.price_mode(), filter.min_price(), filter.max_price())) {
         continue;
       }
 
@@ -1256,7 +1222,8 @@ void internal_algorithm_for_order_ticket_recommend_score::update_order_ticket_gl
   auto metric_begin_timepoint = std::chrono::steady_clock::now();
 
   bool allow_recommend_index = true;
-  if (!order_ticket_ptr->is_writeable()) {
+  // 分片泄漏回收会先移除全局价格索引，此时拍品本身可能仍处于可写、交易中状态。
+  if (!order_ticket_ptr->is_writeable() || !order_ticket_ptr->get_stored_global_current_price_index().is_valid()) {
     allow_recommend_index = false;
   }
   if (!order_ticket_ptr->is_trading() || !order_ticket_ptr->is_global_recommend_index_available()) {

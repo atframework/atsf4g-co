@@ -110,7 +110,7 @@ struct global_search_product_data {
 };
 
 struct global_recommend_order_ticket_view_data {
-  // Key: (推荐分, 订单ID)
+  // 过滤条件的价格模式与排序键独立，翻页沿用末单的推荐价格模式和价格。
   order_ticket_recommend_score_map<atfw::trade::DTradeOrderTicketMeta> basic_orders;
 
   size_t order_count = 0;
@@ -2899,11 +2899,11 @@ bool global_search_cache_manager::check_recommend_order_tickets_cache_valid_coun
     return true;
   }
 
-  auto iter = basic_orders.lower_bound(search_bound);
+  auto iter = basic_orders.upper_bound(search_bound);
   LOCAL_DEBUG_LOG("SEARCH_CACHE iter==end {}", iter == basic_orders.end());
   if (iter != basic_orders.end()) {
     LOCAL_DEBUG_LOG(
-        "SEARCH_CACHE {}. lower_bound iter recommend_score {} rarity {} price {} order_id "
+        "SEARCH_CACHE {}. upper_bound iter recommend_score {} rarity {} price {} order_id "
         "{}",
         info, iter->first.recommend_score, iter->first.rarity, iter->first.price, iter->first.order_ticket_id);
   }

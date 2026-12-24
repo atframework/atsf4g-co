@@ -132,6 +132,14 @@ generate_for_pb_add_ss_service(
 订单推荐在 `DTradeRecommendOrderTicketRule.trade_market_id` 中指定市场，无需在每条筛选规则中重复填写。
 搜索服按市场分别缓存推荐结果。没有一口价的拍品抬价后，按稀有度推荐时只保留新价格对应的记录。
 
+评分推荐按筛选规则的 `price_mode` 检查价格范围。拍品按推荐分和稀有度降序排列，再按价格升序混排。
+有一口价的拍品用一口价（`FIXED`），其余用当前价（`CURRENT`）。同价时 `CURRENT` 排在 `FIXED` 前，同模式再按订单号升序排列。
+
+翻页时，必须用上一页末单的排序键填写 `bound_exclude`。复制推荐分、稀有度和订单号，
+将 `price_mode` 设为末单的 `recommend_price_mode`，将 `price` 设为该模式对应的价格。
+例如，按当前价筛选时，若末单的当前价为 110、一口价为 200，游标应传 `FIXED` 和 200。
+订单服和搜索服从严格大于游标的位置继续，不再按订单号修正价格或模式。传入错误的排序键可能导致重复或漏单。
+
 拍卖搜索使用 `search_rule`，评分推荐使用 `batch_recommend_score_rule[].rule.filter_rule`。
 两者的 `major_index_type` 都使用 `EnItemType`，填 0 表示不限大类。`min_rarity` 和 `max_rarity`
 包含边界，填 0 表示该侧不限。例如，只筛选稀有度 20 时，将两者都设为 20，省略大类。

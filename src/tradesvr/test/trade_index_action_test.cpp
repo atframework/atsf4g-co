@@ -149,6 +149,38 @@ class trade_index_action_test_access {
     product.last_leak_check_valid_timepoint_ = time;
   }
 
+  static void check_distribution_windows() {
+    // 使用独立实例，避免停服时间和延迟任务影响后续用例。
+    global_index_manager manager;
+    CASE_EXPECT_EQ(0, manager.init());
+    CASE_EXPECT_FALSE(manager.is_hpa_ready());
+    CASE_EXPECT_TRUE(manager.is_hpa_stateful());
+    manager.hpa_need_ready_timepoint_ -= 90;
+    CASE_EXPECT_FALSE(manager.is_hpa_ready());
+    manager.hpa_need_ready_timepoint_ -= 120;
+    CASE_EXPECT_TRUE(manager.is_hpa_ready());
+
+    // 配置刷新和节点变化无论谁先到，都应等到最后一次变化的冷静窗口结束。
+    auto& reload = manager.schedule_reload_action_;
+    auto& distribution = manager.schedule_index_distribution_action_;
+    manager.reload();
+    reload.second = {};
+    manager.schedule_index_distribution_change();
+    CASE_EXPECT_TRUE(reload.first && distribution.first);
+    CASE_EXPECT_TRUE(reload.second == distribution.second);
+    CASE_EXPECT_TRUE(reload.second > atfw::util::time::time_utility::sys_now());
+    distribution.second = {};
+    manager.reload();
+    CASE_EXPECT_TRUE(reload.second == distribution.second);
+    CASE_EXPECT_TRUE(distribution.second > atfw::util::time::time_utility::sys_now());
+
+    manager.stop();
+    CASE_EXPECT_TRUE(manager.is_hpa_stateful());
+    manager.hpa_stop_timepoint_ -= 180;
+    manager.stop();
+    CASE_EXPECT_FALSE(manager.is_hpa_stateful());
+  }
+
   static void check_leaks(global_index_manager& manager) { manager.leak_checking_global_index(); }
 
   static void cleanup(global_index_manager& manager) { manager.cleanup_by_configure(); }
@@ -947,6 +979,21 @@ static void with_price_runtime(bool enable_db, Run run) {
 
   test.resource().bind();
   run(test, manager);
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_index, reload_and_discovery_share_the_cooldown_and_stop_preserves_its_deadline) {
+  with_price_runtime(false, [](atfw::testing::runtime& test, global_index_manager&) {
+    logic_config::me()->set_server_instance_config_loader(
+        [](atfw::atapp::app&, logic_config&, logic_config::server_instance_config_ptr& config) {
+          auto settings = atfw::util::memory::make_strong_rc<atfw::trade::config::tradesvr_index_cfg>();
+          settings->mutable_index_reload_delay_window()->set_seconds(60);
+          settings->mutable_hpa_append_delay_window()->set_seconds(120);
+          config = atfw::util::memory::static_pointer_cast<google::protobuf::Message>(settings);
+        });
+    CASE_EXPECT_EQ(0, logic_config::me()->reload(*test.get_app()));
+    index_access::check_distribution_windows();
+  });
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
