@@ -1742,6 +1742,7 @@ rpc::result_code_type product_distribution::pull_product_distribution_from_index
   // 主从拉取总是拉最新即可
   index_key->set_cycle_id(0);
 
+  const auto price_pool = slot_set_.price_pool;
   int32_t res = RPC_AWAIT_CODE_RESULT(
       rpc::trade_index::unicast::load_product_distribution(ctx, *main_slot_node, *rpc_req, *rpc_rsp));
   if (res >= 0 && rpc_rsp->result_code() < 0) {
@@ -1752,6 +1753,10 @@ rpc::result_code_type product_distribution::pull_product_distribution_from_index
                  protobuf_mini_dumper_get_error_msg(res));
   }
 
+  // 回包没有结算池 ID，换池前发起的拉取不能写入新池。
+  if (price_pool != slot_set_.price_pool) {
+    RPC_RETURN_CODE(res);
+  }
   for (const auto& data : rpc_rsp->product_summary()) {
     if (data.order_type() != static_cast<int32_t>(get_order_type()) ||
         !atfw::trade_api::product_key_equal_type()(data.product_key(), get_product_key())) {
@@ -1779,6 +1784,7 @@ static rpc::result_code_type wait_load_product_from_order(
   std::unordered_set<dispatcher_await_options> rpc_waiters;
   std::unordered_map<uint64_t, atframework::SSMsg> received_message;
 
+  const auto price_pool = pd.get_price_pool();
   order_requests.reserve(group_by_server_node.size());
   order_responses.reserve(group_by_server_node.size());
   rpc_waiters.reserve(group_by_server_node.size());
@@ -1812,7 +1818,8 @@ static rpc::result_code_type wait_load_product_from_order(
   }
 
   int32_t ret = RPC_AWAIT_CODE_RESULT(rpc::wait(ctx, rpc_waiters, received_message));
-  if (ret < 0) {
+  // 全量和补拉共用这里的回包，切换结算池后都需要重新拉取。
+  if (ret < 0 || price_pool != pd.get_price_pool()) {
     RPC_RETURN_CODE(ret);
   }
 
@@ -1869,8 +1876,12 @@ rpc::result_code_type product_distribution::pull_product_distribution_from_order
   }
 
   rpc::context::message_holder<atfw::trade::SSTradeOrderProductLoadRsp> response_body{ctx};
+  const auto order_version = slot_set_.current_order_distribution_version;
   int32_t result =
       RPC_AWAIT_CODE_RESULT(wait_load_product_from_order(ctx, *this, group_by_server_node, *response_body));
+  if (order_version != slot_set_.current_order_distribution_version) {
+    RPC_RETURN_CODE(0);
+  }
   if (result < 0) {
     FWLOGERROR("{} wait and load from order with error, result: {}({})", *this, result,
                protobuf_mini_dumper_get_error_msg(result));
@@ -1928,8 +1939,12 @@ rpc::result_code_type product_distribution::pull_product_distribution_from_order
   }
 
   rpc::context::message_holder<atfw::trade::SSTradeOrderProductLoadRsp> response_body{ctx};
+  const auto order_version = slot_set_.current_order_distribution_version;
   int32_t result =
       RPC_AWAIT_CODE_RESULT(wait_load_product_from_order(ctx, *this, group_by_server_node, *response_body));
+  if (order_version != slot_set_.current_order_distribution_version) {
+    RPC_RETURN_CODE(0);
+  }
   if (result < 0) {
     FWLOGERROR("{} wait and load from order with error, result: {}({})", *this, result,
                protobuf_mini_dumper_get_error_msg(result));
@@ -2040,12 +2055,9 @@ void product_distribution::set_slot_cycle_ready(order_slot_cycle& cycle_data) {
 }
 
 void product_distribution::set_slot_cycle_unready(order_slot_cycle& cycle_data, bool reset_order_slot_version) {
-  if (!cycle_data.ready) {
-    return;
-  }
   cycle_data.ready = false;
 
-  // 重置版本号一触发重新拉取
+  // 分片归属变化时，未就绪周期也可能已经收到了部分旧节点的数据。
   if (reset_order_slot_version) {
     reset_order_slot_cache();
   }
@@ -2435,12 +2447,14 @@ void product_distribution::on_histogram_changed(const atfw::util::memory::strong
     return;
   }
 
-  const auto* hist_data = hist->get_standard_price_info();
-  if (hist_data == nullptr) {
+  const auto* current = get_summary_deal_stat(cycle_mode::kCurrent);
+  if (current == nullptr) {
     return;
   }
-
-  if (stored_index_hot_sale_.deal_count != static_cast<int64_t>(hist_data->total_standard_price().total_count())) {
+  const auto* hist_data = hist->get_standard_price_info();
+  const int64_t count = hist_data != nullptr ? static_cast<int64_t>(hist_data->total_standard_price().total_count())
+                                             : current->deal_count();
+  if (stored_index_hot_sale_.deal_count != count) {
     need_update_index_ = true;
     update_timer(true);
   }

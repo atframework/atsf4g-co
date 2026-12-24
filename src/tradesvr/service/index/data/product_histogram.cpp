@@ -51,7 +51,6 @@ product_histogram::product_histogram(atfw::trade::DTradeMarketProductKey product
       wait_update_notify_seconds_(30),
       last_pull_timepoint_(0),
       db_delete_batch_max_count_(0),
-      last_notify_distribution_cycle_(0),
       process_remove_interval_seconds_(120),
       last_process_remove_timepoint_(0),
       db_saved_histogram_max_count_(0) {
@@ -135,11 +134,12 @@ void product_histogram::reload() {
   if (new_pool_id > 0 && new_pool_id != calculate_pool_id_) {
     // 清理数据
     history_standard_price_by_cycle_.clear();
+    applied_pull_sequence_ = ++pull_sequence_;
     is_need_pull_data_ = true;
     pull_successed_timepoint_ = 0;
     is_main_node_ = false;
     last_pull_timepoint_ = 0;
-    last_notify_distribution_cycle_ = 0;
+    notify_product_distribution_histogram_change();
     FWLOGWARNING("PRODUCT_HISTOGRAM {} reset calculate_pool_id from {} to {}", log_product_key_info_,
                  calculate_pool_id_, new_pool_id);
 
@@ -189,12 +189,9 @@ rpc::result_code_type product_histogram::await_io_task_finish(rpc::context& ctx,
 }
 
 void product_histogram::mark_need_pull_db_data() {
-  if (is_main_node_) {
-    is_need_pull_data_ = true;
-    FWLOGDEBUG("PRODUCT_HISTOGRAM {} is_main_node_ {} mark_need_pull_db_data", log_product_key_info_, is_main_node_);
-  } else {
-    FWLOGERROR("PRODUCT_HISTOGRAM {} mark_need_pull_db_data not on main node", log_product_key_info_);
-  }
+  // 订单同步只在主槽合并。升主后首次查询前，历史缓存仍可能记着旧的副本身份。
+  is_need_pull_data_ = true;
+  FWLOGDEBUG("PRODUCT_HISTOGRAM {} is_main_node_ {} mark_need_pull_db_data", log_product_key_info_, is_main_node_);
 }
 
 const product_histogram::data_type* product_histogram::get_standard_price_info(int64_t cycle) const noexcept {
@@ -271,12 +268,15 @@ rpc::result_code_type product_histogram::pull(rpc::context& ctx) {
   }
   // pull限频
   last_pull_timepoint_ = now;
+  // 先消费本次刷新标记，等待期间收到的新结算通知留给下一次查询。
+  is_need_pull_data_ = false;
 
   // 拉取（Main Slot向数据库拉取，Replicate向Main Slot拉取）
   if (is_main_node_) {
     FWLOGDEBUG("PRODUCT_HISTOGRAM {} is_main_node_ {}. main_load_from_db", log_product_key_info_, is_main_node_);
     auto ret = RPC_AWAIT_CODE_RESULT(main_load_from_db(ctx));
     if (ret != PROJECT_NAMESPACE_ID::EN_SUCCESS) {
+      is_need_pull_data_ = true;
       FCTXLOGDEBUG(ctx, "PRODUCT_HISTOGRAM {} main_load_from_db failed. errcode {}({})", log_product_key_info_, ret,
                    protobuf_mini_dumper_get_error_msg(ret));
       RPC_RETURN_CODE(ret);
@@ -286,17 +286,12 @@ rpc::result_code_type product_histogram::pull(rpc::context& ctx) {
                is_main_node_);
     auto ret = RPC_AWAIT_CODE_RESULT(replicated_load_from_main(ctx));
     if (ret != PROJECT_NAMESPACE_ID::EN_SUCCESS) {
+      is_need_pull_data_ = true;
       FCTXLOGDEBUG(ctx, "PRODUCT_HISTOGRAM {} replicated_load_from_main failed. errcode {}({})", log_product_key_info_,
                    ret, protobuf_mini_dumper_get_error_msg(ret));
       RPC_RETURN_CODE(ret);
     }
   }
-
-  // 拉取成功
-  is_need_pull_data_ = false;
-
-  // 拉取完成通知product distribution历史周期变化
-  notify_product_distribution_histogram_change();
 
   RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_SUCCESS);
 }
@@ -372,20 +367,14 @@ std::vector<int64_t> product_histogram::remove_expired_or_same_cycle_data() {
 }
 
 void product_histogram::notify_product_distribution_histogram_change() {
-  if (history_standard_price_by_cycle_.empty()) {
-    return;
-  }
-  auto newest_cycle = history_standard_price_by_cycle_.rbegin()->first;
-  if (newest_cycle != last_notify_distribution_cycle_) {
-    last_notify_distribution_cycle_ = newest_cycle;
-    auto product_ptr = global_index_manager::me()->get_product_distribution(
-        atfw::trade::DTradeOrderTicketMeta::kSalesOrder, product_key_);
-    if (!product_ptr) {
-      FWLOGWARNING("PRODUCT_DISTRIBUTION get_product_distribution failed {} type={}", log_product_key_info_,
-                   static_cast<int32_t>(atfw::trade::DTradeOrderTicketMeta::kSalesOrder));
-      return;
-    }
+  // 同周期也可能修正成交量，空快照则回退到当前周期。由商品比较实际排序值。
+  auto product_ptr = global_index_manager::me()->get_product_distribution(
+      atfw::trade::DTradeOrderTicketMeta::kSalesOrder, product_key_);
+  if (product_ptr) {
     product_ptr->on_histogram_changed(shared_from_this());
+  } else if (!history_standard_price_by_cycle_.empty()) {
+    FWLOGWARNING("PRODUCT_DISTRIBUTION get_product_distribution failed {} type={}", log_product_key_info_,
+                 static_cast<int32_t>(atfw::trade::DTradeOrderTicketMeta::kSalesOrder));
   }
 }
 
@@ -431,21 +420,13 @@ void product_histogram::get_product_calculate_pool_by_cycle(int64_t cycle, bool 
     return;
   }
 
-  if (cycle < history_standard_price_by_cycle_.rbegin()->first) {
-    // 特定cycle的数据不存在
+  // 连续相同的价格可能已被裁剪，取查询时刻已经生效的最后一个价格。
+  auto next = history_standard_price_by_cycle_.upper_bound(cycle);
+  if (next == history_standard_price_by_cycle_.begin()) {
     return;
   }
-
-  // 只取特定cycle的一个点数据
-  auto lower_bound_iter = history_standard_price_by_cycle_.lower_bound(cycle);
-  if (lower_bound_iter == history_standard_price_by_cycle_.end()) {
-    FWLOGERROR("PRODUCT_HISTOGRAM {} fail to get cycle {}. is_main_node {}", log_product_key_info_, cycle,
-               is_main_node);
-    return;
-  }
-  // 填充数据
   auto* rsp_data_ptr = rsp.add_product_standard_price_infos();
-  protobuf_copy_message(*rsp_data_ptr, *lower_bound_iter->second);
+  protobuf_copy_message(*rsp_data_ptr, *std::prev(next)->second);
   // FWLOGDEBUG("PRODUCT_HISTOGRAM {} fill data {}", log_product_key_info_, rsp_data_ptr->DebugString());
 }
 
@@ -470,13 +451,16 @@ rpc::result_code_type product_histogram::main_load_from_db(rpc::context& ctx) {
   }
 
   const int32_t pool_id = calculate_pool_id_;
+  const auto sequence = ++pull_sequence_;
   std::vector<rpc::db::table_trade_product_price_pool::table_trade_product_price_pool_list_message> db_data;
   auto ret = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_product_price_pool::get_all(
       ctx, deployment_environment_, product_key_.area_code(), pool_id, product_key_.trade_product_id(), db_data));
 
   if (ret == PROJECT_NAMESPACE_ID::err::EN_DB_RECORD_NOT_FOUND || ret == PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND) {
-    if (is_main_node_ && pool_id == calculate_pool_id_) {
+    if (is_main_node_ && pool_id == calculate_pool_id_ && sequence > applied_pull_sequence_) {
+      applied_pull_sequence_ = sequence;
       history_standard_price_by_cycle_.clear();
+      notify_product_distribution_histogram_change();
     }
     FWLOGWARNING("PRODUCT_HISTOGRAM {} main_load_from_db no record.", log_product_key_info_);
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_SUCCESS);
@@ -487,7 +471,7 @@ rpc::result_code_type product_histogram::main_load_from_db(rpc::context& ctx) {
     RPC_RETURN_CODE(ret);
   }
 
-  if (!is_main_node_ || pool_id != calculate_pool_id_) {
+  if (!is_main_node_ || pool_id != calculate_pool_id_ || sequence < applied_pull_sequence_) {
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_SUCCESS);
   }
 
@@ -504,7 +488,11 @@ rpc::result_code_type product_histogram::main_load_from_db(rpc::context& ctx) {
       FWLOGDEBUG("PRODUCT_HISTOGRAM {} main_load_from_db invalid cycle {}. skip", log_product_key_info_, cycle);
       continue;
     }
+    const auto& summary = record.product_metric_blob_data().product_standard_price_summary();
     auto& data = loaded[cycle];
+    if (data && data->version() > summary.version()) {
+      continue;
+    }
     if (!data) {
       data = atfw::util::memory::make_strong_rc<data_type>();
     }
@@ -514,13 +502,15 @@ rpc::result_code_type product_histogram::main_load_from_db(rpc::context& ctx) {
       RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_MALLOC);
     }
     auto& stats_info_ref = *data;
-    protobuf_copy_message(stats_info_ref, record.product_metric_blob_data().product_standard_price_summary());
+    protobuf_copy_message(stats_info_ref, summary);
     FWLOGDEBUG("PRODUCT_HISTOGRAM {} main_load_from_db cycle {} data {}", log_product_key_info_, cycle,
                stats_info_ref.DebugString());
 
     // TODO(any): OSSLOG
   }
+  applied_pull_sequence_ = sequence;
   history_standard_price_by_cycle_.swap(loaded);
+  notify_product_distribution_histogram_change();
   pull_successed_timepoint_ = now;
 
   const auto remove_cycles = remove_expired_or_same_cycle_data();
@@ -591,8 +581,15 @@ rpc::result_code_type product_histogram::pull_from_main_internal(rpc::context& c
                atfw::trade_api::get_index_main_slot(product_key_));
     RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_INIT);
   }
+  const auto pool_id = calculate_pool_id_;
+  const auto sequence = ++pull_sequence_;
   auto res = RPC_AWAIT_CODE_RESULT(
       rpc::trade_index::unicast::product_histogram_replicated_pull_main(ctx, *index_server_node, *req, rsp));
+  // 拉取期间切换了结算池，不能转发旧价格，也不能把旧回包当作新池的空快照。
+  if (pool_id != calculate_pool_id_) {
+    rsp.Clear();
+    RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INDEX_SERVICE_SLOT_NOT_READY);
+  }
   if (res != PROJECT_NAMESPACE_ID::EN_SUCCESS) {
     FWLOGERROR("PRODUCT_HISTOGRAM {} pull_from_main_internal failed by dest_server_id:{}", log_product_key_info_,
                index_server_node->get_discovery_info().id());
@@ -600,6 +597,9 @@ rpc::result_code_type product_histogram::pull_from_main_internal(rpc::context& c
   }
   if (rsp.result_code() != 0) {
     RPC_RETURN_CODE(rsp.result_code());
+  }
+  if (sequence < applied_pull_sequence_) {
+    RPC_RETURN_CODE(res);
   }
   FWLOGDEBUG("PRODUCT_HISTOGRAM {} pull_from_main_internal result size {}", log_product_key_info_,
              rsp.product_standard_price_infos_size());
@@ -621,7 +621,9 @@ rpc::result_code_type product_histogram::pull_from_main_internal(rpc::context& c
 
     // TODO(any): OSSLOG
   }
+  applied_pull_sequence_ = sequence;
   history_standard_price_by_cycle_.swap(loaded);
+  notify_product_distribution_histogram_change();
   RPC_RETURN_CODE(res);
 }
 

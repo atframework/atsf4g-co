@@ -1988,6 +1988,9 @@ void global_search_cache_manager::leak_checking_global_index(rpc::context& ctx) 
   }
 
   for (const auto& group : standard_price_query_group_cache_) {
+    if (!group.second) {
+      continue;
+    }
     standard_price_count += group.second->standard_price_view.size();
     standard_price_count += group.second->standard_price_default.size();
   }
@@ -2027,6 +2030,9 @@ rpc::result_code_type global_search_cache_manager::recommend_order_ticket(
   time_t now = std::chrono::system_clock::to_time_t(ctx.logical_now());
 
   const atfw::trade::DTradeRecommendOrderTicketRule& rules = request_query;
+  // 订单服按外层市场查询，筛选规则可以省略市场号。缓存键也必须使用相同的市场。
+  atfw::trade_api::product_label_view_key::ctor_reset_options view_options;
+  view_options.trade_market_id = rules.trade_market_id();
   recommend_order_ticket_view_group cache_group{get_recommend_order_ticket_order_group_id(seed)};
   auto& kind_count = cache_group.kind_count;
   if (rules.has_publish_new_rule() && rules.publish_new_rule().count() > 0) {
@@ -2036,7 +2042,7 @@ rpc::result_code_type global_search_cache_manager::recommend_order_ticket(
           cache_group.group_id,
           atfw::trade_api::area_product_view_key{
               rules.area_code(), static_cast<atfw::trade::DTradeOrderTicketMeta::TypeCase>(rules.order_ticket_type()),
-              rules.publish_new_rule().filter_rule()});
+              atfw::trade_api::product_label_view_key{view_options, rules.publish_new_rule().filter_rule()}});
     }
     if (!allow_count_multiplier) {
       kind_count[index] = scale_recommend_order_count(rules.publish_new_rule().count(), kPermilleBase);
@@ -2057,7 +2063,7 @@ rpc::result_code_type global_search_cache_manager::recommend_order_ticket(
           cache_group.group_id,
           atfw::trade_api::area_product_view_key{
               rules.area_code(), static_cast<atfw::trade::DTradeOrderTicketMeta::TypeCase>(rules.order_ticket_type()),
-              rules.best_selling_amount_rule().filter_rule()});
+              atfw::trade_api::product_label_view_key{view_options, rules.best_selling_amount_rule().filter_rule()}});
     }
     if (!allow_count_multiplier) {
       kind_count[index] = scale_recommend_order_count(rules.best_selling_amount_rule().count(), kPermilleBase);
@@ -2078,7 +2084,8 @@ rpc::result_code_type global_search_cache_manager::recommend_order_ticket(
           cache_group.group_id,
           atfw::trade_api::area_product_view_key{
               rules.area_code(), static_cast<atfw::trade::DTradeOrderTicketMeta::TypeCase>(rules.order_ticket_type()),
-              rules.best_selling_price_increase_rule().filter_rule()});
+              atfw::trade_api::product_label_view_key{view_options,
+                                                      rules.best_selling_price_increase_rule().filter_rule()}});
     }
     if (!allow_count_multiplier) {
       kind_count[index] = scale_recommend_order_count(rules.best_selling_price_increase_rule().count(), kPermilleBase);
@@ -2133,7 +2140,7 @@ rpc::result_code_type global_search_cache_manager::recommend_order_ticket(
             cache_group.group_id,
             atfw::trade_api::area_product_view_key{
                 rules.area_code(), static_cast<atfw::trade::DTradeOrderTicketMeta::TypeCase>(rules.order_ticket_type()),
-                batch_rule_pair.second->rule().filter_rule()});
+                atfw::trade_api::product_label_view_key{view_options, batch_rule_pair.second->rule().filter_rule()}});
       }
       if (!allow_count_multiplier) {
         batch_cache.count = scale_recommend_order_count(batch_rule_pair.second->rule().count(), kPermilleBase);

@@ -54,6 +54,33 @@ struct global_search_cache_manager_test_accessor {
     global_search_cache_manager::me()->internal_unpack_recommend_rules(result, group);
   }
 
+  static auto hot_sale_page(global_search_cache_manager& manager, int32_t group, int32_t area, int32_t market) {
+    return manager.mutable_query_product_cache_hot_sale(group, area, market,
+                                                        atfw::trade::DTradeOrderTicketMeta::kSalesOrder,
+                                                        atfw::trade_api::product_index_hot_sale_key::min());
+  }
+
+  static auto standard_price_page(global_search_cache_manager& manager, int32_t group, int32_t area, int32_t market) {
+    return manager.mutable_query_standard_price_cache(group, area, market,
+                                                      atfw::trade::DTradeOrderTicketMeta::kSalesOrder,
+                                                      atfw::trade::EN_TRADE_STANDARD_PRICE_SORT_ASCENDING);
+  }
+
+  static void leave_uninitialized_price_group(global_search_cache_manager& manager, int32_t group) {
+    // 模拟 group_id 已插入、分组对象尚未创建成功。
+    manager.standard_price_query_group_cache_[group].reset();
+  }
+
+  static void drop_page_timers(global_search_cache_manager& manager) {
+    manager.product_query_expire_list_.clear();
+    manager.standard_price_query_expire_list_.clear();
+  }
+
+  static void check_leaks(global_search_cache_manager& manager) {
+    rpc::context ctx{rpc::context::create_without_task()};
+    manager.leak_checking_global_index(ctx);
+  }
+
   static bool is_search_view_bound_empty(const global_search_cache_manager& manager) {
     return manager.view_key_bound_.empty();
   }
@@ -143,6 +170,13 @@ static void configure_search_runtime(atfw::testing::runtime& test,
   logic_config::me()->set_server_instance_config_loader(load);
   CASE_EXPECT_EQ(0, logic_config::me()->reload(*test.get_app()));
   CASE_EXPECT_EQ(0, logic_server_last_common_module()->reload());
+}
+
+static void load_search_page_config(atfw::atapp::app& app, logic_config& logic,
+                                    logic_config::server_instance_config_ptr& config) {
+  load_search_config(app, logic, config);
+  auto& settings = static_cast<atfw::trade::config::tradesvr_search_cfg&>(*config);
+  settings.mutable_market_product_view_leak_timeout()->set_seconds(600);
 }
 
 static void load_single_node_search_groups(atfw::atapp::app& app, logic_config& logic,
@@ -1489,12 +1523,7 @@ CASE_TEST(trade_search, standard_price_refresh_replaces_previous_snapshot_and_re
   CASE_EXPECT_TRUE(add_node(test, kClientNode, "search-action-client", options.type_id));
   CASE_EXPECT_TRUE(
       add_node(test, kIndexNode, "tradesvr-index", logic_discovery_selector_cfg::kTradesvrIndexFieldNumber));
-  configure_search_runtime(
-      test, [](atfw::atapp::app& app, logic_config& logic, logic_config::server_instance_config_ptr& config) {
-        load_search_config(app, logic, config);
-        auto& settings = static_cast<atfw::trade::config::tradesvr_search_cfg&>(*config);
-        settings.mutable_market_product_view_leak_timeout()->set_seconds(600);
-      });
+  configure_search_runtime(test, load_search_page_config);
   auto& trade_config = *logic_config::me()->mutable_logic_cfg()->mutable_trade();
   const auto previous_trade_config = trade_config;
   trade_config.set_index_group_count(2);
@@ -1678,6 +1707,100 @@ CASE_TEST(trade_search, empty_market_clears_more_data_for_each_recommendation_ru
       CASE_EXPECT_EQ(empty_first, entry->more_data);
     }
   }
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_search, leak_check_releases_expired_pages_after_lost_timers_and_keeps_live_pages) {
+  using clock = atfw::util::time::time_utility;
+  using access = global_search_cache_manager_test_accessor;
+  atfw::testing::runtime test;
+  atfw::testing::runtime_options options;
+  options.features = {atfw::testing::feature::ss};
+  CASE_EXPECT_EQ(0, test.start(options));
+  if (!test.is_running()) {
+    return;
+  }
+  configure_search_runtime(test);
+  auto& manager = *global_search_cache_manager::me();
+  auto& config = *logic_config::me()->mutable_logic_cfg()->mutable_trade();
+  const auto previous = config;
+  const auto offset = clock::get_global_now_offset();
+  auto cleanup = gsl::finally([&] {
+    clock::set_global_now_offset(offset);
+    config = previous;
+    logic_config::me()->set_server_instance_config_loader(nullptr);
+    CASE_EXPECT_EQ(0, test.stop());
+  });
+  config.set_index_group_count(2);
+  config.mutable_market_product_recommend_timeout()->set_seconds(10);
+  CASE_EXPECT_EQ(0, manager.reload());
+  const auto group = atfw::trade_api::get_index_group_id_range().first;
+  const decltype(access::hot_sale_page(manager, group, kArea, kMarket))::weak_type old_sales =
+      access::hot_sale_page(manager, group, kArea, kMarket);
+  const decltype(access::standard_price_page(manager, group, kArea, kMarket))::weak_type old_price =
+      access::standard_price_page(manager, group, kArea, kMarket);
+  CASE_EXPECT_TRUE(!old_sales.expired() && !old_price.expired());
+  access::leave_uninitialized_price_group(manager, group + 1);
+  access::drop_page_timers(manager);
+  access::check_leaks(manager);
+  CASE_EXPECT_TRUE(!old_sales.expired() && !old_price.expired());
+
+  clock::set_global_now_offset(offset + std::chrono::seconds{6});
+  auto live_sales = access::hot_sale_page(manager, group + 1, kArea, kMarket);
+  auto live_price = access::standard_price_page(manager, group + 1, kArea, kMarket);
+  CASE_EXPECT_TRUE(live_sales && live_price);
+  access::drop_page_timers(manager);
+  clock::set_global_now_offset(offset + std::chrono::seconds{11});
+  access::check_leaks(manager);
+  CASE_EXPECT_TRUE(old_sales.expired() && old_price.expired());
+  CASE_EXPECT_TRUE(live_sales == access::hot_sale_page(manager, group + 1, kArea, kMarket));
+  CASE_EXPECT_TRUE(live_price == access::standard_price_page(manager, group + 1, kArea, kMarket));
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_search, expired_page_timers_preserve_replacements_while_readers_hold_old_pages) {
+  using clock = atfw::util::time::time_utility;
+  using access = global_search_cache_manager_test_accessor;
+  atfw::testing::runtime test;
+  atfw::testing::runtime_options options;
+  options.features = {atfw::testing::feature::ss};
+  CASE_EXPECT_EQ(0, test.start(options));
+  if (!test.is_running()) {
+    return;
+  }
+  configure_search_runtime(test, load_search_page_config);
+  auto& manager = *global_search_cache_manager::me();
+  auto& config = *logic_config::me()->mutable_logic_cfg()->mutable_trade();
+  const auto previous = config;
+  const auto offset = clock::get_global_now_offset();
+  auto cleanup = gsl::finally([&] {
+    clock::set_global_now_offset(offset);
+    config = previous;
+    logic_config::me()->set_server_instance_config_loader(nullptr);
+    CASE_EXPECT_EQ(0, test.stop());
+  });
+  config.set_index_group_count(1);
+  config.mutable_market_product_recommend_timeout()->set_seconds(10);
+  CASE_EXPECT_EQ(0, manager.reload());
+  const auto group = atfw::trade_api::get_index_group_id_range().first;
+  auto sales = [&] { return access::hot_sale_page(manager, group, kArea, kMarket); };
+  auto prices = [&] { return access::standard_price_page(manager, group, kArea, kMarket); };
+  const auto old_sales = sales();
+  const auto old_price = prices();
+  CASE_EXPECT_TRUE(old_sales && old_price);
+
+  // 读者仍持有旧页，旧定时器能锁定对象，但不能按相同键删掉新页。
+  clock::set_global_now_offset(offset + std::chrono::seconds{11});
+  const decltype(sales())::weak_type new_sales = sales();
+  const decltype(prices())::weak_type new_price = prices();
+  CASE_EXPECT_TRUE(old_sales != new_sales.lock() && old_price != new_price.lock());
+  manager.tick();
+  CASE_EXPECT_TRUE(new_sales.lock() == sales());
+  CASE_EXPECT_TRUE(new_price.lock() == prices());
+
+  clock::set_global_now_offset(offset + std::chrono::seconds{22});
+  manager.tick();
+  CASE_EXPECT_TRUE(new_sales.expired() && new_price.expired());
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
@@ -2212,6 +2335,130 @@ CASE_TEST(trade_search, recommend_score_buyout_order_pagination_and_fixed_filter
 
   CASE_EXPECT_EQ(0, test.stop());
 }
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_search, filtered_recommendations_isolate_markets_when_rules_omit_market_id) {
+  using atfw::shared::config::logic_discovery_selector_cfg;
+  using clock = atfw::util::time::time_utility;
+  atfw::testing::runtime test;
+  atfw::testing::runtime_options options;
+  options.features = {atfw::testing::feature::ss};
+  CASE_EXPECT_EQ(0, test.start(options));
+  if (!test.is_running()) {
+    return;
+  }
+  CASE_EXPECT_TRUE(add_node(test, kClientNode, "search-action-client", options.type_id));
+  CASE_EXPECT_TRUE(
+      add_node(test, kOrderNode, "tradesvr-order", logic_discovery_selector_cfg::kTradesvrOrderFieldNumber));
+  configure_search_runtime(test);
+  auto& config = *logic_config::me()->mutable_logic_cfg()->mutable_trade();
+  const auto previous = config;
+  const auto offset = clock::get_global_now_offset();
+  auto cleanup = gsl::finally([&] {
+    clock::set_global_now_offset(offset);
+    config = previous;
+    logic_config::me()->set_server_instance_config_loader(nullptr);
+    CASE_EXPECT_EQ(0, test.stop());
+  });
+  config.mutable_order_ticket_recommend_timeout()->set_seconds(10);
+  int fetches = 0;
+  auto orders = rpc::trade_order::mock::get_recommend_order_ticket(
+      [&](rpc::context& ctx, const atfw::trade::SSTradeOrderGetRecommendOrderTicketReq& request,
+          atfw::trade::SSTradeOrderGetRecommendOrderTicketRsp& response) -> rpc::result_code_type {
+        ++fetches;
+        const auto& query = request.query();
+        auto& result = *response.mutable_result();
+        result.set_area_code(query.area_code());
+        result.set_trade_market_id(query.trade_market_id());
+        result.set_order_ticket_type(query.order_ticket_type());
+        auto fill = [&](atfw::trade::DTradeRecommendOrderTicketBasicResult& page) {
+          auto& order = *page.add_order_ticket();
+          order.set_trade_order_ticket_id(1000 + query.trade_market_id());
+          order.set_recommend_score(10);
+          order.mutable_trade_product_key()->set_area_code(query.area_code());
+          order.mutable_trade_product_key()->set_trade_market_id(query.trade_market_id());
+          order.mutable_trade_product_key()->set_trade_product_id(301);
+          order.mutable_sales_order()->set_unit_price(85);
+          order.mutable_valid_end_timestamp()->set_seconds(std::chrono::system_clock::to_time_t(ctx.logical_now()) +
+                                                           600);
+        };
+        fill(*result.mutable_publish_new_result());
+        fill(*result.mutable_best_selling_amount_result());
+        fill(*result.mutable_best_selling_price_increase_result());
+        for (const auto& rule : query.batch_recommend_score_rule()) {
+          auto& batch = *result.add_batch_recommend_score_result();
+          batch.set_sequence(rule.sequence());
+          fill(*batch.mutable_result());
+        }
+        RPC_RETURN_CODE(0);
+      });
+  auto task =
+      test.run_task("recommendation markets", std::chrono::seconds{3}, [&](rpc::context& ctx) -> rpc::result_code_type {
+        const auto method = rpc::trade_search::packer::get_full_name_of_get_recommend_order_ticket();
+        uint64_t sequence = 940;
+        auto check = [&](int32_t market, bool explicit_filter_market, int expected_fetches) -> rpc::result_code_type {
+          atfw::trade::SSTradeSearchGetRecommendOrderTicketReq request;
+          auto& query = *request.mutable_query();
+          query.set_area_code(kArea);
+          query.set_trade_market_id(market);
+          query.set_order_ticket_type(atfw::trade::DTradeOrderTicketMeta::kSalesOrder);
+          request.set_slot_id(atfw::trade_api::get_recommend_order_ticket_random_slot(
+              market, query.order_ticket_type(), atfw::trade_api::EnSearchSlotType::kMain));
+          auto& batch = *query.add_batch_recommend_score_rule();
+          batch.set_sequence(42);
+          for (auto* rule : {
+                   query.mutable_publish_new_rule(),
+                   query.mutable_best_selling_amount_rule(),
+                   query.mutable_best_selling_price_increase_rule(),
+                   batch.mutable_rule(),
+               }) {
+            rule->set_count(1);
+            rule->mutable_filter_rule()->set_max_price(-1);
+            if (explicit_filter_market) {
+              rule->mutable_filter_rule()->set_trade_market_id(market);
+            }
+          }
+          const auto status = RPC_AWAIT_CODE_RESULT(
+              atfw::testing::invoke_ss_action<handle::trade_search::task_action_get_recommend_order_ticket>(
+                  ctx, request, make_invoke_options(method, ++sequence)));
+          if (status < 0) {
+            RPC_RETURN_CODE(status);
+          }
+          atfw::trade::SSTradeSearchGetRecommendOrderTicketRsp response;
+          CASE_EXPECT_TRUE(read_response(test, sequence, response));
+          CASE_EXPECT_EQ(0, response.result_code());
+          CASE_EXPECT_EQ(expected_fetches, fetches);
+          const auto& result = response.result();
+          auto verify = [&](const atfw::trade::DTradeRecommendOrderTicketBasicResult& page) {
+            CASE_EXPECT_EQ(1, page.order_ticket_size());
+            for (const auto& order : page.order_ticket()) {
+              CASE_EXPECT_EQ(1000 + market, order.trade_order_ticket_id());
+              CASE_EXPECT_EQ(market, order.trade_product_key().trade_market_id());
+            }
+          };
+          verify(result.publish_new_result());
+          verify(result.best_selling_amount_result());
+          verify(result.best_selling_price_increase_result());
+          CASE_EXPECT_EQ(1, result.batch_recommend_score_result_size());
+          for (const auto& entry : result.batch_recommend_score_result()) {
+            CASE_EXPECT_EQ(42U, entry.sequence());
+            verify(entry.result());
+          }
+          RPC_RETURN_CODE(0);
+        };
+        CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(check(kMarket, false, 1)));
+        CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(check(kMarket + 1, false, 2)));
+        CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(check(kMarket, true, 2)));
+        CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(check(kMarket + 1, true, 2)));
+        clock::set_global_now_offset(offset + std::chrono::seconds{11});
+        global_search_cache_manager::me()->tick();
+        CASE_EXPECT_EQ(0, RPC_AWAIT_CODE_RESULT(check(kMarket, false, 3)));
+        RPC_RETURN_CODE(0);
+      });
+  const auto done = test.wait(task, std::chrono::seconds{6});
+  CASE_EXPECT_TRUE(done.task_exited);
+  CASE_EXPECT_EQ(0, done.result_code);
+}
 }  // namespace
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization, misc-use-anonymous-namespace)
@@ -2592,6 +2839,52 @@ CASE_TEST(trade_search, order_queries_report_unavailable_without_order_nodes) {
     CASE_EXPECT_TRUE(read_response(test, sequence, response));
     CASE_EXPECT_EQ(unavailable, response.result_code());
     CASE_EXPECT_TRUE(response.result().publish_new_result().order_ticket().empty());
+
+    // 路由恢复后，同一条件应重新访问订单服，不能复用不可用时的空页。
+    CASE_EXPECT_TRUE(add_node(test, kOrderNode, "tradesvr-order",
+                              atfw::shared::config::logic_discovery_selector_cfg::kTradesvrOrderFieldNumber));
+    CASE_EXPECT_EQ(0, logic_server_last_common_module()->reload());
+    CASE_EXPECT_EQ(0, global_search_cache_manager::me()->reload());
+    auto search =
+        rpc::trade_order::mock::search([](rpc::context&, const atfw::trade::SSTradeOrderSearchReq&,
+                                          atfw::trade::SSTradeOrderSearchRsp& reply) -> rpc::result_code_type {
+          auto* order = reply.add_orders();
+          order->set_trade_order_ticket_id(kPriceTicket);
+          order->mutable_auction_order()->mutable_auction_order_meta()->set_current_price(90);
+          RPC_RETURN_CODE(0);
+        });
+    auto newest = rpc::trade_order::mock::get_recommend_order_ticket(
+        [](rpc::context&, const atfw::trade::SSTradeOrderGetRecommendOrderTicketReq&,
+           atfw::trade::SSTradeOrderGetRecommendOrderTicketRsp& reply) -> rpc::result_code_type {
+          auto* order = reply.mutable_result()->mutable_publish_new_result()->add_order_ticket();
+          order->set_trade_order_ticket_id(kScoreTicket);
+          order->mutable_auction_order()->mutable_auction_order_meta()->set_current_price(95);
+          RPC_RETURN_CODE(0);
+        });
+    request.set_sort_by(atfw::trade::EN_TRADE_SEARCH_SORT_BY_PRICE);
+    CASE_EXPECT_EQ(
+        0, RPC_AWAIT_CODE_RESULT(atfw::testing::invoke_ss_action<handle::trade_search::task_action_query>(
+               ctx, request, make_invoke_options(rpc::trade_search::packer::get_full_name_of_query(), ++sequence))));
+    atfw::trade::SSTradeSearchQueryRsp page;
+    CASE_EXPECT_TRUE(read_response(test, sequence, page));
+    CASE_EXPECT_EQ(0, page.result_code());
+    CASE_EXPECT_EQ(1, page.orders_size());
+    if (page.orders_size() == 1) {
+      CASE_EXPECT_EQ(kPriceTicket, page.orders(0).trade_order_ticket_id());
+    }
+    CASE_EXPECT_EQ(0,
+                   RPC_AWAIT_CODE_RESULT(
+                       atfw::testing::invoke_ss_action<handle::trade_search::task_action_get_recommend_order_ticket>(
+                           ctx, recommend,
+                           make_invoke_options(rpc::trade_search::packer::get_full_name_of_get_recommend_order_ticket(),
+                                               ++sequence))));
+    CASE_EXPECT_TRUE(read_response(test, sequence, response));
+    CASE_EXPECT_EQ(0, response.result_code());
+    const auto& tickets = response.result().publish_new_result().order_ticket();
+    CASE_EXPECT_EQ(1, tickets.size());
+    if (tickets.size() == 1) {
+      CASE_EXPECT_EQ(kScoreTicket, tickets.Get(0).trade_order_ticket_id());
+    }
     RPC_RETURN_CODE(0);
   });
   const auto completion = test.wait(task, std::chrono::seconds{6});
@@ -3319,6 +3612,84 @@ CASE_TEST(trade_search, get_order_propagates_rpc_failure_and_keeps_ticket_types_
   CASE_EXPECT_TRUE(completion.task_exited);
   CASE_EXPECT_EQ(0, completion.result_code);
   CASE_EXPECT_EQ(3U, test.ss().calls(order_rpc));
+
+  // The cached version must survive out-of-order replies and expire on the original deadline.
+  CASE_EXPECT_TRUE(
+      add_node(test, kSearchNode, "tradesvr-search", logic_discovery_selector_cfg::kTradesvrSearchFieldNumber));
+  CASE_EXPECT_EQ(0, logic_server_last_common_module()->reload());
+  auto* timeout = logic_config::me()->mutable_logic_cfg()->mutable_trade()->mutable_order_ticket_cache_timeout();
+  const auto previous = *timeout;
+  test.ss().expect(rpc::trade_search::packer::get_full_name_of_get_order()).to_node(kSearchNode).times(2);
+  timeout->set_seconds(10);
+  for (uint32_t delay : {0U, 4U}) {
+    rpc::unit_test::ss_mock_rule_options replica;
+    replica.match_node_id = kSearchNode;
+    replica.delay_generations = delay;
+    auto newer = rpc::trade_search::mock::get_order(
+        [](rpc::context& ctx, const SSTradeSearchGetOrderReq& request,
+           SSTradeSearchGetOrderRsp& response) -> rpc::result_code_type {
+          auto* detail = response.add_order_detail();
+          detail->set_data_version(1);
+          auto* meta = detail->mutable_meta();
+          meta->set_trade_order_ticket_id(request.ticket_key(0).trade_order_ticket_id());
+          meta->set_slot_id(request.ticket_key(0).slot_id());
+          meta->set_ticket_state(atfw::trade::EN_TRADE_ORDER_TICKET_STATE_TRADING);
+          meta->mutable_trade_product_key()->set_area_code(kArea);
+          meta->mutable_trade_product_key()->set_trade_market_id(kMarket);
+          meta->mutable_trade_product_key()->set_trade_product_id(19);
+          meta->mutable_sales_order()->set_unit_price(95);
+          protobuf_from_system_clock(*meta->mutable_valid_end_timestamp(), ctx.logical_now() + std::chrono::minutes{1});
+          RPC_RETURN_CODE(0);
+        },
+        replica);
+    SSTradeSearchGetOrderReq request;
+    auto* key = request.add_ticket_key();
+    key->set_area_code(kArea);
+    key->set_slot_id(kOrderSlot);
+    key->set_order_type(DTradeOrderTicketMeta::kSalesOrder);
+    key->set_trade_order_ticket_id(kTicketId + 10 + delay);
+    auto start = [&](atfw::trade_api::EnSearchSlotType slot, SSTradeSearchGetOrderRsp& response) {
+      request.set_slot_id(atfw::trade_api::get_search_random_slot(*key, slot));
+      return test.run_task("overlapping_order_read", std::chrono::seconds{3}, [request, &response](rpc::context& ctx) {
+        return global_search_cache_manager::me()->get_orders(ctx, request, response);
+      });
+    };
+    SSTradeSearchGetOrderRsp from_replica, from_primary, cached;
+    const auto first = start(atfw::trade_api::EnSearchSlotType::kReplicate, from_replica);
+    const auto second = start(atfw::trade_api::EnSearchSlotType::kMain, from_primary);
+    for (const auto* read : {&first, &second}) {
+      const auto done = test.wait(*read, std::chrono::seconds{5});
+      CASE_EXPECT_TRUE(done.task_exited);
+      CASE_EXPECT_EQ(0, done.result_code);
+    }
+    const auto verify = start(atfw::trade_api::EnSearchSlotType::kMain, cached);
+    const auto done = test.wait(verify, std::chrono::seconds{5});
+    CASE_EXPECT_TRUE(done.task_exited);
+    CASE_EXPECT_EQ(0, done.result_code);
+    CASE_EXPECT_EQ(1, from_primary.order_detail_size());
+    CASE_EXPECT_EQ(1, cached.order_detail_size());
+    CASE_EXPECT_TRUE(cached.not_found_ticket_key().empty());
+    if (cached.order_detail_size() == 1) {
+      CASE_EXPECT_EQ(1, cached.order_detail(0).data_version());
+      CASE_EXPECT_EQ(95, cached.order_detail(0).meta().sales_order().unit_price());
+    }
+    using clock = atfw::util::time::time_utility;
+    const auto offset = clock::get_global_now_offset();
+    auto restore_clock = gsl::finally([offset] { clock::set_global_now_offset(offset); });
+    clock::set_global_now_offset(offset + std::chrono::seconds{11});
+    SSTradeSearchGetOrderRsp refreshed;
+    const auto expired = start(atfw::trade_api::EnSearchSlotType::kMain, refreshed);
+    const auto complete = test.wait(expired, std::chrono::seconds{5});
+    CASE_EXPECT_TRUE(complete.task_exited);
+    CASE_EXPECT_EQ(0, complete.result_code);
+    CASE_EXPECT_EQ(1, refreshed.order_detail_size());
+    if (refreshed.order_detail_size() == 1) {
+      CASE_EXPECT_EQ(0, refreshed.order_detail(0).data_version());
+      CASE_EXPECT_EQ(85, refreshed.order_detail(0).meta().sales_order().unit_price());
+    }
+  }
+  CASE_EXPECT_EQ(7U, test.ss().calls(order_rpc));
+  *timeout = previous;
   CASE_EXPECT_EQ(0, test.stop());
 }
 

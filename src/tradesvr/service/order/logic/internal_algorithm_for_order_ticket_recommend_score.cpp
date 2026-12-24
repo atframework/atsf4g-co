@@ -804,6 +804,9 @@ int32_t internal_algorithm_for_order_ticket_recommend_score::internal_remove_ind
   }
 
   if (iter->second->erase(index_key) > 0) {
+    if (iter->second->empty()) {
+      source.erase(iter);
+    }
     return 1;
   }
 
@@ -896,7 +899,9 @@ internal_algorithm_for_order_ticket_recommend_score::remove_order_ticket_global_
   // 移除老索引
   bool remove_old_recommend_score =
       previous_index.is_valid() && (previous_index != current_index || !allow_recommend_index);
-  bool remove_old_rarity = previous_rarity > 0 && (previous_rarity != current_rarity || !allow_recommend_index);
+  // 稀有度索引也使用包含价格的推荐键，拍卖抬价时须同步移除旧键。
+  bool remove_old_rarity = previous_rarity > 0 &&
+                           (previous_rarity != current_rarity || remove_old_recommend_score || !allow_recommend_index);
   bool remove_old_view_index_key = previous_view_index_key.is_valid() &&
                                    (previous_view_index_key != current_view_index_key || !allow_recommend_index);
 

@@ -94,6 +94,9 @@ class product_histogram : public atfw::util::memory::enable_shared_rc_from_this<
   // table_trade_product_price_pool相关
   // cycle_id => data_type
   absl::btree_map<int64_t, atfw::util::memory::strong_rc_ptr<data_type>> history_standard_price_by_cycle_;
+  // 主从拉取都可能乱序完成。只有成功应用的快照才能阻止之前的请求写回。
+  uint64_t pull_sequence_ = 0;
+  uint64_t applied_pull_sequence_ = 0;
   time_t pull_successed_timepoint_;
   time_t pull_interval_seconds_;
   bool is_need_pull_data_;
@@ -101,7 +104,6 @@ class product_histogram : public atfw::util::memory::enable_shared_rc_from_this<
   int64_t wait_update_notify_seconds_;
   time_t last_pull_timepoint_;
   int32_t db_delete_batch_max_count_;
-  int64_t last_notify_distribution_cycle_;
 
   // table_trade_product_histogram相关
   time_t process_remove_interval_seconds_;

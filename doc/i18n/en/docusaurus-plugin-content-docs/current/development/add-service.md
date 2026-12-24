@@ -104,7 +104,23 @@ Order servers refresh their cache, release settled statistics, and send snapshot
 The initial configured price has version 0. The first stored price has version 1. Within a cycle, the primary
 index ignores older price versions from order shards. Replicas ignore prices in older summaries but still accept
 same-version corrections and price-only updates. Replicas keep their previous price history if a pull fails.
-A successful empty snapshot clears the history.
+A successful empty snapshot clears the history. After a pool change, replicas discard replies from the previous pool.
+If a settlement arrives during a history read or just after a replica takes over, the primary reads the database
+again on the next refresh after the pull interval. Once a later request updates the cache, an earlier reply cannot
+overwrite it. If the later request fails, the earlier request can still update the cache.
+
+When order shards change owners, the primary index reloads all shards for the latest cycle, even if it has
+already received some of the data. It discards replies to requests sent before the change.
+If a product changes settlement pools or is removed during a distribution fetch, both the primary index and
+its replicas discard the reply.
+
+For historical prices, the index returns the last price in effect at the requested time. A timestamp before the
+earliest retained cycle returns no price. A zero timestamp or one at or after the latest cycle returns all retained
+records. If a cycle has multiple records, the highest version wins.
+
+The index ranks bestsellers by sales volume in the latest historical cycle. It updates the ranking when the
+volume for that cycle changes. A failed pull preserves the previous volume. A confirmed empty history makes
+the index use the current cycle's volume.
 
 When merging cached bestseller pages, the search server uses the highest-ranked last item among groups with more
 pages as the boundary. Requests beyond it may need more items from that group to preserve the sales ranking.
@@ -132,6 +148,10 @@ claiming a purchase or a returned item. The sample lobby initializes only the vi
 In the `Commodity` sheet of `resource/ExcelTables/TradeMarket.xlsx`, map `item_id` to `type_id` in `Item.xlsx`.
 Listings and the product index use the `item_type` returned by `ItemAlgorithmTypeOption::GetItemType(item_id)`
 as the major category. Both read `minor_type` and `rarity` from the item table.
+
+Set the market once in `DTradeRecommendOrderTicketRule.trade_market_id`. Individual filters can omit it.
+The search service caches recommendations separately for each market. When a bid raises the current price of an
+auction without a buyout price, recommendations filtered by rarity keep only the entry for the new price.
 
 Auction searches use `search_rule`. Score-based recommendations use `batch_recommend_score_rule[].rule.filter_rule`.
 For both filters, `major_index_type` takes an `EnItemType` value. Set it to 0 for all categories.

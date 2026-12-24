@@ -526,16 +526,55 @@ static atfw::trade::SSMatchMakingPublishFixedPurchaseOrderRsp publish(atfw::test
   return response;
 }
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, invalid_fixed_purchase_neither_fetches_nor_cancels_the_ticket) {
+  with_market([](atfw::testing::runtime& test) {
+    auto check = [&](const atfw::trade::DTradeOrderTicketMeta& buyer) {
+      atfw::trade::SSMatchMakingPublishFixedPurchaseOrderReq request;
+      *request.mutable_order() = buyer;
+      request.set_is_fixed(true);
+      atfw::trade::SSMatchMakingPublishFixedPurchaseOrderRsp response;
+      const auto sent = test.transport().outbound_count();
+      invoke<actions::task_action_publish_fixed_purchase_order>(
+          test, methods::get_full_name_of_publish_fixed_purchase_order(), request, response);
+      CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_INTERAL_ERROR, response.result_code());
+      CASE_EXPECT_FALSE(response.has_matchmaking_info());
+      // 只允许向调用方回包，不能查卖单、发起事务或撤销原订单。
+      CASE_EXPECT_EQ(sent + 1, test.transport().outbound_count());
+    };
+    check(ticket(kPurchase, 100, 1, true, false));
+    check(ticket(kSale, 100, 1, false));
+    auto buyer = ticket(kPurchase, 100, 1, true, true);
+    buyer.mutable_purchase_order()->set_left_price(0);
+    check(buyer);
+    buyer.mutable_purchase_order()->set_left_price(100);
+    protobuf_from_system_clock(*buyer.mutable_valid_end_timestamp(), time_utility::now() - seconds{1});
+    check(buyer);
+    buyer = ticket(kPurchase, 100, 1, true, true);
+    buyer.mutable_trade_product_key()->set_trade_product_id(kProduct + 1);
+    check(buyer);
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_matchmaking, no_sales_cancels_only_fixed_and_throttles_same_budget) {
   with_market([](atfw::testing::runtime& test) {
     int fetched = 0;
     int cancelled = 0;
     auto fetch = rpc::trade_order::mock::fetch_sales_order(
-        [&](rpc::context&, const atfw::trade::SSTradeOrderFetchSalesOrderReq& request,
+        [&](rpc::context& ctx, const atfw::trade::SSTradeOrderFetchSalesOrderReq& request,
             atfw::trade::SSTradeOrderFetchSalesOrderRsp&) -> rpc::result_code_type {
           ++fetched;
           CASE_EXPECT_EQ(1, request.slot_ids_size());
           CASE_EXPECT_EQ(300, request.price_id_bound_info().bound_max().price());
+          // 等待卖单期间收到重复发布，不能取消正在撮合的原订单。
+          global_matchmaking_manager::publish_request duplicate;
+          *duplicate.mutable_order() = ticket(kPurchase, 100, 3, true, true);
+          duplicate.set_is_fixed(true);
+          global_matchmaking_manager::publish_response response;
+          const auto result = RPC_AWAIT_CODE_RESULT(
+              global_matchmaking_manager::me()->matchmaking_for_publish_purchase_order(ctx, duplicate, response));
+          CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_PURCHASE_SYSTEM_BUSY, result);
+          CASE_EXPECT_EQ(0, cancelled);
           RPC_RETURN_CODE(0);
         });
     auto cancel =
@@ -624,8 +663,13 @@ CASE_TEST(trade_matchmaking, incomplete_empty_sales_query_visits_other_nodes_and
         [&](rpc::context&, const atfw::trade::SSTradeOrderFetchSalesOrderReq& request,
             atfw::trade::SSTradeOrderFetchSalesOrderRsp& response) -> rpc::result_code_type {
           CASE_EXPECT_GT(request.slot_ids_size(), 0);
-          if (++fetched == 1) {
+          ++fetched;
+          if (fetched == 1 || fetched == 4) {
             response.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY);
+          } else if (fetched == 3 && !request.slot_ids().empty()) {
+            auto* sale = response.add_orders();
+            *sale = ticket(kSale, 80, 1, false);
+            sale->set_slot_id(request.slot_ids(0));
           }
           RPC_RETURN_CODE(0);
         });
@@ -634,9 +678,24 @@ CASE_TEST(trade_matchmaking, incomplete_empty_sales_query_visits_other_nodes_and
     CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY, partial.result_code());
     CASE_EXPECT_EQ(2, fetched);
     CASE_EXPECT_TRUE(cache.empty());
-    const auto complete = publish(test, ticket(kPurchase + 1, 100, 1, true));
-    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED, complete.result_code());
+    // The ready shard returns a sale, but another buyer gets the lock first.
+    int locks = 0;
+    auto lost_lock = rpc::trade_order::mock::fetch_try_lock(
+        [&](rpc::context&, const atfw::trade::SSTradeOrderFetchLockOrderReq&,
+            atfw::trade::SSTradeOrderFetchLockOrderRsp&) -> rpc::result_code_type {
+          ++locks;
+          RPC_RETURN_CODE(0);
+        });
+    const auto lost = publish(test, ticket(kPurchase + 1, 100, 1, true));
+    CASE_EXPECT_EQ(1, locks);
     CASE_EXPECT_EQ(4, fetched);
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_ORDER_SERVICE_NOT_READY, lost.result_code());
+    CASE_EXPECT_EQ(0, lost.matchmaking_info().confirmation_count());
+    CASE_EXPECT_TRUE(cache.empty());
+
+    const auto complete = publish(test, ticket(kPurchase + 2, 100, 1, true));
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED, complete.result_code());
+    CASE_EXPECT_EQ(6, fetched);
     CASE_EXPECT_EQ(1U, cache.count(100));
   });
 }
@@ -1018,6 +1077,8 @@ enum class trade_scenario {
   split,
   rejected,
   create_timeout,
+  missing_sale,
+  changed_preorder,
   changed,
   sales_cutoff,
   main_preorder,
@@ -1029,6 +1090,7 @@ enum class trade_scenario {
   recycle_rejected,
   recycle_create_timeout,
   recovered_commit,
+  recovered_rejection,
 };
 
 static void run_replica_request(atfw::testing::runtime& test, const int& sales_fetches, int32_t expected_result) {
@@ -1134,11 +1196,40 @@ static void check_fetch_slots(int slot_count, bool incomplete, Response& respons
 
 enum class unavailable_slot { none, sales, purchase };
 
+static void append_order_detail(atfw::trade::SSTradeOrderGetOrderRsp& response,
+                                const atfw::trade::trade_order_ticket_key& key,
+                                const atfw::trade::DTradeOrderTicketMeta& order, trade_scenario scenario) {
+  if (order.has_sales_order() && scenario == trade_scenario::missing_sale) {
+    *response.add_not_found_ticket_key() = key;
+    return;
+  }
+  auto& detail = *response.add_order_detail();
+  *detail.mutable_meta() = order;
+  auto& item = *detail.mutable_item_data()->mutable_item_basic();
+  if (order.has_purchase_order()) {
+    *detail.mutable_publisher() = order.purchase_order().user_key();
+    item.set_type_id(kCurrency);
+    item.set_count(order.purchase_order().origin_price());
+    if (scenario == trade_scenario::changed_preorder) {
+      auto* purchase = detail.mutable_meta()->mutable_purchase_order();
+      purchase->set_left_item_count(1);
+      purchase->set_left_price(100);
+    }
+  } else {
+    *detail.mutable_publisher() = order.sales_order().user_key();
+    item.set_type_id(kItem);
+    item.set_count(order.sales_order().origin_item_count());
+    if (scenario == trade_scenario::changed) {
+      detail.mutable_meta()->mutable_sales_order()->set_left_item_count(1);
+    }
+  }
+}
+
 static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario scenario,
                                 unavailable_slot unavailable = unavailable_slot::none) {
   const bool purchase_lock_failed = scenario == trade_scenario::purchase_lock_failed;
   const bool replica = scenario == trade_scenario::replica || purchase_lock_failed;
-  const bool main_preorder = scenario == trade_scenario::main_preorder;
+  const bool main_preorder = scenario == trade_scenario::main_preorder || scenario == trade_scenario::changed_preorder;
   const bool preorder = replica || main_preorder;
   const bool capped = scenario == trade_scenario::recycle_payment_limit;
   const bool price_range = scenario == trade_scenario::recycle_price_range;
@@ -1146,7 +1237,10 @@ static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario sce
                        scenario == trade_scenario::recycle_create_timeout || capped || price_range;
   const bool create_timeout =
       scenario == trade_scenario::create_timeout || scenario == trade_scenario::recycle_create_timeout;
-  const bool reject_decision = scenario == trade_scenario::rejected || scenario == trade_scenario::recycle_rejected;
+  const bool reject_decision = scenario == trade_scenario::rejected || scenario == trade_scenario::recycle_rejected ||
+                               scenario == trade_scenario::recovered_rejection;
+  const bool query_decision =
+      scenario == trade_scenario::recovered_commit || scenario == trade_scenario::recovered_rejection;
   const bool split = scenario == trade_scenario::split;
   const bool large = scenario == trade_scenario::large || recycle;
   const int64_t quantity = large ? kLargeQuantity : 2;
@@ -1319,15 +1413,7 @@ static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario sce
           CASE_EXPECT_EQ(purchase, order.has_purchase_order());
           CASE_EXPECT_EQ(order.trade_order_ticket_id(), key.trade_order_ticket_id());
           CASE_EXPECT_EQ(order.slot_id(), key.slot_id());
-          auto& detail = *response.add_order_detail();
-          *detail.mutable_meta() = order;
-          *detail.mutable_publisher() = purchase ? buyer.purchase_order().user_key() : sale.sales_order().user_key();
-          detail.mutable_item_data()->mutable_item_basic()->set_type_id(purchase ? kCurrency : kItem);
-          detail.mutable_item_data()->mutable_item_basic()->set_count(
-              purchase ? budget : order.sales_order().origin_item_count());
-          if (!purchase && scenario == trade_scenario::changed) {
-            detail.mutable_meta()->mutable_sales_order()->set_left_item_count(1);
-          }
+          append_order_detail(response, key, order, scenario);
         }
         RPC_RETURN_CODE(0);
       });
@@ -1387,16 +1473,16 @@ static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario sce
         }
         RPC_RETURN_CODE(0);
       });
+  const auto terminal_status = reject_decision ? coordinator::EN_DISTRIBUTED_TRANSACTION_STATUS_REJECTED
+                                               : coordinator::EN_DISTRIBUTED_TRANSACTION_STATUS_COMMITED;
   auto decision = rpc::transaction::mock::commit(
       [&](rpc::context&, const coordinator::SSDistributeTransactionCommitReq& request,
           coordinator::SSDistributeTransactionCommitRsp& response) -> rpc::result_code_type {
-        if (scenario == trade_scenario::recovered_commit) {
+        if (query_decision) {
           RPC_RETURN_CODE(PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT);
         }
         *response.mutable_metadata() = request.metadata();
-        response.mutable_metadata()->set_status(reject_decision
-                                                    ? coordinator::EN_DISTRIBUTED_TRANSACTION_STATUS_REJECTED
-                                                    : coordinator::EN_DISTRIBUTED_TRANSACTION_STATUS_COMMITED);
+        response.mutable_metadata()->set_status(terminal_status);
         RPC_RETURN_CODE(0);
       });
   auto query = rpc::transaction::mock::query(
@@ -1406,7 +1492,7 @@ static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario sce
         CASE_EXPECT_EQ(uuid, request.metadata().transaction_uuid());
         auto* metadata = response.mutable_storage()->mutable_metadata();
         *metadata = request.metadata();
-        metadata->set_status(coordinator::EN_DISTRIBUTED_TRANSACTION_STATUS_COMMITED);
+        metadata->set_status(terminal_status);
         RPC_RETURN_CODE(0);
       });
   auto commit = rpc::trade_order::mock::transaction_commit(
@@ -1427,6 +1513,10 @@ static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario sce
       rpc::trade_order::mock::cancel_order([&](rpc::context&, const atfw::trade::SSTradeOrderCancelOrderReq& request,
                                                atfw::trade::SSTradeOrderCancelOrderRsp&) -> rpc::result_code_type {
         ++cancelled;
+        if (scenario == trade_scenario::recovered_rejection) {
+          CASE_EXPECT_EQ(1, queries);
+          CASE_EXPECT_TRUE(prepared == rejected);
+        }
         CASE_EXPECT_EQ(kPurchase, request.ticket_key().trade_order_ticket_id());
         RPC_RETURN_CODE(0);
       });
@@ -1454,11 +1544,11 @@ static void run_trade_in_market(atfw::testing::runtime& test, trade_scenario sce
   }
   CASE_EXPECT_EQ(1, detail_fetches);
   CASE_EXPECT_EQ(preorder || split ? 2U : 1U, locked.size());
-  const bool skipped = scenario == trade_scenario::changed || scenario == trade_scenario::sales_cutoff;
+  const bool skipped = scenario == trade_scenario::changed || scenario == trade_scenario::missing_sale ||
+                       scenario == trade_scenario::sales_cutoff || scenario == trade_scenario::changed_preorder;
   CASE_EXPECT_EQ(skipped ? 0 : 1, transactions);
-  CASE_EXPECT_EQ(scenario == trade_scenario::recovered_commit ? 1 : 0, queries);
-  CASE_EXPECT_EQ(scenario == trade_scenario::rejected || scenario == trade_scenario::create_timeout || skipped ? 1 : 0,
-                 cancelled);
+  CASE_EXPECT_EQ(query_decision ? 1 : 0, queries);
+  CASE_EXPECT_EQ(!recycle && !preorder && (reject_decision || create_timeout || skipped) ? 1 : 0, cancelled);
   if (skipped || create_timeout) {
     CASE_EXPECT_TRUE(prepared.empty() && committed.empty() && rejected.empty());
   } else {
@@ -1513,6 +1603,16 @@ CASE_TEST(trade_matchmaking, quick_purchase_commits_two_sellers_in_one_transacti
 CASE_TEST(trade_matchmaking, coordinator_rejects_prepared_orders) { run_trade(trade_scenario::rejected); }
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_matchmaking, changed_detail_unlocks_before_settlement) { run_trade(trade_scenario::changed); }
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, changed_preorder_balance_releases_both_locks_without_cancelling) {
+  run_trade(trade_scenario::changed_preorder);
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, missing_sale_after_lock_releases_lock_and_cancels_fixed_purchase) {
+  run_trade(trade_scenario::missing_sale);
+}
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_matchmaking, quick_purchase_rechecks_sales_cutoff_after_id_allocation) {
@@ -1671,5 +1771,9 @@ CASE_TEST(trade_matchmaking, create_timeout_cancels_fixed_purchase_before_prepar
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_matchmaking, commit_timeout_resolves_before_cancellation) {
   run_trade(trade_scenario::recovered_commit);
+}
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, commit_timeout_waits_for_confirmed_rejection_before_cancelling) {
+  run_trade(trade_scenario::recovered_rejection);
 }
 }  // namespace

@@ -43,19 +43,19 @@
 #include <trade/trade_algorithm.h>
 #include <trade/trade_index_ulility.h>
 
-#include <functional>
-#include <string>
-#include <unordered_set>
-#include <vector>
 #include <chrono>
-#include <list>
+#include <functional>
 #include <limits>
+#include <list>
 #include <map>
 #include <memory>
 #include <queue>
+#include <string>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include "data/order_ticket.h"
 #include "logic/order_onsale_price_statistics.h"
@@ -516,6 +516,9 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   };
 
   struct ATFW_UTIL_SYMBOL_LOCAL global_market_price_index_data_type {
+    // 泄漏检查按地址区分整组和子索引的进度，首部留出空间，避免 price_index 与整组同址。
+    alignas(order_ticket_price_map_type) unsigned char __leak_check_padding = 0;
+
     // ======================== 索引 ========================
     // 委托单 - (价格, ID) 索引 : 混合商品
     order_ticket_price_map_type price_index;
@@ -1058,6 +1061,8 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
       rpc::context& ctx, const atfw::trade::DTradeMarketProductKey& key, slot_data_set_type& slot_data,
       const atfw::trade::trade_product_standard_price_summary& standard_price_summary_info, int32_t order_type);
 
+  bool is_current_price_load(const rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& price_key) const;
+
   ATFW_EXPLICIT_NODISCARD_ATTR rpc::result_code_type load_trade_market_calculate_pool_standard_price_db(
       rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& price_key);
 
@@ -1208,7 +1213,8 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
   size_t stats_last_print_io_rpc_counter_;
   time_t stats_last_print_busy_timepoint_;
 
-  std::unordered_set<atfw::trade::DTradeStandardPriceKey, atfw::trade_api::standard_price_key_hash_type,
+  // 0 表示等待调度，读库期间记录任务 ID。
+  std::unordered_map<atfw::trade::DTradeStandardPriceKey, uint64_t, atfw::trade_api::standard_price_key_hash_type,
                      atfw::trade_api::standard_price_key_equal_type>
       pending_db_load_price_key_;
   std::unordered_set<atfw::trade::DTradeStandardPriceKey, atfw::trade_api::standard_price_key_hash_type,

@@ -13,6 +13,7 @@
 #include <config/compiler/protobuf_suffix.h>
 // clang-format on
 
+#include <atframe/atapp.h>
 #include <atframework/testing/mock_db.h>
 #include <atframework/testing/mock_discovery.h>
 #include <atframework/testing/mock_resource.h>
@@ -22,11 +23,13 @@
 #include <atframework/testing/ss_action.h>
 #include <config/excel/config_manager.h>
 #include <config/excel_config_trade_market_index.h>
+#include <config/extern_service_types.h>
 #include <config/logic_config.h>
 #include <frame/test_macros.h>
 #include <gsl/select-gsl.h>
 #include <logic/logic_server_setup.h>
 #include <rpc/db/local_db_interface.atfw.gen.h>
+#include <rpc/rpc_async_invoke.h>
 #include <rpc/trade_order/tradeorderservice.atfw.gen.h>
 #include <rpc/trade_price/tradepriceservice.atfw.gen.h>
 #include <time/time_utility.h>
@@ -303,6 +306,26 @@ CASE_TEST(trade_price, timer_settles_shared_product_once_and_advances_by_cycle) 
           sent.push_back(message);
           RPC_RETURN_CODE(0);
         });
+    // A failed dispatch must release its concurrency slot and put the same product back on the timer.
+    int rejected = 0;
+    auto reject = rpc::unit_test::mock_async_invoke([&](gsl::string_view name, std::chrono::system_clock::duration&) {
+      if (name != "trade.price") {
+        return 0;
+      }
+      ++rejected;
+      return static_cast<int>(PROJECT_NAMESPACE_ID::err::EN_SYS_BUSY);
+    });
+    for (int second : {4, 7}) {
+      time_utility::set_global_now_offset(offset + seconds{cycle + second - now});
+      manager.tick();
+    }
+    reject.reset();
+    CASE_EXPECT_EQ(2, rejected);
+    CASE_EXPECT_EQ(0, reads);
+    CASE_EXPECT_TRUE(sent.empty());
+    CASE_EXPECT_EQ(0U,
+                   test.db().calls("table_trade_product_price_pool", atfw::testing::mock_db::op_type::kl_add_index));
+
     const int64_t prices[] = {113, 135, 121, 121};
     for (int64_t step = 0; step < 4; ++step) {
       const auto timestamp = cycle + step * kInterval;
@@ -477,12 +500,84 @@ CASE_TEST(trade_price, failed_collection_and_write_leave_no_partial_price_and_re
     CASE_EXPECT_EQ(9, reads);
     manager.stop();
     manager.ready();
+    // 重启后读库超时不能当作尚未结算，重试只补发已经落库的结果。
+    int loads = 0;
+    storage.on(atfw::testing::mock_db::op_type::kl_get_all, [&](atfw::testing::db_table_context& call) {
+      if (++loads == 1) {
+        call.return_code = PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT;
+        return true;
+      }
+      return false;
+    });
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::err::EN_SYS_TIMEOUT, update(test, kAuction));
+    CASE_EXPECT_EQ(9, reads);
+    CASE_EXPECT_EQ(2, writes);
+    CASE_EXPECT_EQ(1, sent);
     CASE_EXPECT_EQ(0, update(test, kAuction));
+    CASE_EXPECT_EQ(2, loads);
     await_delivery(2);
     CASE_EXPECT_EQ(2, sent);
     CASE_EXPECT_EQ(9, reads);
     CASE_EXPECT_EQ(2, writes);
     CASE_EXPECT_EQ(1U, history(test).size());
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_price, clock_rollback_defers_replay_until_the_latest_cycle_is_current) {
+  with_market([](atfw::testing::runtime& test, global_price_manager&) {
+    const auto offset = time_utility::get_global_now_offset();
+    const auto now = time_utility::get_now();
+    const auto cycle = kStart + ((now - kStart) / kInterval * kInterval);
+    time_utility::set_global_now_offset(offset + seconds{cycle - now + 10});
+    int loads = 0;
+    auto history_read =
+        db::mock::get_all([&](rpc::context&, const table& key, std::vector<std::pair<uint64_t, table>>& rows,
+                              rpc::unit_test::db_mock_meta&) -> rpc::result_code_type {
+          ++loads;
+          auto append = [&](int64_t timestamp, int64_t version, int64_t price) {
+            rows.emplace_back(rows.size(), key);
+            auto& row = rows.back().second;
+            row.set_timestamp(timestamp);
+            auto* summary = row.mutable_product_metric_blob_data()->mutable_product_standard_price_summary();
+            summary->set_version(version);
+            auto* info = summary->mutable_total_standard_price();
+            info->mutable_timestamp()->set_seconds(timestamp);
+            info->set_next_calculate_ts(timestamp + kInterval);
+            info->set_standard_price(price);
+          };
+          // 最新周期有一次修正，记录顺序不代表版本顺序。
+          append(cycle + kInterval, 7, 120);
+          append(cycle, 5, 100);
+          append(cycle + kInterval, 6, 110);
+          RPC_RETURN_CODE(0);
+        });
+    int deliveries = 0;
+    auto sync = rpc::trade_order::mock::product_standard_price_sync(
+        [&](rpc::context&, const notification& message, google::protobuf::Empty&) -> rpc::result_code_type {
+          ++deliveries;
+          CASE_EXPECT_EQ(5, message.product_standard_price_list_size());
+          for (const auto& item : message.product_standard_price_list()) {
+            CASE_EXPECT_EQ(7, item.standard_price_info().version());
+            CASE_EXPECT_EQ(120, item.standard_price_info().total_standard_price().standard_price());
+            CASE_EXPECT_EQ(cycle + kInterval, item.standard_price_info().total_standard_price().timestamp().seconds());
+          }
+          RPC_RETURN_CODE(0);
+        });
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE, update(test));
+    CASE_EXPECT_EQ(0U, test.transport().outbound_count_to(kOrders));
+    time_utility::set_global_now_offset(offset + seconds{cycle - now + kInterval + 10});
+    CASE_EXPECT_EQ(0, update(test, kAuction));
+    const auto deadline = std::chrono::steady_clock::now() + seconds{5};
+    while (deliveries == 0 && std::chrono::steady_clock::now() < deadline) {
+      test.pump_once();
+    }
+    CASE_EXPECT_EQ(1, deliveries);
+    CASE_EXPECT_EQ(0, update(test));
+    CASE_EXPECT_EQ(2, loads);
+    CASE_EXPECT_EQ(1U, test.transport().outbound_count_to(kOrders));
+    CASE_EXPECT_EQ(0U,
+                   test.db().calls("table_trade_product_price_pool", atfw::testing::mock_db::op_type::kl_add_index));
   });
 }
 
@@ -509,6 +604,49 @@ CASE_TEST(trade_price, settlement_waits_until_every_order_slot_has_closed_the_cy
     auction_finished = true;
     CASE_EXPECT_EQ(0, update(test));
     CASE_EXPECT_EQ(1, writes);
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_price, stale_cycle_and_duplicate_slot_replies_cannot_settle) {
+  with_market([](atfw::testing::runtime& test, global_price_manager&) {
+    const auto sales = product(kSales);
+    const auto first = atfw::trade_api::get_sales_slot_id(sales, 0);
+    const auto second = atfw::trade_api::get_sales_slot_id(sales, 1);
+    CASE_EXPECT_NE(first, second);
+    enum class reply { stale, duplicate, valid };
+    auto mode = reply::stale;
+    auto query = rpc::trade_order::mock::get_product_stat_info(
+        [&](rpc::context&, const statistics_request& request, statistics_response& response) -> rpc::result_code_type {
+          fill_deals(request, response, 2, 121);
+          if (request.product_key().trade_market_id() == kSales && request.slot_id() == second) {
+            if (mode == reply::stale) {
+              response.mutable_statistics_info()->mutable_timestamp()->set_seconds(request.calculate_cycle_idx() -
+                                                                                   kInterval);
+            } else if (mode == reply::duplicate) {
+              response.mutable_ss_req()->set_slot_id(first);
+            }
+          }
+          RPC_RETURN_CODE(0);
+        });
+    for (auto invalid : {reply::stale, reply::duplicate}) {
+      mode = invalid;
+      const auto before = test.transport().outbound_count_to(kOrders);
+      CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::err::EN_SYS_PARAM, update(test));
+      CASE_EXPECT_EQ(before + 3, test.transport().outbound_count_to(kOrders));
+      CASE_EXPECT_EQ(0U,
+                     test.db().calls("table_trade_product_price_pool", atfw::testing::mock_db::op_type::kl_add_index));
+    }
+    mode = reply::valid;
+    CASE_EXPECT_EQ(0, update(test));
+    const auto saved = history(test);
+    CASE_EXPECT_EQ(1U, saved.size());
+    if (saved.size() == 1) {
+      const auto& total =
+          saved.front().product_metric_blob_data().product_standard_price_summary().total_standard_price();
+      CASE_EXPECT_EQ(6, total.total_count());
+      CASE_EXPECT_EQ(726, total.total_price());
+    }
   });
 }
 
@@ -700,6 +838,29 @@ static void replace_order_node(atfw::testing::runtime& test) {
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_price, missing_order_routes_delay_settlement_until_discovery_recovers) {
+  with_market([](atfw::testing::runtime& test, global_price_manager&) {
+    test.discovery().remove_node(kOrders);
+    configure_routing();
+    int reads = 0;
+    auto query = rpc::trade_order::mock::get_product_stat_info(
+        [&](rpc::context&, const statistics_request& request, statistics_response& response) -> rpc::result_code_type {
+          ++reads;
+          fill_deals(request, response, 2, 121);
+          RPC_RETURN_CODE(0);
+        });
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE, update(test));
+    CASE_EXPECT_EQ(0, reads);
+    CASE_EXPECT_EQ(0U,
+                   test.db().calls("table_trade_product_price_pool", atfw::testing::mock_db::op_type::kl_add_index));
+    replace_order_node(test);
+    CASE_EXPECT_EQ(0, update(test));
+    CASE_EXPECT_EQ(3, reads);
+    CASE_EXPECT_EQ(1U, history(test).size());
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_price, order_handoff_during_collection_retries_with_the_new_owner) {
   with_market([](atfw::testing::runtime& test, global_price_manager&) {
     int writes = 0;
@@ -746,6 +907,57 @@ CASE_TEST(trade_price, order_handoff_during_collection_retries_with_the_new_owne
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_price, failed_notification_replays_the_persisted_cycle_without_recollecting) {
+  with_market([](atfw::testing::runtime& test, global_price_manager&) {
+    int reads = 0;
+    auto query = rpc::trade_order::mock::get_product_stat_info(
+        [&](rpc::context&, const statistics_request& request, statistics_response& response) -> rpc::result_code_type {
+          ++reads;
+          fill_deals(request, response, 2, 121);
+          RPC_RETURN_CODE(0);
+        });
+    atfw::testing::transport_rule_handle reject;
+    auto storage = test.db().mock_table("table_trade_product_price_pool");
+    storage.on(atfw::testing::mock_db::op_type::kl_add_index, [&](atfw::testing::db_table_context&) {
+      atfw::testing::transport_send_behavior failure;
+      failure.immediate_error = atfw::atapp::EN_ATAPP_ERR_SEND_FAILED;
+      reject = test.transport().add_rule(kOrders, static_cast<int32_t>(atfw::component::message_type::kInServerMessage),
+                                         failure);
+      return false;
+    });
+    CASE_EXPECT_EQ(atfw::atapp::EN_ATAPP_ERR_SEND_FAILED, update(test));
+    reject.reset();
+    const auto saved = history(test);
+    CASE_EXPECT_EQ(1U, saved.size());
+    if (saved.empty()) {
+      return;
+    }
+    const auto& summary = saved.front().product_metric_blob_data().product_standard_price_summary();
+    int sends = 0;
+    auto sync = rpc::trade_order::mock::product_standard_price_sync(
+        [&](rpc::context&, const notification& message, google::protobuf::Empty&) -> rpc::result_code_type {
+          ++sends;
+          CASE_EXPECT_EQ(5, message.product_standard_price_list_size());
+          for (const auto& entry : message.product_standard_price_list()) {
+            CASE_EXPECT_EQ(summary.SerializeAsString(), entry.standard_price_info().SerializeAsString());
+          }
+          RPC_RETURN_CODE(0);
+        });
+    CASE_EXPECT_EQ(0, update(test, kAuction));
+    const auto deadline = std::chrono::steady_clock::now() + seconds{5};
+    while (sends == 0 && std::chrono::steady_clock::now() < deadline) {
+      test.pump_once();
+    }
+    CASE_EXPECT_EQ(0, update(test));
+    CASE_EXPECT_EQ(3, reads);
+    CASE_EXPECT_EQ(1, sends);
+    CASE_EXPECT_EQ(1U,
+                   test.db().calls("table_trade_product_price_pool", atfw::testing::mock_db::op_type::kl_add_index));
+    CASE_EXPECT_EQ(5U, test.transport().outbound_count_to(kOrders));
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_price, order_handoff_during_write_replays_only_to_the_new_owner) {
   with_market([](atfw::testing::runtime& test, global_price_manager& manager) {
     auto query = rpc::trade_order::mock::get_product_stat_info(
@@ -771,6 +983,49 @@ CASE_TEST(trade_price, order_handoff_during_write_replays_only_to_the_new_owner)
     CASE_EXPECT_EQ(1, writes);
     CASE_EXPECT_EQ(3U, test.transport().outbound_count_to(kOrders));
     CASE_EXPECT_EQ(1U, test.transport().outbound_count_to(kRemote));
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_price, stop_during_shared_pool_collection_releases_the_inflight_settlement) {
+  with_market([](atfw::testing::runtime& test, global_price_manager& manager) {
+    int reads = 0;
+    auto query =
+        rpc::trade_order::mock::get_product_stat_info([&](rpc::context& ctx, const statistics_request& request,
+                                                          statistics_response& response) -> rpc::result_code_type {
+          fill_deals(request, response, 2, 80);
+          if (++reads == 1) {
+            // 两个市场共用价格池，首个请求等待成交统计时不能启动第二次结算。
+            const auto auction = product(kAuction);
+            CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::err::EN_SYS_BUSY,
+                           RPC_AWAIT_CODE_RESULT(manager.update_standard_price(ctx, auction, 0)));
+            manager.stop();
+            CASE_EXPECT_FALSE(manager.is_stopped());
+          }
+          RPC_RETURN_CODE(0);
+        });
+    int sends = 0;
+    auto sync = rpc::trade_order::mock::product_standard_price_sync(
+        [&](rpc::context&, const notification& message, google::protobuf::Empty&) -> rpc::result_code_type {
+          ++sends;
+          CASE_EXPECT_EQ(5, message.product_standard_price_list_size());
+          RPC_RETURN_CODE(0);
+        });
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_SERVICE_UNAVAILABLE, update(test));
+    CASE_EXPECT_TRUE(manager.is_stopped());
+    CASE_EXPECT_EQ(0U,
+                   test.db().calls("table_trade_product_price_pool", atfw::testing::mock_db::op_type::kl_add_index));
+    CASE_EXPECT_EQ(0, sends);
+
+    manager.ready();
+    CASE_EXPECT_EQ(0, update(test, kAuction));
+    const auto deadline = std::chrono::steady_clock::now() + seconds{5};
+    while (sends == 0 && std::chrono::steady_clock::now() < deadline) {
+      test.pump_once();
+    }
+    CASE_EXPECT_EQ(1U, history(test).size());
+    CASE_EXPECT_EQ(1, sends);
+    CASE_EXPECT_EQ(6, reads);
   });
 }
 

@@ -514,11 +514,13 @@ int global_order_manager::reload() {
 
   const auto& calculate_pool_map = excel::get_ExcelTradeMarket_all_of_calculate_pool_id();
 
-  std::unordered_set<atfw::trade::DTradeStandardPriceKey, atfw::trade_api::standard_price_key_hash_type,
-                     atfw::trade_api::standard_price_key_equal_type>
-      current_pending_db_load_price_key;
-  for (const auto& price_key : pending_db_load_price_key_) {
-    current_pending_db_load_price_key.insert(price_key);
+  auto removed_price_keys = finished_db_load_price_key_;
+  removed_price_keys.insert(failed_db_load_price_key_.begin(), failed_db_load_price_key_.end());
+  for (const auto& pending : pending_db_load_price_key_) {
+    removed_price_keys.insert(pending.first);
+  }
+  for (const auto& history : global_calculate_pool_standard_price_history_) {
+    removed_price_keys.insert(history.first);
   }
   for (const auto& pool_pair : calculate_pool_map) {
     int32_t calculate_pool_id = std::get<0>(pool_pair.first);
@@ -537,11 +539,11 @@ int global_order_manager::reload() {
         price_key.set_area_code(area_code);
         price_key.set_price_pool_id(calculate_pool_id);
         price_key.set_trade_product_id(sharing_product_pair.first);
-        current_pending_db_load_price_key.erase(price_key);
+        removed_price_keys.erase(price_key);
         if (pending_db_load_price_key_.find(price_key) == pending_db_load_price_key_.end() &&
             finished_db_load_price_key_.find(price_key) == finished_db_load_price_key_.end() &&
             failed_db_load_price_key_.find(price_key) == failed_db_load_price_key_.end()) {
-          pending_db_load_price_key_.insert(price_key);
+          pending_db_load_price_key_.emplace(price_key, 0);
           pending_timer_actions_.emplace_back([price_key](rpc::context& child_ctx) {
             global_order_manager::me()->async_load_trade_market_calculate_pool_standard_price_db(child_ctx, price_key);
           });
@@ -549,9 +551,12 @@ int global_order_manager::reload() {
       }
     }
   }
-  // 删除已经不在表中的索引
-  for (const auto& price_key : current_pending_db_load_price_key) {
+  // 移除配置时一并取消重试并释放历史价格，重新启用后必须重新读库。
+  for (const auto& price_key : removed_price_keys) {
     pending_db_load_price_key_.erase(price_key);
+    failed_db_load_price_key_.erase(price_key);
+    finished_db_load_price_key_.erase(price_key);
+    global_calculate_pool_standard_price_history_.erase(price_key);
   }
 
   return 0;
@@ -3241,6 +3246,12 @@ rpc::result_code_type global_order_manager::process_slot_load_product(
   RPC_RETURN_CODE(0);
 }
 
+bool global_order_manager::is_current_price_load(const rpc::context& ctx,
+                                                 const atfw::trade::DTradeStandardPriceKey& price_key) const {
+  const auto pending = pending_db_load_price_key_.find(price_key);
+  return pending != pending_db_load_price_key_.end() && pending->second == ctx.get_task_context().task_id;
+}
+
 rpc::result_code_type global_order_manager::load_trade_market_calculate_pool_standard_price_db(
     rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& price_key) {
   FWLOGDEBUG("load_trade_market_calculate_pool_standard_price_db by price_key:{}:{}:{}", price_key.area_code(),
@@ -3252,6 +3263,11 @@ rpc::result_code_type global_order_manager::load_trade_market_calculate_pool_sta
   int32_t res = RPC_AWAIT_CODE_RESULT(rpc::db::table_trade_product_price_pool::get_all(
       ctx, deployment_environment, price_key.area_code(), price_key.price_pool_id(), price_key.trade_product_id(),
       out_table_list));
+
+  // 读库期间同一个键可能先被移除再重新启用，旧任务不能写回新一轮加载。
+  if (!is_current_price_load(ctx, price_key)) {
+    RPC_RETURN_CODE(0);
+  }
 
   if (res != 0) {
     if (res != PROJECT_NAMESPACE_ID::err::EN_SYS_NOTFOUND && res != PROJECT_NAMESPACE_ID::err::EN_DB_RECORD_NOT_FOUND) {
@@ -3305,7 +3321,7 @@ int32_t global_order_manager::load_trade_market_calculate_pool_standard_price_db
     price_key.set_area_code(area_code);
     price_key.set_price_pool_id(calculate_pool_id);
     price_key.set_trade_product_id(product_id);
-    if (!pending_db_load_price_key_.insert(price_key).second) {
+    if (!pending_db_load_price_key_.emplace(price_key, 0).second) {
       continue;
     }
     pending_timer_actions_.emplace_back([price_key](rpc::context& child_ctx) {
@@ -3318,17 +3334,29 @@ int32_t global_order_manager::load_trade_market_calculate_pool_standard_price_db
 
 void global_order_manager::async_load_trade_market_calculate_pool_standard_price_db(
     rpc::context& ctx, const atfw::trade::DTradeStandardPriceKey& price_key) {
+  // 重复的定时回调不能再投递任务，投递失败会把正在读库的任务误标为待重试。
+  const auto current = pending_db_load_price_key_.find(price_key);
+  if (current == pending_db_load_price_key_.end() || current->second != 0) {
+    return;
+  }
   auto pool_product_load_ret = rpc::async_invoke(
       ctx, "global_order_manager::load_trade_market_calculate_pool_standard_price_db",
       [price_key](rpc::context& child_ctx) -> rpc::result_code_type {
-        int32_t res = RPC_AWAIT_CODE_RESULT(
-            global_order_manager::me()->load_trade_market_calculate_pool_standard_price_db(child_ctx, price_key));
-
+        auto& manager = *global_order_manager::me();
+        auto pending = manager.pending_db_load_price_key_.find(price_key);
+        if (pending == manager.pending_db_load_price_key_.end() || pending->second != 0) {
+          RPC_RETURN_CODE(0);
+        }
+        pending->second = child_ctx.get_task_context().task_id;
+        int32_t res =
+            RPC_AWAIT_CODE_RESULT(manager.load_trade_market_calculate_pool_standard_price_db(child_ctx, price_key));
+        if (!manager.is_current_price_load(child_ctx, price_key)) {
+          RPC_RETURN_CODE(res);
+        }
         if (res == 0) {
-          global_order_manager::me()->append_finished_db_load_price_key_set(price_key);
-
+          manager.append_finished_db_load_price_key_set(price_key);
         } else {
-          global_order_manager::me()->append_failed_db_load_price_key_set(price_key);
+          manager.append_failed_db_load_price_key_set(price_key);
         }
         RPC_RETURN_CODE(res);
       });
@@ -3348,7 +3376,11 @@ void global_order_manager::append_finished_db_load_price_key_set(const atfw::tra
 
 void global_order_manager::db_load_failed_product_calculate_pool() {
   for (const auto& price_key : failed_db_load_price_key_) {
-    pending_db_load_price_key_.insert(price_key);
+    auto pending = pending_db_load_price_key_.find(price_key);
+    if (pending == pending_db_load_price_key_.end()) {
+      continue;
+    }
+    pending->second = 0;
     pending_timer_actions_.emplace_back([price_key](rpc::context& child_ctx) {
       global_order_manager::me()->async_load_trade_market_calculate_pool_standard_price_db(child_ctx, price_key);
     });

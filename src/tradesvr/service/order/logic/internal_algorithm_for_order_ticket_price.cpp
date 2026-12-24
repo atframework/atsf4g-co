@@ -184,6 +184,9 @@ int32_t internal_algorithm_for_order_ticket_price::internal_remove_index_l1(
   }
 
   if (iter->second->erase(index_key) > 0) {
+    if (iter->second->empty()) {
+      source.erase(iter);
+    }
     return 1;
   }
 
@@ -1157,12 +1160,22 @@ void internal_algorithm_for_order_ticket_price::remove_global_price_index_intern
         continue;
       }
 
-      for (auto custom_value : custom_index.second) {
-        index_count += internal_remove_index_l1(price_mode_price_index.custom_price_index[custom_index.first],
-                                                custom_value, price_index_key);
-        if (rarity > 0) {
-          index_count += internal_remove_index_l2(price_mode_price_index.rarity_custom_price_index[custom_index.first],
-                                                  rarity, custom_value, price_index_key);
+      auto custom = price_mode_price_index.custom_price_index.find(custom_index.first);
+      if (custom != price_mode_price_index.custom_price_index.end()) {
+        for (auto custom_value : custom_index.second) {
+          index_count += internal_remove_index_l1(custom->second, custom_value, price_index_key);
+        }
+        if (custom->second.empty()) {
+          price_mode_price_index.custom_price_index.erase(custom);
+        }
+      }
+      auto rarity_custom = price_mode_price_index.rarity_custom_price_index.find(custom_index.first);
+      if (rarity > 0 && rarity_custom != price_mode_price_index.rarity_custom_price_index.end()) {
+        for (auto custom_value : custom_index.second) {
+          index_count += internal_remove_index_l2(rarity_custom->second, rarity, custom_value, price_index_key);
+        }
+        if (rarity_custom->second.empty()) {
+          price_mode_price_index.rarity_custom_price_index.erase(rarity_custom);
         }
       }
 

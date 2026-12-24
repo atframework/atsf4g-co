@@ -2077,6 +2077,8 @@ void global_index_manager::remove_product_from_group(group_data_type& /*group_da
     pending_hearbeat_product_distribution_.erase(iter_product->second);
     pending_sync_product_distribution_.erase(iter_product->second);
     market_data.remove_index(*iter_product->second);
+    // 未完成的拉取仍持有商品。先移除索引再迁出，防止旧实例把迟到的价格写入共享池。
+    iter_product->second->on_index_slot_move_inout({}, false);
   }
 
   iter_product_type->second.erase(iter_product);
