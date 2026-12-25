@@ -539,13 +539,10 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     absl::node_hash_map<int32_t, order_ticket_label_two_types_price_map_type> rarity_custom_price_index;
   };
 
-  // 指定交易行有效订单索引集合
-  struct ATFW_UTIL_SYMBOL_LOCAL global_market_index_data_type {
-    // ======================== 索引 ========================
-    // EnTradePriceMode
-    atfw::memory::stl::unordered_map<int32_t, global_market_price_index_data_type> price_mode_price_index;
+  struct ATFW_UTIL_SYMBOL_LOCAL global_market_recommend_index_data_type {
+    // 泄漏检查按地址记录进度，整组不能与首个索引同址。
+    alignas(order_ticket_recommend_score_map_type) unsigned char __leak_check_padding = 0;
 
-    // ======================== 推荐 ========================
     // 委托单 - (推荐分, ID) 推荐索引
     order_ticket_recommend_score_map_type recommend_score_index;
 
@@ -570,6 +567,15 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     order_ticket_recommend_publish_new_map_type recommend_publish_new_index;
   };
 
+  // 指定交易行有效订单索引集合
+  struct ATFW_UTIL_SYMBOL_LOCAL global_market_index_data_type {
+    // ======================== 索引 ========================
+    // EnTradePriceMode
+    atfw::memory::stl::unordered_map<int32_t, global_market_price_index_data_type> price_mode_price_index;
+
+    order_ticket::recommend_price_indexes<global_market_recommend_index_data_type> recommend_indexes;
+  };
+
   // 指定类型有效订单索引集合
   struct ATFW_UTIL_SYMBOL_LOCAL global_type_index_data_type {
     // 有效订单（委托单）- ID 索引
@@ -582,7 +588,7 @@ class ATFW_UTIL_SYMBOL_LOCAL global_order_manager
     atfw::memory::stl::unordered_map<int32_t, order_ticket_product_price_map_type> price_mode_price_index;
 
     // EnTradePriceMode 委托单 - (商品Key) -> (推荐分, ID) 索引
-    order_ticket_product_recommend_score_map_type product_recommend_score_index;
+    order_ticket::recommend_price_indexes<order_ticket_product_recommend_score_map_type> product_recommend_score_index;
 
     // 视图索引
     // 委托单 - (视图) -> (价格, ID) 索引 : 混合商品

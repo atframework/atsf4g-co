@@ -762,6 +762,14 @@ CASE_TEST(trade_index, lookup_actions_return_manager_payload_and_errors) {
   CASE_EXPECT_EQ(busy, request<actions::task_action_fetch_product_price_permille>(
                            test, packer::get_full_name_of_fetch_product_price_permille(), permille, 5)
                            .result_code());
+  permille.set_slot_id(slot);
+  permille.set_ttl(kMaxTtl);
+  const auto missing = request<actions::task_action_fetch_product_price_permille>(
+      test, packer::get_full_name_of_fetch_product_price_permille(), permille, 7);
+  CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INDEX_SERVICE_SLOT_NOT_READY, missing.result_code());
+  CASE_EXPECT_EQ(slot, missing.slot_id());
+  CASE_EXPECT_EQ(kMaxTtl + 1, missing.ttl());
+  CASE_EXPECT_EQ(0, missing.info().permille_size());
 
   atfw::trade::SSTradeBatchGetBasicIndexReq batch;
   *batch.add_trade_product_key() = key;
@@ -3213,5 +3221,18 @@ CASE_TEST(trade_index, order_sync_load_and_heartbeat_repair_the_replica) {
   CASE_EXPECT_TRUE(empty_distribution.has_info());
   CASE_EXPECT_EQ(key.trade_product_id(), empty_distribution.info().trade_product_key().trade_product_id());
   CASE_EXPECT_EQ(0, empty_distribution.info().permille_size());
+
+  // 更新版本恢复价格档后，查询应返回新分布，不能沿用之前的空结果。
+  *stale = full_summary;
+  stale->set_summary_version(full_summary.summary_version() + 2);
+  CASE_EXPECT_TRUE(invoke<actions::task_action_sync_product_distribution_replicate>(test, sync_method, full_sync, 13));
+  const auto restored = request<actions::task_action_fetch_product_price_permille>(
+      test, packer::get_full_name_of_fetch_product_price_permille(), permille, 14);
+  CASE_EXPECT_EQ(0, restored.result_code());
+  CASE_EXPECT_EQ(1, restored.info().permille_size());
+  if (restored.info().permille_size() == 1) {
+    CASE_EXPECT_EQ(200, restored.info().permille(0).min_price());
+    CASE_EXPECT_EQ(1000, restored.info().permille(0).permille());
+  }
 }
 }  // namespace

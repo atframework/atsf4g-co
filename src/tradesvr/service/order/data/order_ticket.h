@@ -31,6 +31,7 @@
 
 #include <trade/trade_index_ulility.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <string>
@@ -105,6 +106,19 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
     inline bool operator!=(const recommend_publish_new_info& other) const noexcept { return !(*this == other); }
   };
 
+  // 推荐请求在入口校验模式，索引只为当前价和一口价分配空间。
+  static_assert(atfw::trade::EN_TRADE_PRICE_MODE_CURRENT == 0 && atfw::trade::EN_TRADE_PRICE_MODE_FIXED == 1,
+                "Recommendation indexes require contiguous price modes");
+  template <class T>
+  using recommend_price_indexes = std::array<T, 2>;
+
+  struct recommend_index_state {
+    trade_order_ticket_recommend_score_index_key current;
+    trade_order_ticket_recommend_score_index_key stored;
+    trade_order_ticket_recommend_score_index_key view;
+    recommend_publish_new_info published;
+  };
+
   class manager_accessor {
    private:
     friend class global_order_manager;
@@ -127,15 +141,9 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
         order_ticket& obj, const atfw::trade_api::trade_order_ticket_price_index_key& price_index);
     static void set_stored_global_current_price_custom_index(order_ticket& obj, int32_t index_type, bool value);
     static void set_stored_global_fixed_price_custom_index(order_ticket& obj, int32_t index_type, bool value);
-    static void set_stored_global_recommend_custom_index(order_ticket& obj, int32_t index_type, bool value);
-    static void set_stored_global_recommend_view_index_key(
-        order_ticket& obj, const atfw::trade_api::trade_order_ticket_recommend_score_index_key& price);
-
-    static void set_stored_global_recommend_score_index(
-        order_ticket& obj, const atfw::trade_api::trade_order_ticket_recommend_score_index_key& recommend_score_index);
-
-    static void set_stored_global_recommend_rarity_index(order_ticket& obj, int32_t rarity_index);
-    static void set_stored_global_recommend_new_index(order_ticket& obj, const recommend_publish_new_info& new_index);
+    static recommend_index_state& mutable_recommend_index(order_ticket& obj, atfw::trade::EnTradePriceMode mode) {
+      return obj.recommend_indexes_[mode];
+    }
 
     static void set_db_operation_protect_timepoint(order_ticket& obj, time_t timepoint);
   };
@@ -227,6 +235,7 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
                const atfw::trade::table_trade_order_ticket_detail_mutable_blob_data& mutable_db_data);
 
   int32_t dump_meta(rpc::context& ctx, atfw::trade::DTradeOrderTicketMeta& meta);
+  int32_t dump_meta(rpc::context& ctx, atfw::trade::DTradeOrderTicketMeta& meta, atfw::trade::EnTradePriceMode mode);
 
   int32_t dump_snapshot(rpc::context& ctx, atfw::trade::DTradeOrderTicketDetail& detail);
 
@@ -274,7 +283,8 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
 
   atfw::trade_api::trade_order_ticket_price_index_key get_fixed_price_index() const noexcept;
 
-  atfw::trade_api::trade_order_ticket_recommend_score_index_key get_recommend_score_index() const noexcept;
+  atfw::trade_api::trade_order_ticket_recommend_score_index_key get_recommend_score_index(
+      atfw::trade::EnTradePriceMode mode) const noexcept;
 
   void update_recommend_score_index(rpc::context& ctx);
 
@@ -357,9 +367,8 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   atfw::trade_api::trade_order_ticket_price_index_key get_stored_slot_fixed_price_index() const noexcept;
   atfw::trade_api::trade_order_ticket_price_index_key get_stored_global_current_price_index() const noexcept;
   atfw::trade_api::trade_order_ticket_price_index_key get_stored_global_fixed_price_index() const noexcept;
-  atfw::trade_api::trade_order_ticket_recommend_score_index_key get_stored_global_recommend_score_index()
-      const noexcept;
-  int32_t get_stored_global_recommend_rarity_index() const noexcept;
+  trade_order_ticket_recommend_score_index_key get_stored_global_recommend_score_index(
+      atfw::trade::EnTradePriceMode mode) const noexcept;
   inline bool get_stored_global_current_price_custom_index(int32_t index_type) const noexcept {
     return stored_global_current_price_custom_index_.find(index_type) !=
            stored_global_current_price_custom_index_.end();
@@ -369,18 +378,8 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
     return stored_global_fixed_price_custom_index_.find(index_type) != stored_global_fixed_price_custom_index_.end();
   }
 
-  inline bool get_stored_global_recommend_custom_index(int32_t index_type) const noexcept {
-    return stored_global_recommend_custom_index_.find(index_type) != stored_global_recommend_custom_index_.end();
-  }
-
-  inline const atfw::trade_api::trade_order_ticket_recommend_score_index_key&
-  get_stored_global_recommend_view_index_key() const noexcept {
-    return stored_global_recommend_view_index_key_;
-  }
-
-  const recommend_publish_new_info& get_stored_global_recommend_new_index() const noexcept;
   time_t get_current_publish_timepoint() const noexcept;
-  recommend_publish_new_info get_current_global_recommend_new_index() const noexcept;
+  recommend_publish_new_info get_current_global_recommend_new_index(atfw::trade::EnTradePriceMode mode) const noexcept;
 
   std::pair<int64_t, int64_t> get_onsale_price() const noexcept;
 
@@ -540,18 +539,7 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   std::unordered_set<int32_t> stored_global_current_price_custom_index_;
   std::unordered_set<int32_t> stored_global_fixed_price_custom_index_;
 
-  // 自定义索引的推荐索引记录（<类型,索引里的值>）
-  std::unordered_set<int32_t> stored_global_recommend_custom_index_;
-
-  // 推荐视图的索引Key
-  atfw::trade_api::trade_order_ticket_recommend_score_index_key stored_global_recommend_view_index_key_;
-
-  // global推荐索引 - 推荐分
-  atfw::trade_api::trade_order_ticket_recommend_score_index_key current_global_recommend_score_index_;
-  atfw::trade_api::trade_order_ticket_recommend_score_index_key stored_global_recommend_score_index_;
-  int32_t stored_global_recommend_rarity_index_;
-  // global推荐索引 - 新上架-推荐分
-  recommend_publish_new_info stored_global_recommend_new_index_;
+  recommend_price_indexes<recommend_index_state> recommend_indexes_;
 
   task_type_trait::task_type io_task_;
 
@@ -585,6 +573,8 @@ class order_ticket : public atfw::util::memory::enable_shared_rc_from_this<order
   // 额外数据
   atfw::trade::DTradeOrderTicketLabel label_;
   std::unordered_map<int32_t, std::vector<int64_t>> label_custom_index_;
+  // 标签和自定义索引作为一个不可变快照，只允许在首次完整加载时初始化。
+  bool immutable_label_loaded_ = false;
 
   // 事务和WAL
   order_ticket_wal_publisher_log_operator::strong_ptr<order_ticket_wal_publisher_type> wal_publisher_;

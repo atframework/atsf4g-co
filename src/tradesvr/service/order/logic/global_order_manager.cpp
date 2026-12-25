@@ -1626,6 +1626,9 @@ int32_t global_order_manager::recommend(rpc::context& ctx, const atfw::trade::DT
   if (!is_valid_area_code(query.area_code())) {
     return PROJECT_NAMESPACE_ID::EN_ERR_TRADE_INVALID_AREA_CODE;
   }
+  if (!atfw::trade_api::has_supported_recommend_price_modes(query)) {
+    return PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM;
+  }
 
   // 空市场也要返回与每条查询对应的结果，以便调用方按序号关联。
   const int batch_result_offset = output.batch_recommend_score_result_size();
@@ -1667,17 +1670,18 @@ int32_t global_order_manager::recommend(rpc::context& ctx, const atfw::trade::DT
   // 推荐分推荐（Batch）
   for (int batch_index = 0; batch_index < query.batch_recommend_score_rule_size(); ++batch_index) {
     auto* batch_result = output.mutable_batch_recommend_score_result(batch_result_offset + batch_index);
+    const auto& rule = query.batch_recommend_score_rule(batch_index).rule();
     internal_algorithm_for_order_ticket_recommend_score::recommend_by_recommend_score(
         ctx, *this, query.area_code(), query.order_ticket_type(), query.trade_market_id(), *type_index_ptr,
-        *market_index_ptr, query.batch_recommend_score_rule(batch_index).rule(), next_index_view_expire,
+        market_index_ptr->recommend_indexes[rule.filter_rule().price_mode()], rule, next_index_view_expire,
         *batch_result->mutable_result(), metrics_data);
   }
 
   // 新上架推荐
   if (query.has_publish_new_rule()) {
     internal_algorithm_for_order_ticket_recommend_score::recommend_by_publish_new(
-        ctx, *this, *market_index_ptr, query.trade_market_id(), query.publish_new_rule(),
-        *output.mutable_publish_new_result(), metrics_data);
+        ctx, *this, market_index_ptr->recommend_indexes[query.publish_new_rule().filter_rule().price_mode()],
+        query.trade_market_id(), query.publish_new_rule(), *output.mutable_publish_new_result(), metrics_data);
   }
 
   // 热销(销售量最高)推荐
@@ -6384,7 +6388,10 @@ void global_order_manager::cleanup_global_market_index_set(global_type_index_dat
 
   auto& current_price_index =
       market_iter->second->price_mode_price_index[atfw::trade::EN_TRADE_PRICE_MODE_CURRENT].price_index;
-  if (current_price_index.empty() && market_iter->second->recommend_score_index.empty()) {
+  const auto& recommendations = market_iter->second->recommend_indexes;
+  if (current_price_index.empty() &&
+      recommendations[atfw::trade::EN_TRADE_PRICE_MODE_CURRENT].recommend_score_index.empty() &&
+      recommendations[atfw::trade::EN_TRADE_PRICE_MODE_FIXED].recommend_score_index.empty()) {
     data_set.market_index.erase(market_iter);
   }
 }
@@ -10179,20 +10186,23 @@ std::string global_order_manager::show_non_ticket_memory_count_info() {
                                           market_price_mode_index.rarity_custom_price_index.capacity());
         }
 
-        // order_ticket_label_one_type_recommend_score_map_type recommend_rarity_recommend_score_index;
-        if (market_index_data.recommend_rarity_recommend_score_index.size() > 0 ||
-            market_index_data.recommend_rarity_recommend_score_index.capacity() > 0) {
-          info += atfw::util::log::format("\t\t\tmarket_data.recommend_rarity_recommend_score_index {} capacity {}\n",
-                                          market_index_data.recommend_rarity_recommend_score_index.size(),
-                                          market_index_data.recommend_rarity_recommend_score_index.capacity());
-        }
+        for (auto mode : {atfw::trade::EN_TRADE_PRICE_MODE_CURRENT, atfw::trade::EN_TRADE_PRICE_MODE_FIXED}) {
+          const auto& indexes = market_index_data.recommend_indexes[mode];
+          if (indexes.recommend_rarity_recommend_score_index.size() > 0 ||
+              indexes.recommend_rarity_recommend_score_index.capacity() > 0) {
+            info +=
+                atfw::util::log::format("\t\t\tmarket_data[{}].recommend_rarity_recommend_score_index {} capacity {}\n",
+                                        static_cast<int>(mode), indexes.recommend_rarity_recommend_score_index.size(),
+                                        indexes.recommend_rarity_recommend_score_index.capacity());
+          }
 
-        if (market_index_data.recommend_rarity_custom_recommend_score_index.size() > 0 ||
-            market_index_data.recommend_rarity_custom_recommend_score_index.capacity() > 0) {
-          info += atfw::util::log::format(
-              "\t\t\tmarket_data.recommend_rarity_custom_recommend_score_index {} capacity {}\n",
-              market_index_data.recommend_rarity_custom_recommend_score_index.size(),
-              market_index_data.recommend_rarity_custom_recommend_score_index.capacity());
+          if (indexes.recommend_rarity_custom_recommend_score_index.size() > 0 ||
+              indexes.recommend_rarity_custom_recommend_score_index.capacity() > 0) {
+            info += atfw::util::log::format(
+                "\t\t\tmarket_data[{}].recommend_rarity_custom_recommend_score_index {} capacity {}\n",
+                static_cast<int>(mode), indexes.recommend_rarity_custom_recommend_score_index.size(),
+                indexes.recommend_rarity_custom_recommend_score_index.capacity());
+          }
         }
       }
 
@@ -10206,12 +10216,12 @@ std::string global_order_manager::show_non_ticket_memory_count_info() {
         }
       }
 
-      // order_ticket_product_recommend_score_map_type product_recommend_score_index;
-      if (type_data.product_recommend_score_index.size() > 0 ||
-          type_data.product_recommend_score_index.capacity() > 0) {
-        info += atfw::util::log::format("\t\ttype_data.product_recommend_score_index {} capacity {}\n",
-                                        type_data.product_recommend_score_index.size(),
-                                        type_data.product_recommend_score_index.capacity());
+      for (auto mode : {atfw::trade::EN_TRADE_PRICE_MODE_CURRENT, atfw::trade::EN_TRADE_PRICE_MODE_FIXED}) {
+        const auto& products = type_data.product_recommend_score_index[mode];
+        if (!products.empty() || products.capacity() > 0) {
+          info += atfw::util::log::format("\t\ttype_data.product_recommend_score_index[{}] {} capacity {}\n",
+                                          static_cast<int>(mode), products.size(), products.capacity());
+        }
       }
 
       // order_ticket_product_price_map_type product_fixed_price_index;

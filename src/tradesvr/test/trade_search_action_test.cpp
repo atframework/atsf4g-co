@@ -2270,6 +2270,8 @@ CASE_TEST(trade_search, recommend_score_buyout_order_pagination_and_fixed_filter
   constexpr uint64_t kCurrentPriceCursor = 49;
   constexpr uint64_t kStalePriceCursor = 50;
   constexpr uint64_t kMissingOrderCursor = 51;
+  constexpr uint64_t kCurrentPriceRange = 52;
+  constexpr uint64_t kSameMarketCurrent = 53;
 
   atfw::testing::runtime test;
   atfw::testing::runtime_options options;
@@ -2326,7 +2328,11 @@ CASE_TEST(trade_search, recommend_score_buyout_order_pagination_and_fixed_filter
           const auto& filter = batch_rule.rule().filter_rule();
 
           if (request.query().trade_market_id() == kFixedRecommendMarket) {
-            if (!filter.has_bound_exclude()) {
+            if (filter.price_mode() == EN_TRADE_PRICE_MODE_CURRENT) {
+              add_auction_recommend_order(page, 302, 100, 5, 110, 200, EN_TRADE_PRICE_MODE_CURRENT);
+              add_auction_recommend_order(page, 301, 100, 5, 120, 150, EN_TRADE_PRICE_MODE_CURRENT);
+              page.set_has_more(false);
+            } else if (!filter.has_bound_exclude()) {
               add_auction_recommend_order(page, 301, 100, 5, 120, 150, EN_TRADE_PRICE_MODE_FIXED);
               add_auction_recommend_order(page, 302, 100, 5, 110, 200, EN_TRADE_PRICE_MODE_FIXED);
               page.set_has_more(false);
@@ -2339,13 +2345,14 @@ CASE_TEST(trade_search, recommend_score_buyout_order_pagination_and_fixed_filter
             if (!filter.has_bound_exclude()) {
               page.set_has_more(true);
             } else if (filter.bound_exclude().trade_order_ticket_id() == 400) {
-              add_auction_recommend_order(page, 401, 100, 5, 90, 150, EN_TRADE_PRICE_MODE_FIXED);
-              add_auction_recommend_order(page, 402, 100, 5, 110, 200, EN_TRADE_PRICE_MODE_FIXED);
+              add_auction_recommend_order(page, 401, 100, 5, 90, 150, EN_TRADE_PRICE_MODE_CURRENT);
+              add_auction_recommend_order(page, 402, 100, 5, 110, 200, EN_TRADE_PRICE_MODE_CURRENT);
+              add_auction_recommend_order(page, 406, 100, 5, 110, 300, EN_TRADE_PRICE_MODE_CURRENT);
+              add_auction_recommend_order(page, 403, 100, 5, 115, 250, EN_TRADE_PRICE_MODE_CURRENT);
               add_auction_recommend_order(page, 404, 100, 5, 250, 0, EN_TRADE_PRICE_MODE_CURRENT);
-              add_auction_recommend_order(page, 403, 100, 5, 115, 250, EN_TRADE_PRICE_MODE_FIXED);
               page.set_has_more(true);
             } else {
-              add_auction_recommend_order(page, 402, 100, 5, 110, 200, EN_TRADE_PRICE_MODE_FIXED);
+              add_auction_recommend_order(page, 402, 100, 5, 110, 200, EN_TRADE_PRICE_MODE_CURRENT);
               page.set_has_more(false);
             }
           } else if (request.query().trade_market_id() == kFixedFilterMarket) {
@@ -2406,40 +2413,53 @@ CASE_TEST(trade_search, recommend_score_buyout_order_pagination_and_fixed_filter
                        RPC_AWAIT_CODE_RESULT(atfw::testing::invoke_ss_action<handle::trade_search::task_action_query>(
                            ctx, fixed_request, make_invoke_options(rpc_name, kFixedScorePageTwo))));
 
-        // 场景 B：CURRENT 模式查询带一口价拍卖单，check_order_ticket_match 应按 meta.recommend_price_mode 复用缓存。
+        // 同市场切换为当前价，302 应排在 301 前，不能复用一口价缓存。
+        auto same_market = make_recommend_query(kFixedRecommendMarket, EN_TRADE_PRICE_MODE_CURRENT);
+        CASE_EXPECT_EQ(0,
+                       RPC_AWAIT_CODE_RESULT(atfw::testing::invoke_ss_action<handle::trade_search::task_action_query>(
+                           ctx, same_market, make_invoke_options(rpc_name, kSameMarketCurrent))));
+
+        // 场景 B：按当前价筛选和翻页。406 的一口价 300 超出区间，当前价 110 仍命中。
         auto current_request = make_recommend_query(kCurrentRecommendMarket, EN_TRADE_PRICE_MODE_CURRENT);
+        current_request.mutable_query()->set_min_price(90);
+        current_request.mutable_query()->set_max_price(250);
         auto* current_bound = current_request.mutable_query()->mutable_bound_exclude();
         current_bound->set_recommend_score(100);
         current_bound->set_rarity(5);
-        current_bound->set_price(100);
-        current_bound->set_price_mode(EN_TRADE_PRICE_MODE_FIXED);
+        current_bound->set_price(80);
+        current_bound->set_price_mode(EN_TRADE_PRICE_MODE_CURRENT);
         current_bound->set_trade_order_ticket_id(400);
         CASE_EXPECT_EQ(0,
                        RPC_AWAIT_CODE_RESULT(atfw::testing::invoke_ss_action<handle::trade_search::task_action_query>(
                            ctx, current_request, make_invoke_options(rpc_name, kCurrentScorePageOne))));
         current_market_rpc_after_page_one = current_market_rpc_count;
 
-        current_bound->set_price(150);
+        current_bound->set_price(90);
         current_bound->set_trade_order_ticket_id(401);
         CASE_EXPECT_EQ(0,
                        RPC_AWAIT_CODE_RESULT(atfw::testing::invoke_ss_action<handle::trade_search::task_action_query>(
                            ctx, current_request, make_invoke_options(rpc_name, kCurrentScorePageTwo))));
         current_market_rpc_after_page_two = current_market_rpc_count;
 
-        // 按 402 的一口价继续，价格同为 250 的 404 (CURRENT) 排在 403 (FIXED) 前。
+        // 402 和 406 的当前价都是 110，按订单号继续。
         current_bound->set_trade_order_ticket_id(402);
-        current_bound->set_price(200);
+        current_bound->set_price(110);
         CASE_EXPECT_EQ(0,
                        RPC_AWAIT_CODE_RESULT(atfw::testing::invoke_ss_action<handle::trade_search::task_action_query>(
                            ctx, current_request, make_invoke_options(rpc_name, kCurrentScorePageThree))));
-        current_bound->set_price_mode(EN_TRADE_PRICE_MODE_CURRENT);
-        current_bound->set_trade_order_ticket_id(404);
-        current_bound->set_price(250);
+        current_bound->set_trade_order_ticket_id(406);
         CASE_EXPECT_EQ(0,
                        RPC_AWAIT_CODE_RESULT(atfw::testing::invoke_ss_action<handle::trade_search::task_action_query>(
                            ctx, current_request, make_invoke_options(rpc_name, kCurrentScorePageFour))));
 
-        // 游标按传入的价格定位。即使 110 是 402 的当前价，也不能自动换成它的一口价 200。
+        // 没有一口价的 404 仍在当前价索引里。
+        current_bound->set_price(115);
+        current_bound->set_trade_order_ticket_id(403);
+        CASE_EXPECT_EQ(0,
+                       RPC_AWAIT_CODE_RESULT(atfw::testing::invoke_ss_action<handle::trade_search::task_action_query>(
+                           ctx, current_request, make_invoke_options(rpc_name, kCurrentPriceRange))));
+
+        // 重复使用 402 的当前价游标，仍从同价的下一张拍品开始。
         current_bound->set_trade_order_ticket_id(402);
         current_bound->set_price(110);
         CASE_EXPECT_EQ(0,
@@ -2489,12 +2509,21 @@ CASE_TEST(trade_search, recommend_score_buyout_order_pagination_and_fixed_filter
   CASE_EXPECT_EQ(1, fixed_page_one.orders_size());
   if (fixed_page_one.orders_size() == 1) {
     CASE_EXPECT_EQ(301, fixed_page_one.orders(0).trade_order_ticket_id());
+    CASE_EXPECT_EQ(EN_TRADE_PRICE_MODE_FIXED, fixed_page_one.orders(0).recommend_price_mode());
     CASE_EXPECT_TRUE(fixed_page_one.query_has_more_data());
   }
   CASE_EXPECT_EQ(1, fixed_page_two.orders_size());
   if (fixed_page_two.orders_size() == 1) {
     CASE_EXPECT_EQ(302, fixed_page_two.orders(0).trade_order_ticket_id());
     CASE_EXPECT_FALSE(fixed_page_two.query_has_more_data());
+  }
+
+  SSTradeSearchQueryRsp same_market;
+  CASE_EXPECT_TRUE(read_response(test, kSameMarketCurrent, same_market));
+  CASE_EXPECT_EQ(1, same_market.orders_size());
+  for (const auto& order : same_market.orders()) {
+    CASE_EXPECT_EQ(302, order.trade_order_ticket_id());
+    CASE_EXPECT_EQ(EN_TRADE_PRICE_MODE_CURRENT, order.recommend_price_mode());
   }
 
   // 场景 B：第 2 页命中第 1 页的 bound 缓存，不应再向订单服发请求。
@@ -2518,20 +2547,26 @@ CASE_TEST(trade_search, recommend_score_buyout_order_pagination_and_fixed_filter
   CASE_EXPECT_TRUE(read_response(test, kCurrentScorePageFour, current_page_four));
   CASE_EXPECT_EQ(1, current_page_three.orders_size());
   if (current_page_three.orders_size() == 1) {
-    CASE_EXPECT_EQ(404, current_page_three.orders(0).trade_order_ticket_id());
+    CASE_EXPECT_EQ(406, current_page_three.orders(0).trade_order_ticket_id());
     CASE_EXPECT_EQ(EN_TRADE_PRICE_MODE_CURRENT, current_page_three.orders(0).recommend_price_mode());
   }
   CASE_EXPECT_EQ(1, current_page_four.orders_size());
   if (current_page_four.orders_size() == 1) {
     CASE_EXPECT_EQ(403, current_page_four.orders(0).trade_order_ticket_id());
-    CASE_EXPECT_EQ(EN_TRADE_PRICE_MODE_FIXED, current_page_four.orders(0).recommend_price_mode());
+    CASE_EXPECT_EQ(EN_TRADE_PRICE_MODE_CURRENT, current_page_four.orders(0).recommend_price_mode());
+  }
+  SSTradeSearchQueryRsp current_range;
+  CASE_EXPECT_TRUE(read_response(test, kCurrentPriceRange, current_range));
+  CASE_EXPECT_EQ(1, current_range.orders_size());
+  if (current_range.orders_size() == 1) {
+    CASE_EXPECT_EQ(404, current_range.orders(0).trade_order_ticket_id());
   }
   for (auto sequence : {kCurrentPriceCursor, kStalePriceCursor, kMissingOrderCursor}) {
     SSTradeSearchQueryRsp fallback;
     CASE_EXPECT_TRUE(read_response(test, sequence, fallback));
     CASE_EXPECT_EQ(1, fallback.orders_size());
     if (fallback.orders_size() == 1) {
-      CASE_EXPECT_EQ(401, fallback.orders(0).trade_order_ticket_id());
+      CASE_EXPECT_EQ(sequence == kCurrentPriceCursor ? 406 : 402, fallback.orders(0).trade_order_ticket_id());
     }
   }
   CASE_EXPECT_EQ(current_market_rpc_after_page_two, current_market_rpc_count);
@@ -2551,6 +2586,71 @@ CASE_TEST(trade_search, recommend_score_buyout_order_pagination_and_fixed_filter
     CASE_EXPECT_EQ(503, filter_page_two.orders(0).trade_order_ticket_id());
   }
 
+  CASE_EXPECT_EQ(0, test.stop());
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_search, mixed_recommendation_mode_is_rejected_before_routing) {
+  atfw::testing::runtime test;
+  atfw::testing::runtime_options options;
+  options.features = {atfw::testing::feature::ss};
+  CASE_EXPECT_EQ(0, test.start(options));
+  if (!test.is_running()) {
+    return;
+  }
+  CASE_EXPECT_TRUE(add_node(test, kClientNode, "search-action-client", options.type_id));
+
+  auto task =
+      test.run_task("mixed recommendation", std::chrono::seconds{3}, [&](rpc::context& ctx) -> rpc::result_code_type {
+        atfw::trade::SSTradeSearchQueryReq query;
+        query.set_area_code(kArea);
+        query.set_order_type(atfw::trade::DTradeOrderTicketMeta::kAuctionOrder);
+        query.set_count(1);
+        query.set_sort_by(atfw::trade::EN_TRADE_SEARCH_SORT_BY_RECOMMEND_SCORE);
+        query.mutable_query()->set_trade_market_id(31);
+        query.mutable_query()->set_price_mode(atfw::trade::EN_TRADE_PRICE_MODE_MIXED);
+        CASE_EXPECT_EQ(0,
+                       RPC_AWAIT_CODE_RESULT(atfw::testing::invoke_ss_action<handle::trade_search::task_action_query>(
+                           ctx, query, make_invoke_options(rpc::trade_search::packer::get_full_name_of_query(), 54))));
+
+        atfw::trade::SSTradeSearchGetRecommendOrderTicketReq request;
+        auto& rules = *request.mutable_query();
+        rules.set_area_code(kArea);
+        rules.set_order_ticket_type(query.order_type());
+        rules.set_trade_market_id(31);
+        rules.mutable_publish_new_rule()->set_count(1);
+        auto* batch = rules.add_batch_recommend_score_rule()->mutable_rule();
+        batch->set_count(1);
+        auto* filter = batch->mutable_filter_rule();
+        auto method = rpc::trade_search::packer::get_full_name_of_get_recommend_order_ticket();
+        for (int i : {0, 1}) {
+          filter->Clear();
+          if (i == 0) {
+            filter->set_price_mode(atfw::trade::EN_TRADE_PRICE_MODE_MIXED);
+          } else {
+            filter->mutable_bound_exclude()->set_price_mode(atfw::trade::EN_TRADE_PRICE_MODE_MIXED);
+          }
+          CASE_EXPECT_EQ(
+              0, RPC_AWAIT_CODE_RESULT(
+                     atfw::testing::invoke_ss_action<handle::trade_search::task_action_get_recommend_order_ticket>(
+                         ctx, request, make_invoke_options(method, 55 + i))));
+        }
+        RPC_RETURN_CODE(0);
+      });
+  CASE_EXPECT_FALSE(task.empty());
+  const auto completion = test.wait(task, std::chrono::seconds{6});
+  CASE_EXPECT_TRUE(completion.task_exited);
+  CASE_EXPECT_EQ(0, completion.result_code);
+  atfw::trade::SSTradeSearchQueryRsp single;
+  CASE_EXPECT_TRUE(read_response(test, 54, single));
+  CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM, single.result_code());
+  CASE_EXPECT_TRUE(single.orders().empty());
+  for (int sequence : {55, 56}) {
+    atfw::trade::SSTradeSearchGetRecommendOrderTicketRsp batch;
+    CASE_EXPECT_TRUE(read_response(test, sequence, batch));
+    CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM, batch.result_code());
+    CASE_EXPECT_TRUE(batch.result().batch_recommend_score_result().empty());
+  }
   CASE_EXPECT_EQ(0, test.stop());
 }
 

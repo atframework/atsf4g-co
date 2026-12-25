@@ -263,6 +263,49 @@ static void fill_deals(const statistics_request& request, statistics_response& r
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_price, first_cycle_publishes_the_default_price_once_without_collecting_prior_deals) {
+  with_market([](atfw::testing::runtime& test, global_price_manager&) {
+    const auto start_offset = time_utility::get_global_now_offset() + seconds{kStart - time_utility::get_now()};
+    int reads = 0;
+    int notifications = 0;
+    auto query = rpc::trade_order::mock::get_product_stat_info(
+        [&](rpc::context&, const statistics_request&, statistics_response&) -> rpc::result_code_type {
+          ++reads;
+          RPC_RETURN_CODE(0);
+        });
+    auto sync = rpc::trade_order::mock::product_standard_price_sync(
+        [&](rpc::context&, const notification&, google::protobuf::Empty&) -> rpc::result_code_type {
+          ++notifications;
+          RPC_RETURN_CODE(0);
+        });
+
+    time_utility::set_global_now_offset(start_offset - seconds{10});
+    CASE_EXPECT_EQ(0, update(test));
+    using operation = atfw::testing::mock_db::op_type;
+    CASE_EXPECT_EQ(0U, test.db().calls("table_trade_product_price_pool", operation::kl_get_all));
+    CASE_EXPECT_EQ(0U, test.db().calls("table_trade_product_price_pool", operation::kl_add_index));
+    CASE_EXPECT_EQ(0, notifications);
+
+    time_utility::set_global_now_offset(start_offset);
+    CASE_EXPECT_EQ(0, update(test));
+    CASE_EXPECT_EQ(0, update(test, kAuction));
+    CASE_EXPECT_EQ(0, reads);
+    CASE_EXPECT_EQ(1, notifications);
+    CASE_EXPECT_EQ(1U, test.db().calls("table_trade_product_price_pool", operation::kl_add_index));
+    const auto saved = history(test);
+    CASE_EXPECT_EQ(1U, saved.size());
+    if (saved.size() == 1) {
+      const auto& info =
+          saved.front().product_metric_blob_data().product_standard_price_summary().total_standard_price();
+      CASE_EXPECT_EQ(kStart, info.timestamp().seconds());
+      CASE_EXPECT_EQ(kStart + kInterval, info.next_calculate_ts());
+      CASE_EXPECT_EQ(101, info.standard_price());
+      CASE_EXPECT_EQ(0, info.total_count());
+    }
+  });
+}
+
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_price, timer_settles_shared_product_once_and_advances_by_cycle) {
   with_market([](atfw::testing::runtime& test, global_price_manager& manager) {
     const auto offset = time_utility::get_global_now_offset();

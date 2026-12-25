@@ -130,15 +130,17 @@ generate_for_pb_add_ss_service(
 返回的 `item_type` 作为大类，从道具表读取 `minor_type` 和 `rarity`。
 
 订单推荐在 `DTradeRecommendOrderTicketRule.trade_market_id` 中指定市场，无需在每条筛选规则中重复填写。
-搜索服按市场分别缓存推荐结果。没有一口价的拍品抬价后，按稀有度推荐时只保留新价格对应的记录。
+搜索服按市场和价格模式分别缓存推荐结果。订单服为拍品维护当前价索引（`CURRENT`，默认）。
+有正数一口价的拍品还会进入一口价索引（`FIXED`）。抬价只更新当前价索引和相关视图。
+推荐查询暂不支持 `MIXED`。任何一条规则或游标指定该模式，整个请求返回 `EN_ERR_INVALID_PARAM`。
 
-评分推荐按筛选规则的 `price_mode` 检查价格范围。拍品按推荐分和稀有度降序排列，再按价格升序混排。
-有一口价的拍品用一口价（`FIXED`），其余用当前价（`CURRENT`）。同价时 `CURRENT` 排在 `FIXED` 前，同模式再按订单号升序排列。
+评分推荐按 `price_mode` 选择索引，价格范围和排序使用同一种价格。
+推荐分和稀有度依次降序，相同时按所选价格升序，最后按订单号升序。
 
-翻页时，必须用上一页末单的排序键填写 `bound_exclude`。复制推荐分、稀有度和订单号，
-将 `price_mode` 设为末单的 `recommend_price_mode`，将 `price` 设为该模式对应的价格。
-例如，按当前价筛选时，若末单的当前价为 110、一口价为 200，游标应传 `FIXED` 和 200。
-订单服和搜索服从严格大于游标的位置继续，不再按订单号修正价格或模式。传入错误的排序键可能导致重复或漏单。
+翻页时，保持查询模式不变，将上一页末单的推荐分、稀有度、订单号和 `recommend_price_mode`
+填入 `bound_exclude` 对应字段，`price` 填该模式下的价格。例如末单当前价为 110、一口价为 200，
+`CURRENT` 查询传 `CURRENT` 和 110，`FIXED` 查询传 `FIXED` 和 200。
+两端都从严格大于游标的位置继续。传入错误的排序键可能导致重复或漏单。
 
 拍卖搜索使用 `search_rule`，评分推荐使用 `batch_recommend_score_rule[].rule.filter_rule`。
 两者的 `major_index_type` 都使用 `EnItemType`，填 0 表示不限大类。`min_rarity` 和 `max_rarity`

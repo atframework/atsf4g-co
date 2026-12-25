@@ -34,6 +34,26 @@ TRADE_SDK_COMMON_API int64_t get_order_ticket_fixed_price(const atfw::trade::DTr
 TRADE_SDK_COMMON_API int64_t get_order_ticket_price(atfw::trade::EnTradePriceMode price_mode,
                                                     const atfw::trade::DTradeOrderTicketMeta& meta);
 
+inline bool is_supported_recommend_price_mode(atfw::trade::EnTradePriceMode mode) noexcept {
+  return mode == atfw::trade::EN_TRADE_PRICE_MODE_CURRENT || mode == atfw::trade::EN_TRADE_PRICE_MODE_FIXED;
+}
+
+inline bool has_supported_recommend_price_modes(const atfw::trade::DTradeOrderTicketSearchRule& rule) noexcept {
+  return is_supported_recommend_price_mode(rule.price_mode()) &&
+         is_supported_recommend_price_mode(rule.bound_exclude().price_mode());
+}
+
+inline bool has_supported_recommend_price_modes(const atfw::trade::DTradeRecommendOrderTicketRule& query) noexcept {
+  for (const auto& batch : query.batch_recommend_score_rule()) {
+    if (!has_supported_recommend_price_modes(batch.rule().filter_rule())) {
+      return false;
+    }
+  }
+  return has_supported_recommend_price_modes(query.publish_new_rule().filter_rule()) &&
+         has_supported_recommend_price_modes(query.best_selling_amount_rule().filter_rule()) &&
+         has_supported_recommend_price_modes(query.best_selling_price_increase_rule().filter_rule());
+}
+
 struct ATFW_UTIL_SYMBOL_VISIBLE trade_order_ticket_price_index_key {
   atfw::trade::EnTradePriceMode price_type;
   int64_t price;

@@ -150,19 +150,18 @@ Listings and the product index use the `item_type` returned by `ItemAlgorithmTyp
 as the major category. Both read `minor_type` and `rarity` from the item table.
 
 Set the market once in `DTradeRecommendOrderTicketRule.trade_market_id`. Individual filters can omit it.
-The search service caches recommendations separately for each market. When a bid raises the current price of an
-auction without a buyout price, recommendations filtered by rarity keep only the entry for the new price.
+The search service caches recommendations separately for each market and price mode. The order service indexes
+every eligible auction by current bid (`CURRENT`, the default). It also indexes auctions with a positive buyout
+price by that price (`FIXED`). A higher bid updates only the current bid index and its views. If any recommendation
+rule or cursor specifies `MIXED`, the entire request returns `EN_ERR_INVALID_PARAM`.
 
-Score-based recommendations use the filter's `price_mode` to check the price range. Auctions rank by descending
-score, then descending rarity, then ascending price. Auctions with a buyout use the buyout price (`FIXED`).
-Other auctions use the current bid (`CURRENT`). At the same price, `CURRENT` precedes `FIXED`, with ties within
-each mode broken by ascending order ID.
+Score-based recommendations use the selected price for both range filtering and sorting. Auctions rank by
+descending score, then descending rarity, then ascending price, then ascending order ID.
 
-For the next page, fill `bound_exclude` with the last order's ranking key. Copy its score, rarity, and order ID.
-Set `price_mode` to the order's `recommend_price_mode` and `price` to the corresponding price. For example, if
-the current bid is 110 and the buyout price is 200, send `FIXED` and 200 even when filtering by current bid.
-Both services resume strictly after the supplied key. They no longer correct the price or mode by order ID.
-An incorrect key can repeat or skip orders.
+Keep the same mode when paging. Copy the last order's score, rarity, order ID, and `recommend_price_mode` into
+the corresponding fields of `bound_exclude`. Set `price` to the price for that mode. For a current bid of 110
+and a buyout price of 200, send `CURRENT` and 110 for a `CURRENT` query, or `FIXED` and 200 for a `FIXED` query.
+Both services resume strictly after the supplied key. An incorrect key can repeat or skip orders.
 
 Auction searches use `search_rule`. Score-based recommendations use `batch_recommend_score_rule[].rule.filter_rule`.
 For both filters, `major_index_type` takes an `EnItemType` value. Set it to 0 for all categories.

@@ -21,6 +21,7 @@
 #include "config/logic_config.h"
 #include "logic/action/trade_search_action_log.h"
 #include "logic/global_search_cache_manager.h"
+#include "trade/trade_index_ulility.h"
 #include "utility/protobuf_mini_dumper.h"
 
 namespace handle {
@@ -78,6 +79,11 @@ task_action_get_recommend_order_ticket::result_type task_action_get_recommend_or
   output.set_area_code(query.area_code());
   output.set_order_ticket_type(query.order_ticket_type());
   output.set_trade_market_id(query.trade_market_id());
+
+  if (!atfw::trade_api::has_supported_recommend_price_modes(query)) {
+    response.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM);
+    TASK_ACTION_RETURN_CODE(0);
+  }
 
   global_search_cache_manager::recommend_order_ticket_batch_rule_map batch_rules;
   batch_rules.reserve(static_cast<size_t>(query.batch_recommend_score_rule_size()));

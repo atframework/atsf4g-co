@@ -12,7 +12,7 @@
 class internal_algorithm_for_order_ticket_recommend_score {
  private:
   friend class global_order_manager;
-  using global_market_index_data_type = global_order_manager::global_market_index_data_type;
+  using global_market_recommend_index_data_type = global_order_manager::global_market_recommend_index_data_type;
   using trade_order_ticket_recommend_score_index_key =
       global_order_manager::trade_order_ticket_recommend_score_index_key;
   using metrics_market_data = global_order_manager::metrics_market_data;
@@ -56,7 +56,7 @@ class internal_algorithm_for_order_ticket_recommend_score {
   static void recommend_by_recommend_score(rpc::context& ctx, global_order_manager& mgr, int32_t area_code,
                                            int32_t order_type, int32_t trade_market_id,
                                            global_type_index_data_type& global_index,
-                                           const global_market_index_data_type& market_index_set,
+                                           const global_market_recommend_index_data_type& market_index_set,
                                            const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
                                            std::chrono::system_clock::time_point next_expired_timepoint,
                                            atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
@@ -64,7 +64,7 @@ class internal_algorithm_for_order_ticket_recommend_score {
 
   static bool internal_recommend_by_recommend_score(
       rpc::context& ctx, global_order_manager& mgr, global_type_index_data_type& global_index, int32_t area_code,
-      int32_t order_type, const global_market_index_data_type& market_index_set,
+      int32_t order_type, const global_market_recommend_index_data_type& market_index_set,
       const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
       std::chrono::system_clock::time_point next_expired_timepoint, bool allow_out_of_index_view,
       const atfw::trade_api::product_label_view_key* view_key, atfw::trade::EnTradePriceMode price_mode,
@@ -82,7 +82,8 @@ class internal_algorithm_for_order_ticket_recommend_score {
    * @param metrics_data 指标统计
    */
   static void recommend_by_publish_new(rpc::context& ctx, global_order_manager& mgr,
-                                       const global_market_index_data_type& market_index_set, int32_t trade_market_id,
+                                       const global_market_recommend_index_data_type& market_index_set,
+                                       int32_t trade_market_id,
                                        const atfw::trade::DTradeRecommendOrderTicketBasicRule& rule,
                                        atfw::trade::DTradeRecommendOrderTicketBasicResult& output,
                                        const std::shared_ptr<metrics_market_data>& metrics_data);
@@ -112,7 +113,8 @@ class internal_algorithm_for_order_ticket_recommend_score {
 
   static const order_ticket_recommend_score_map_type* get_global_recommend_score_index(
       global_order_manager& mgr, global_type_index_data_type& global_index,
-      const global_market_index_data_type& market_index_set, const atfw::trade_api::product_label_view_key& view_key,
+      const global_market_recommend_index_data_type& market_index_set,
+      const atfw::trade_api::product_label_view_key& view_key,
       atfw::util::memory::strong_rc_ptr<index_view_recommend_score_cache_type>& parent_index_view_lifetime,
       bool allow_from_index_view);
 
@@ -203,22 +205,24 @@ class internal_algorithm_for_order_ticket_recommend_score {
   static std::pair<int32_t, int32_t> remove_order_ticket_global_recommend_index(
       rpc::context& ctx, global_order_manager& mgr,
       const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr, bool allow_recommend_index,
-      global_market_index_data_type* market_index_ptr, global_type_index_data_type* type_index_set);
+      atfw::trade::EnTradePriceMode price_mode, global_market_recommend_index_data_type* market_index_ptr,
+      global_type_index_data_type* type_index_set);
 
   static std::pair<int32_t, int32_t> add_order_ticket_global_recommend_index(
       rpc::context& ctx, global_order_manager& mgr,
       const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr, bool allow_recommend_index,
-      global_market_index_data_type* market_index_ptr, global_type_index_data_type* type_index_set);
+      atfw::trade::EnTradePriceMode price_mode, global_market_recommend_index_data_type* market_index_ptr,
+      global_type_index_data_type* type_index_set);
 
   static void update_order_ticket_global_recommend_index(
       rpc::context& ctx, global_order_manager& mgr,
       const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
 
   static int32_t add_recommend_publish_new_index(
-      global_market_index_data_type& target, const order_ticket::recommend_publish_new_info& key,
+      global_market_recommend_index_data_type& target, const order_ticket::recommend_publish_new_info& key,
       const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
 
   static int32_t remove_recommend_publish_new_index(
-      global_market_index_data_type& target, const order_ticket::recommend_publish_new_info& key,
+      global_market_recommend_index_data_type& target, const order_ticket::recommend_publish_new_info& key,
       const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr);
 };

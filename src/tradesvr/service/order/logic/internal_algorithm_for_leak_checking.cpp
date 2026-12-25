@@ -91,12 +91,13 @@ template <class Value, class Less, class Allocator>
 struct order_ticket_map_key_getter<
     absl::btree_map<atfw::trade_api::trade_order_ticket_recommend_score_index_key, Value, Less, Allocator>> {
   static atfw::trade_api::trade_order_ticket_recommend_score_index_key get_stored_key(
-      const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr) {
+      const atfw::util::memory::strong_rc_ptr<order_ticket>& order_ticket_ptr,
+      atfw::trade::EnTradePriceMode price_mode) {
     if (!order_ticket_ptr) {
       return atfw::trade_api::trade_order_ticket_recommend_score_index_key::get_invalid_instance();
     }
 
-    return order_ticket_ptr->get_stored_global_recommend_score_index();
+    return order_ticket_ptr->get_stored_global_recommend_score_index(price_mode);
   }
 };
 
@@ -422,8 +423,8 @@ bool internal_algorithm_for_leak_checking::market_price_index_leak_checking_by_b
 // 商城维度推荐泄漏检查
 // 新增推荐也在这个里面添加代码
 bool internal_algorithm_for_leak_checking::market_recommend_score_index_leak_checking_by_base_internal(
-    rpc::context& ctx, global_market_index_data_type& market_index_data, order_ticket_id_map_type& base_id_index,
-    dimision_info& info) {
+    rpc::context& ctx, global_market_recommend_index_data_type& market_index_data,
+    order_ticket_id_map_type& base_id_index, dimision_info& info) {
   uintptr_t market_key = reinterpret_cast<uintptr_t>(&market_index_data);
   if (is_current_round_check_finished_internal(market_key)) {
     return false;
@@ -434,7 +435,7 @@ bool internal_algorithm_for_leak_checking::market_recommend_score_index_leak_che
   // global_market_index_data_type::order_ticket_recommend_score_map_type recommend_score_index;;
   auto& recommend_score_index = market_index_data.recommend_score_index;
   info.index_name = "market recommend_score_index";
-  if (underlying_index_leak_checking_by_base(ctx, recommend_score_index, base_id_index, info)) {
+  if (underlying_index_leak_checking_by_base(ctx, recommend_score_index, base_id_index, info, info.price_mode)) {
     need_next_tick_check = true;
   }
 
@@ -444,7 +445,7 @@ bool internal_algorithm_for_leak_checking::market_recommend_score_index_leak_che
       market_index_data.recommend_major_index_type_recommend_score_index;
   info.index_name = "market recommend_major_index_type_recommend_score_index";
   if (one_layer_index_leak_checking_by_base(ctx, recommend_major_index_type_recommend_score_index, base_id_index, info,
-                                            info.major_val)) {
+                                            info.major_val, info.price_mode)) {
     need_next_tick_check = true;
   }
 
@@ -454,7 +455,7 @@ bool internal_algorithm_for_leak_checking::market_recommend_score_index_leak_che
       market_index_data.recommend_minor_index_type_recommend_score_index;
   info.index_name = "market recommend_minor_index_type_recommend_score_index";
   if (one_layer_index_leak_checking_by_base(ctx, recommend_minor_index_type_recommend_score_index, base_id_index, info,
-                                            info.minor_val)) {
+                                            info.minor_val, info.price_mode)) {
     need_next_tick_check = true;
   }
 
@@ -463,7 +464,7 @@ bool internal_algorithm_for_leak_checking::market_recommend_score_index_leak_che
   auto& recommend_rarity_recommend_score_index = market_index_data.recommend_rarity_recommend_score_index;
   info.index_name = "market recommend_rarity_recommend_score_index";
   if (one_layer_index_leak_checking_by_base(ctx, recommend_rarity_recommend_score_index, base_id_index, info,
-                                            info.rarity)) {
+                                            info.rarity, info.price_mode)) {
     need_next_tick_check = true;
   }
 
@@ -472,7 +473,7 @@ bool internal_algorithm_for_leak_checking::market_recommend_score_index_leak_che
     info.custom_index_type = custom_index_data.first;
     info.index_name = "market recommend_custom_recommend_score_index";
     if (one_layer_index_leak_checking_by_base(ctx, custom_index_data.second, base_id_index, info,
-                                              info.custom_index_value)) {
+                                              info.custom_index_value, info.price_mode)) {
       need_next_tick_check = true;
     }
     info.custom_index_type = 0;
@@ -483,7 +484,7 @@ bool internal_algorithm_for_leak_checking::market_recommend_score_index_leak_che
     info.custom_index_type = custom_index_data.first;
     info.index_name = "market recommend_rarity_custom_recommend_score_index";
     if (two_layer_index_leak_checking_by_base(ctx, custom_index_data.second, base_id_index, info, info.rarity,
-                                              info.custom_index_value)) {
+                                              info.custom_index_value, info.price_mode)) {
       need_next_tick_check = true;
     }
     info.custom_index_type = 0;
@@ -502,7 +503,7 @@ bool internal_algorithm_for_leak_checking::market_recommend_score_index_leak_che
       info.publish_time = publish_rarity.first;
       for (auto& rarity_data : publish_rarity.second) {
         info.rarity = rarity_data.first;
-        if (underlying_index_leak_checking_by_base(ctx, rarity_data.second, base_id_index, info)) {
+        if (underlying_index_leak_checking_by_base(ctx, rarity_data.second, base_id_index, info, info.price_mode)) {
           need_next_tick_check = true;
           local_need_next_tick_check = true;
         }
@@ -679,10 +680,13 @@ void internal_algorithm_for_leak_checking::tick(rpc::context& ctx) {
             local_need_next_tick = true;
           }
           // 推荐数据
-          if (market_recommend_score_index_leak_checking_by_base_internal(ctx, *market_data.second,
-                                                                          type_index_data.id_index, info)) {
-            need_next_tick_check = true;
-            local_need_next_tick = true;
+          for (auto mode : {atfw::trade::EN_TRADE_PRICE_MODE_CURRENT, atfw::trade::EN_TRADE_PRICE_MODE_FIXED}) {
+            info.price_mode = mode;
+            if (market_recommend_score_index_leak_checking_by_base_internal(
+                    ctx, market_data.second->recommend_indexes[mode], type_index_data.id_index, info)) {
+              need_next_tick_check = true;
+              local_need_next_tick = true;
+            }
           }
 
           LOCAL_DEBUG_LOG("LEAKCHECKING need_next_tick_check {}", need_next_tick_check);
@@ -692,21 +696,22 @@ void internal_algorithm_for_leak_checking::tick(rpc::context& ctx) {
         }
       } while (false);
 
-      // global_type_index_data_type::order_ticket_product_recommend_score_map_type product_recommend_score_index;
-      do {
-        uintptr_t key = reinterpret_cast<uintptr_t>(&type_index_data.product_recommend_score_index);
+      for (auto mode : {atfw::trade::EN_TRADE_PRICE_MODE_CURRENT, atfw::trade::EN_TRADE_PRICE_MODE_FIXED}) {
+        info.price_mode = mode;
+        auto& products = type_index_data.product_recommend_score_index[mode];
+        uintptr_t key = reinterpret_cast<uintptr_t>(&products);
         if (is_current_round_check_finished_internal(key)) {
-          break;
+          continue;
         }
-        if (type_index_data.product_recommend_score_index.empty()) {
+        if (products.empty()) {
           LOCAL_DEBUG_LOG("LEAKCHECKING order_type {} type_index_data.product_recommend_score_index empty!!!",
                           info.order_type);
-          break;
+          continue;
         }
         LOCAL_DEBUG_LOG("LEAKCHECKING order_type {} check type_index_data.product_recommend_score_index",
                         info.order_type);
         bool local_need_next_tick = false;
-        for (auto& product_price_index : type_index_data.product_recommend_score_index) {
+        for (auto& product_price_index : products) {
           if (!product_price_index.second) {
             continue;
           }
@@ -716,7 +721,7 @@ void internal_algorithm_for_leak_checking::tick(rpc::context& ctx) {
           info.index_name = "product_recommend_score_index";
 
           if (underlying_index_leak_checking_by_base(ctx, *product_price_index.second.get(), type_index_data.id_index,
-                                                     info)) {
+                                                     info, mode)) {
             need_next_tick_check = true;
             local_need_next_tick = true;
           }
@@ -725,7 +730,7 @@ void internal_algorithm_for_leak_checking::tick(rpc::context& ctx) {
         if (!local_need_next_tick) {
           set_current_round_check_finished_internal(key);
         }
-      } while (false);
+      }
     }
   }
   if (!need_next_tick_check) {

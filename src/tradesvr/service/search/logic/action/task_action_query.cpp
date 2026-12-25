@@ -22,6 +22,7 @@
 #include "logic/global_search_cache_manager.h"
 #include "rpc/rpc_shared_message.h"
 #include "trade/sharding.h"
+#include "trade/trade_index_ulility.h"
 #include "utility/protobuf_mini_dumper.h"
 
 namespace handle {
@@ -33,6 +34,11 @@ task_action_query::result_type task_action_query::operator()() {
   auto& response = get_response_body();
   response.set_slot_id(request.slot_id());
   response.set_ttl(request.ttl());
+  if (request.sort_by() == atfw::trade::EN_TRADE_SEARCH_SORT_BY_RECOMMEND_SCORE &&
+      !atfw::trade_api::has_supported_recommend_price_modes(request.query())) {
+    response.set_result_code(PROJECT_NAMESPACE_ID::EN_ERR_INVALID_PARAM);
+    TASK_ACTION_RETURN_CODE(0);
+  }
   if (request.count() <= 0) {
     TASK_ACTION_RETURN_CODE(0);
   }

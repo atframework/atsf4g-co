@@ -219,7 +219,7 @@ static void reload_market_discovery() {
 }
 
 template <class Run>
-static void with_market(Run run, bool local_main = true) {
+static void with_market(Run run, bool local_main = true, int64_t purchase_count_limit = 0) {
   atfw::testing::runtime test;
   atfw::testing::runtime_options options;
   options.features = {atfw::testing::feature::ss, atfw::testing::feature::db, atfw::testing::feature::resource};
@@ -275,6 +275,7 @@ static void with_market(Run run, bool local_main = true) {
   commodity.set_item_id(kItem);
   commodity.set_is_on_shelf(true);
   commodity.set_order_valid_time(1);
+  commodity.set_purchase_count_limit(purchase_count_limit);
   set_table("trade_commodity.bytes", commodity);
   config_types::ExcelTradeValidTime validity;
   validity.set_id(1);
@@ -564,6 +565,32 @@ static atfw::trade::SSMatchMakingPublishFixedPurchaseOrderRsp publish(atfw::test
       test, methods::get_full_name_of_publish_fixed_purchase_order(), request, response);
   return response;
 }
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+CASE_TEST(trade_matchmaking, purchase_limit_rejects_excess_before_fetch_and_accepts_the_exact_limit) {
+  with_market(
+      [](atfw::testing::runtime& test) {
+        int fetched = 0;
+        auto fetch = rpc::trade_order::mock::fetch_sales_order(
+            [&](rpc::context&, const atfw::trade::SSTradeOrderFetchSalesOrderReq&,
+                atfw::trade::SSTradeOrderFetchSalesOrderRsp&) -> rpc::result_code_type {
+              ++fetched;
+              RPC_RETURN_CODE(0);
+            });
+        const auto sent = test.transport().outbound_count();
+        auto excess = publish(test, ticket(kPurchase, 100, 4, true, true));
+        CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_INTERAL_ERROR, excess.result_code());
+        CASE_EXPECT_FALSE(excess.has_matchmaking_info());
+        CASE_EXPECT_EQ(0, fetched);
+        CASE_EXPECT_EQ(sent + 1, test.transport().outbound_count());
+
+        auto allowed = publish(test, ticket(kPurchase + 1, 100, 3, true));
+        CASE_EXPECT_EQ(PROJECT_NAMESPACE_ID::EN_ERR_TRADE_MATCHMAKINT_QUICK_NOT_MATCHED, allowed.result_code());
+        CASE_EXPECT_EQ(1, fetched);
+        CASE_EXPECT_EQ(3, allowed.matchmaking_info().origin_count());
+      },
+      true, 3);
+}
+
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 CASE_TEST(trade_matchmaking, invalid_fixed_purchase_neither_fetches_nor_cancels_the_ticket) {
   with_market([](atfw::testing::runtime& test) {

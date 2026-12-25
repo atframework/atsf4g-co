@@ -31,7 +31,7 @@ class internal_algorithm_for_leak_checking {
   using slot_data_group_type = global_order_manager::slot_data_group_type;
   using slot_data_set_type = global_order_manager::slot_data_set_type;
   using global_market_price_index_data_type = global_order_manager::global_market_price_index_data_type;
-  using global_market_index_data_type = global_order_manager::global_market_index_data_type;
+  using global_market_recommend_index_data_type = global_order_manager::global_market_recommend_index_data_type;
   using order_ticket_label_one_type_price_map_type = global_order_manager::order_ticket_label_one_type_price_map_type;
   using order_ticket_label_two_types_price_map_type = global_order_manager::order_ticket_label_two_types_price_map_type;
   using order_ticket_label_one_type_recommend_score_map_type =
@@ -76,8 +76,8 @@ class internal_algorithm_for_leak_checking {
   // 商城维度推荐泄漏检查
   // 新增推荐也在这个里面添加代码
   static bool market_recommend_score_index_leak_checking_by_base_internal(
-      rpc::context& ctx, global_market_index_data_type& market_index_data, order_ticket_id_map_type& base_id_index,
-      dimision_info& info);
+      rpc::context& ctx, global_market_recommend_index_data_type& market_index_data,
+      order_ticket_id_map_type& base_id_index, dimision_info& info);
 
   // 缓存分为三种，分为id_index和price_index和recommend_score_index
   // 用缓存的地址作为key，存储对应分帧的检查位置，每一轮检查完成，都会清空leak_cheking的对应信息
